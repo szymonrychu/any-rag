@@ -18,7 +18,9 @@ import (
 	"github.com/szymonrychu/any-rag/internal/embed"
 	"github.com/szymonrychu/any-rag/internal/engine"
 	"github.com/szymonrychu/any-rag/internal/models"
+	"github.com/szymonrychu/any-rag/internal/queue"
 	"github.com/szymonrychu/any-rag/internal/rag"
+	"github.com/szymonrychu/any-rag/internal/store"
 )
 
 // stub is a deterministic bag-of-words embedder: each word adds to the
@@ -147,21 +149,128 @@ func TestIngestThenSearchEveryMode(t *testing.T) {
 }
 
 func TestUnchangedContentIsANoOp(t *testing.T) {
-	ctx := context.Background()
-	var n atomic.Int64
-	e := open(t, stubConfig(databases(t)["sqlite"](t), "a"), &n)
-	p := e.LocalPrincipal()
-	if _, err := e.Ingest(ctx, p, rag.IngestRequest{Collection: "docs", Files: corpus, Wait: true}); err != nil {
+	writers := map[string]func(e *engine.Engine) rag.Principal{
+		"local principal": (*engine.Engine).LocalPrincipal,
+		"write-only writer": func(*engine.Engine) rag.Principal {
+			return rag.Principal{Subject: "w", TenantID: "default", Groups: []string{"w"}}
+		},
+	}
+	for name, writer := range writers {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			var n atomic.Int64
+			e := open(t, stubConfig(databases(t)["sqlite"](t), "a"), &n)
+			p := e.LocalPrincipal()
+			if _, err := e.Ingest(ctx, p, rag.IngestRequest{Collection: "docs", Files: corpus, Wait: true}); err != nil {
+				t.Fatal(err)
+			}
+			embedded := n.Load()
+			res, err := e.Ingest(ctx, writer(e), rag.IngestRequest{Collection: "docs", Files: corpus, Wait: true})
+			if err != nil || len(res.JobIDs) != 0 {
+				t.Fatalf("re-ingest = %+v, %v; want no job", res, err)
+			}
+			doc, err := e.GetDocument(ctx, p, rag.DocRef{Collection: "docs", Path: "cats.md"})
+			if err != nil || doc.Version != 1 || doc.Status != rag.DocReady || n.Load() != embedded {
+				t.Fatalf("after re-ingest: %+v, %v, embedded %d (was %d)", doc, err, n.Load(), embedded)
+			}
+		})
+	}
+}
+
+// hookStore runs onSettled once, the first time MissingEmbeddings finds
+// nothing, and fails embed enqueues while failEnqueue is set.
+type hookStore struct {
+	store.Store
+	onSettled   func()
+	failEnqueue bool
+}
+
+func (h *hookStore) MissingEmbeddings(ctx context.Context, p rag.Principal, col string, limit int) ([]rag.Chunk, error) {
+	out, err := h.Store.MissingEmbeddings(ctx, p, col, limit)
+	if err == nil && len(out) == 0 && h.onSettled != nil {
+		f := h.onSettled
+		h.onSettled = nil
+		f()
+	}
+	return out, err
+}
+
+func (h *hookStore) EnqueueJob(ctx context.Context, p rag.Principal, e queue.Enqueue) (rag.JobID, error) {
+	if h.failEnqueue && e.Kind == rag.JobEmbedDocument {
+		return "", errors.New("crashed before the enqueue")
+	}
+	return h.Store.EnqueueJob(ctx, p, e)
+}
+
+func openHooked(t *testing.T, cfg config.Config, embedded *atomic.Int64, h *hookStore) *engine.Engine {
+	t.Helper()
+	e, err := engine.New(context.Background(), &cfg,
+		engine.WithLocalFactory(func(c config.Embedder) (embed.Embedder, error) { return stub{model: c.Model, embedded: embedded}, nil }),
+		engine.WithStoreWrapper(func(s store.Store) store.Store { h.Store = s; return h }))
+	if err != nil {
 		t.Fatal(err)
 	}
-	embedded := n.Load()
-	res, err := e.Ingest(ctx, p, rag.IngestRequest{Collection: "docs", Files: corpus, Wait: true})
-	if err != nil || len(res.JobIDs) != 0 {
-		t.Fatalf("re-ingest = %+v, %v; want no job", res, err)
+	t.Cleanup(func() { _ = e.Close() })
+	return e
+}
+
+var birds = []rag.IngestFile{{Path: "birds.md", Content: []byte("# Birds\n\nBirds sing at dawn.\n")}}
+
+// wantSearchable requires birds.md to be ready and the top vector hit.
+func wantSearchable(t *testing.T, e *engine.Engine) {
+	t.Helper()
+	ctx := context.Background()
+	p := e.LocalPrincipal()
+	if doc, err := e.GetDocument(ctx, p, rag.DocRef{Collection: "docs", Path: "birds.md"}); err != nil || doc.Status != rag.DocReady {
+		t.Fatalf("birds.md = %+v, %v; want ready", doc, err)
 	}
-	doc, err := e.GetDocument(ctx, p, rag.DocRef{Collection: "docs", Path: "cats.md"})
-	if err != nil || doc.Version != 1 || doc.Status != rag.DocReady || n.Load() != embedded {
-		t.Fatalf("after re-ingest: %+v, %v, embedded %d (was %d)", doc, err, n.Load(), embedded)
+	hits, err := e.Search(ctx, p, rag.SearchRequest{Query: "birds sing dawn", Mode: rag.SearchVector})
+	if err != nil || len(hits) == 0 || hits[0].Path != "birds.md" {
+		t.Fatalf("vector search = %+v, %v; want birds.md first", hits, err)
+	}
+}
+
+func TestDocWrittenWhileTheEmbedJobRunsIsEmbedded(t *testing.T) {
+	for name, db := range databases(t) {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			var n atomic.Int64
+			h := &hookStore{}
+			e := openHooked(t, stubConfig(db(t), "a"), &n, h)
+			p := e.LocalPrincipal()
+			// The write lands after the running job's last check and
+			// coalesces into it.
+			h.onSettled = func() {
+				if _, err := e.Ingest(ctx, p, rag.IngestRequest{Collection: "docs", Files: birds}); err != nil {
+					t.Error(err)
+				}
+			}
+			if _, err := e.Ingest(ctx, p, rag.IngestRequest{Collection: "docs", Files: corpus, Wait: true}); err != nil {
+				t.Fatal(err)
+			}
+			wantSearchable(t, e)
+		})
+	}
+}
+
+func TestDocSavedWithoutAJobIsEmbeddedAfterRestart(t *testing.T) {
+	for name, db := range databases(t) {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			dbc := db(t)
+			var n atomic.Int64
+			first := openHooked(t, stubConfig(dbc, "a"), &n, &hookStore{failEnqueue: true})
+			if _, err := first.Ingest(ctx, first.LocalPrincipal(), rag.IngestRequest{Collection: "docs", Files: birds}); err == nil {
+				t.Fatal("ingest succeeded although its enqueue failed")
+			}
+			_ = first.Close()
+
+			e := open(t, stubConfig(dbc, "a"), &n)
+			if err := e.Drain(ctx); err != nil {
+				t.Fatal(err)
+			}
+			wantSearchable(t, e)
+		})
 	}
 }
 

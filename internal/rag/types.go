@@ -174,6 +174,11 @@ const (
 	SearchLexical SearchMode = "lexical"
 )
 
+// Valid reports whether m is one of the known search modes.
+func (m SearchMode) Valid() bool {
+	return m == SearchHybrid || m == SearchVector || m == SearchLexical
+}
+
 // SearchRequest is a query against one or more collections.
 type SearchRequest struct {
 	Query       string     `json:"query"`

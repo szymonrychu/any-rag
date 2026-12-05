@@ -1,0 +1,146 @@
+package storetest
+
+import (
+	"context"
+	"slices"
+	"testing"
+
+	"github.com/szymonrychu/any-rag/internal/embed"
+	"github.com/szymonrychu/any-rag/internal/rag"
+	"github.com/szymonrychu/any-rag/internal/store"
+)
+
+func hashes(cs []rag.Chunk) []string {
+	out := make([]string, len(cs))
+	for i, c := range cs {
+		out[i] = c.ChunkHash
+	}
+	return out
+}
+
+func (f vecFixture) missing(t *testing.T, p rag.Principal, limit int) []string {
+	t.Helper()
+	cs, err := f.s.MissingEmbeddings(context.Background(), p, "docs", limit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range cs {
+		if c.Text != c.ChunkHash {
+			t.Fatalf("missing chunk %+v: want its text", c)
+		}
+	}
+	return hashes(cs)
+}
+
+func (f vecFixture) status(t *testing.T, path string) rag.DocStatus {
+	t.Helper()
+	d, err := f.s.GetDocument(context.Background(), f.a, rag.DocRef{Collection: "docs", Path: path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return d.Status
+}
+
+func (f vecFixture) pending(t *testing.T) []store.TenantCollection {
+	t.Helper()
+	cols, err := f.s.PendingCollections(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cols
+}
+
+// RunEmbedding executes the embedding bookkeeping conformance suite:
+// MissingEmbeddings, SetCollectionSpace, PendingCollections and DocRefs.
+func RunEmbedding(t *testing.T, open Opener) {
+	ctx := context.Background()
+	vec := func(x float32) []float32 { v := make([]float32, vecDims); v[0] = x; return v }
+
+	t.Run("MissingEmbeddingsListsEachUnembeddedLiveHashOnce", func(t *testing.T) {
+		f := vecSetup(t, open)
+		f.put(t, f.a, "docs", "a.md", "r1", "h1", "h2")
+		f.put(t, f.a, "docs", "b.md", "r1", "h2", "h3")
+		f.embed(t, f.a, store.Embedding{ChunkHash: "h1", Vector: vec(1)})
+		if got := f.missing(t, f.a, 10); !slices.Equal(got, []string{"h2", "h3"}) {
+			t.Fatalf("missing = %v, want [h2 h3]", got)
+		}
+		if got := f.missing(t, f.a, 1); !slices.Equal(got, []string{"h2"}) {
+			t.Fatalf("missing limit 1 = %v, want [h2]", got)
+		}
+		if got := f.missing(t, f.b, 10); len(got) != 0 {
+			t.Fatalf("other tenant missing = %v, want none", got)
+		}
+		if err := f.s.DeleteDocument(ctx, f.a, rag.DocRef{Collection: "docs", Path: "b.md"}); err != nil {
+			t.Fatal(err)
+		}
+		if got := f.missing(t, f.a, 10); !slices.Equal(got, []string{"h2"}) {
+			t.Fatalf("missing after delete = %v, want [h2]", got)
+		}
+	})
+
+	t.Run("SetCollectionSpaceRebindsAndMarksDocumentsPending", func(t *testing.T) {
+		f := vecSetup(t, open)
+		f.put(t, f.a, "docs", "a.md", "r1", "h1")
+		f.embed(t, f.a, store.Embedding{ChunkHash: "h1", Vector: vec(1)})
+		if s := f.status(t, "a.md"); s != rag.DocReady || len(f.pending(t)) != 0 {
+			t.Fatalf("before: status %s, pending %v; want ready, none", s, f.pending(t))
+		}
+		other, err := f.s.RegisterSpace(ctx, embed.Space{Provider: "stub", Model: "other", Dims: vecDims}, 256)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := f.s.SetCollectionSpace(ctx, f.a, "docs", other); err != nil {
+			t.Fatal(err)
+		}
+		cols, err := f.s.ListCollections(ctx, f.a)
+		if err != nil || len(cols) != 1 || cols[0].SpaceID != other {
+			t.Fatalf("collections = %+v, %v; want docs in the new space", cols, err)
+		}
+		want := []store.TenantCollection{{TenantID: f.a.TenantID, Name: "docs"}}
+		if s, p := f.status(t, "a.md"), f.pending(t); s != rag.DocPending || !slices.Equal(p, want) {
+			t.Fatalf("after: status %s, pending %v; want pending, %v", s, p, want)
+		}
+		if got := f.missing(t, f.a, 10); !slices.Equal(got, []string{"h1"}) {
+			t.Fatalf("missing in the new space = %v, want [h1]", got)
+		}
+		if err := f.s.PutEmbeddings(ctx, f.a, other, []store.Embedding{{ChunkHash: "h1", Vector: vec(1)}}); err != nil {
+			t.Fatal(err)
+		}
+		if s := f.status(t, "a.md"); s != rag.DocReady || len(f.pending(t)) != 0 {
+			t.Fatalf("re-embedded: status %s, pending %v; want ready, none", s, f.pending(t))
+		}
+	})
+
+	t.Run("DocRefsMapsOnlyReadableDocumentsOfTheTenant", func(t *testing.T) {
+		f := vecSetup(t, open)
+		f.put(t, f.a, "docs", "a.md", "r1", "h1")
+		f.put(t, f.a, "docs", "b.md", "r2", "h2")
+		f.put(t, f.b, "docs", "c.md", "r1", "h3")
+		id := func(p rag.Principal, path string) rag.DocumentID {
+			d, err := f.s.GetDocument(ctx, p, rag.DocRef{Collection: "docs", Path: path})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return d.ID
+		}
+		a, b, c := id(f.a, "a.md"), id(f.a, "b.md"), id(f.b, "c.md")
+		cases := map[string]struct {
+			p    rag.Principal
+			want map[rag.DocumentID]rag.DocRef
+		}{
+			"reader sees its group": {reader(f.a.TenantID, "r1"), map[rag.DocumentID]rag.DocRef{a: {Collection: "docs", Path: "a.md"}}},
+			"admin sees the tenant": {f.a, map[rag.DocumentID]rag.DocRef{a: {Collection: "docs", Path: "a.md"}, b: {Collection: "docs", Path: "b.md"}}},
+		}
+		for name, tc := range cases {
+			got, err := f.s.DocRefs(ctx, tc.p, []rag.DocumentID{a, b, c})
+			if err != nil || len(got) != len(tc.want) {
+				t.Fatalf("%s: DocRefs = %v, %v; want %v", name, got, err, tc.want)
+			}
+			for k, v := range tc.want {
+				if got[k] != v {
+					t.Fatalf("%s: DocRefs = %v, want %v", name, got, tc.want)
+				}
+			}
+		}
+	})
+}

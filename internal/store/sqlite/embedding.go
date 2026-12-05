@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 
 	"github.com/szymonrychu/any-rag/internal/rag"
+	"github.com/szymonrychu/any-rag/internal/store"
 )
 
 // SetCollectionSpace rebinds the collection and marks its live documents pending.
@@ -47,15 +48,19 @@ func (s *Store) MissingEmbeddings(ctx context.Context, p rag.Principal, collecti
 	return out, rows.Err()
 }
 
-// DocRefs maps the tenant's document ids to collection and path.
+// DocRefs maps the readable ones of the tenant's document ids to collection and path.
 func (s *Store) DocRefs(ctx context.Context, p rag.Principal, ids []rag.DocumentID) (map[rag.DocumentID]rag.DocRef, error) {
 	js, err := json.Marshal(ids)
 	if err != nil {
 		return nil, err
 	}
+	args, err := withACL(p, p.TenantID, string(js))
+	if err != nil {
+		return nil, err
+	}
 	rows, err := s.ro.QueryContext(ctx, `SELECT d.id, col.name, d.path FROM documents d
 		JOIN collections col ON col.tenant_id = d.tenant_id AND col.id = d.collection_id
-		WHERE d.tenant_id = ? AND d.id IN (SELECT value FROM json_each(?))`, p.TenantID, string(js))
+		WHERE d.tenant_id = ? AND d.id IN (SELECT value FROM json_each(?)) AND `+readACL, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -68,6 +73,26 @@ func (s *Store) DocRefs(ctx context.Context, p rag.Principal, ids []rag.Document
 			return nil, err
 		}
 		out[id] = ref
+	}
+	return out, rows.Err()
+}
+
+// PendingCollections lists the collections, of every tenant, with live pending documents.
+func (s *Store) PendingCollections(ctx context.Context) ([]store.TenantCollection, error) {
+	rows, err := s.ro.QueryContext(ctx, `SELECT DISTINCT col.tenant_id, col.name FROM collections col
+		JOIN documents d ON d.tenant_id = col.tenant_id AND d.collection_id = col.id
+		WHERE d.status = ? AND d.deleted_at IS NULL ORDER BY col.tenant_id, col.name`, statusPending)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []store.TenantCollection
+	for rows.Next() {
+		var c store.TenantCollection
+		if err := rows.Scan(&c.TenantID, &c.Name); err != nil {
+			return nil, err
+		}
+		out = append(out, c)
 	}
 	return out, rows.Err()
 }

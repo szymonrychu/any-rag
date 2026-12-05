@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/szymonrychu/any-rag/internal/access"
 	"github.com/szymonrychu/any-rag/internal/config"
 	"github.com/szymonrychu/any-rag/internal/embed"
@@ -39,7 +40,8 @@ var _ rag.Service = (*Engine)(nil)
 type Option func(*options)
 
 type options struct {
-	local func(config.Embedder) (embed.Embedder, error)
+	local     func(config.Embedder) (embed.Embedder, error)
+	wrapStore func(store.Store) store.Store
 }
 
 // WithLocalFactory replaces how kind local embedders are built (tests use a stub).
@@ -54,7 +56,9 @@ func WithLocalFactory(f func(config.Embedder) (embed.Embedder, error)) Option {
 // embedder's space registered. It then reconciles the configured collections
 // of the default tenant (creating missing ones and re-embedding those whose
 // embedder changed space) and enqueues restamp_acl when the rules hash
-// changed. Config problems wrap config.ErrInvalid.
+// changed, and an embed job for every collection holding pending documents
+// (a write whose enqueue was lost to a crash). Config problems wrap
+// config.ErrInvalid.
 func New(ctx context.Context, cfg *config.Config, opts ...Option) (*Engine, error) {
 	o := options{local: local.Factory(models.NewManager(cfg.Models.CacheDir))}
 	for _, f := range opts {
@@ -71,6 +75,9 @@ func New(ctx context.Context, cfg *config.Config, opts ...Option) (*Engine, erro
 	st, err := openStore(ctx, cfg.Database)
 	if err != nil {
 		return nil, err
+	}
+	if o.wrapStore != nil {
+		st = o.wrapStore(st)
 	}
 	e := &Engine{st: st, rules: rules, embedders: reg, spaces: map[rag.SpaceID]embed.Embedder{}, byName: map[string]rag.SpaceID{},
 		principal: rules.Resolve(access.LocalPrincipal(cfg.Local.Principal, rag.TenantID(cfg.Tenancy.DefaultTenant)))}
@@ -133,8 +140,26 @@ func (e *Engine) start(ctx context.Context, cfg *config.Config) error {
 			return err
 		}
 	}
-	_, _, err = EnqueueRestamp(ctx, e.st, e.rules, sys)
-	return err
+	if _, _, err = EnqueueRestamp(ctx, e.st, e.rules, sys); err != nil {
+		return err
+	}
+	return e.sweepPending(ctx)
+}
+
+// sweepPending queues an embed job for every collection, of any tenant, with
+// pending documents, so a version saved before a crash lost its enqueue is
+// still embedded.
+func (e *Engine) sweepPending(ctx context.Context) error {
+	cols, err := e.st.PendingCollections(ctx)
+	if err != nil {
+		return err
+	}
+	for _, c := range cols {
+		if _, err := e.enqueueEmbed(ctx, system(c.TenantID), rag.JobEmbedDocument, c.Name); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // reembed moves a collection to another space and queues its re-embedding;
@@ -152,19 +177,30 @@ func system(t rag.TenantID) rag.Principal {
 	return rag.Principal{Subject: "system", TenantID: t, Admin: true}
 }
 
+// embedPayload names the collection; Nonce differs per enqueue so one that
+// coalesces into a running job replaces its payload, which makes the queue
+// run the job again on completion (a write after its last check is not lost).
 type embedPayload struct {
 	Collection string `json:"collection"`
+	Nonce      string `json:"nonce"`
 }
 
 // enqueueEmbed queues embedding of a collection's missing chunk hashes,
 // deduplicated per collection: a burst of ingests coalesces into one job.
 func (e *Engine) enqueueEmbed(ctx context.Context, p rag.Principal, kind rag.JobKind, collection string) (rag.JobID, error) {
-	pl, err := json.Marshal(embedPayload{Collection: collection})
+	nonce, err := uuid.NewV7()
+	if err != nil {
+		return "", err
+	}
+	pl, err := json.Marshal(embedPayload{Collection: collection, Nonce: nonce.String()})
 	if err != nil {
 		return "", err
 	}
 	return e.st.EnqueueJob(ctx, p, queue.Enqueue{Kind: kind, Payload: pl, DedupKey: collection})
 }
+
+// waitPoll is how often wait re-checks a job scheduled to retry later.
+const waitPoll = 250 * time.Millisecond
 
 // wait runs due jobs inline (the same worker code as service mode) until job
 // id is finished, polling while a retry is scheduled for later.
@@ -186,7 +222,7 @@ func (e *Engine) wait(ctx context.Context, p rag.Principal, id rag.JobID) error 
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-time.After(250 * time.Millisecond):
+		case <-time.After(waitPoll):
 		}
 	}
 }

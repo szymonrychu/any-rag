@@ -111,6 +111,12 @@ type LexicalIndex interface {
 	Lexical(ctx context.Context, p rag.Principal, q LexicalQuery) ([]LexicalHit, error)
 }
 
+// TenantCollection names a collection of a tenant.
+type TenantCollection struct {
+	TenantID rag.TenantID
+	Name     string
+}
+
 // Store is the persistence seam.
 type Store interface {
 	VectorIndex
@@ -143,8 +149,11 @@ type Store interface {
 	// collection's live documents whose hash has no embedding in the
 	// collection's space (only ChunkHash, HeadingPath and Text are set).
 	MissingEmbeddings(ctx context.Context, p rag.Principal, collection string, limit int) ([]rag.Chunk, error)
-	// DocRefs maps document ids of the tenant to their collection and path.
-	// It does not join read groups: callers pass ids from read-filtered results.
+	// PendingCollections lists, across tenants, the collections holding
+	// live pending documents (the startup sweep re-queues their embedding).
+	PendingCollections(ctx context.Context) ([]TenantCollection, error)
+	// DocRefs maps document ids of the tenant that the principal may read to
+	// their collection and path; other ids are left out.
 	DocRefs(ctx context.Context, p rag.Principal, ids []rag.DocumentID) (map[rag.DocumentID]rag.DocRef, error)
 
 	// PutDocument writes a new version with its chunks, groups and a change

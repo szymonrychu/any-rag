@@ -10,6 +10,7 @@ import (
 	"io"
 
 	"github.com/google/uuid"
+	"github.com/szymonrychu/any-rag/internal/embed"
 	"github.com/szymonrychu/any-rag/internal/markdown"
 	"github.com/szymonrychu/any-rag/internal/queue"
 	"github.com/szymonrychu/any-rag/internal/rag"
@@ -50,18 +51,21 @@ func (e *Engine) DeleteCollection(ctx context.Context, p rag.Principal, name str
 
 // Ingest writes each changed file as a new document version and queues its
 // collection's embedding; unchanged content is skipped. With Wait it runs the
-// queue inline until the job is finished (local blocking mode).
+// queue inline until every changed document is embedded (local blocking mode).
 func (e *Engine) Ingest(ctx context.Context, p rag.Principal, req rag.IngestRequest) (rag.IngestResult, error) {
 	var res rag.IngestResult
-	changed := false
+	var changed []rag.DocRef
 	for _, f := range req.Files {
-		ok, err := e.ingestFile(ctx, p, rag.DocRef{Collection: req.Collection, Path: f.Path}, f.Content)
+		ref := rag.DocRef{Collection: req.Collection, Path: f.Path}
+		ok, err := e.ingestFile(ctx, p, ref, f.Content)
 		if err != nil {
 			return res, err
 		}
-		changed = changed || ok
+		if ok {
+			changed = append(changed, ref)
+		}
 	}
-	if !changed {
+	if len(changed) == 0 {
 		return res, nil
 	}
 	id, err := e.enqueueEmbed(ctx, p, rag.JobEmbedDocument, req.Collection)
@@ -70,9 +74,39 @@ func (e *Engine) Ingest(ctx context.Context, p rag.Principal, req rag.IngestRequ
 	}
 	res.JobIDs = append(res.JobIDs, id)
 	if req.Wait {
-		return res, e.wait(ctx, p, id)
+		return res, e.waitEmbedded(ctx, p, id, req.Collection, changed)
 	}
 	return res, nil
+}
+
+// waitEmbedded waits for job id, then until none of refs is pending: a
+// document still pending once its job is done (written again meanwhile)
+// gets the collection's embedding queued again.
+func (e *Engine) waitEmbedded(ctx context.Context, p rag.Principal, id rag.JobID, collection string, refs []rag.DocRef) error {
+	sys := system(p.TenantID)
+	for {
+		if err := e.wait(ctx, p, id); err != nil {
+			return err
+		}
+		pending := false
+		for _, ref := range refs {
+			doc, err := e.st.GetDocument(ctx, sys, ref)
+			if err != nil {
+				return err
+			}
+			if doc.Status == rag.DocFailed {
+				return fmt.Errorf("document %s/%s: embedding failed", ref.Collection, ref.Path)
+			}
+			pending = pending || (!doc.Deleted && doc.Status == rag.DocPending)
+		}
+		if !pending {
+			return nil
+		}
+		var err error
+		if id, err = e.enqueueEmbed(ctx, p, rag.JobEmbedDocument, collection); err != nil {
+			return err
+		}
+	}
 }
 
 // ingestFile writes one file and reports whether its content changed.
@@ -84,7 +118,9 @@ func (e *Engine) ingestFile(ctx context.Context, p rag.Principal, ref rag.DocRef
 	src := markdown.Normalize(content)
 	sum := sha256.Sum256(src)
 	hash := hex.EncodeToString(sum[:])
-	prev, err := e.st.GetDocument(ctx, p, ref)
+	// Read as the system identity: the write is authorized, and the no-op
+	// check must not depend on the caller's read groups.
+	prev, err := e.st.GetDocument(ctx, system(p.TenantID), ref)
 	switch {
 	case err == nil && !prev.Deleted && prev.ContentHash == hash:
 		return false, nil
@@ -115,60 +151,92 @@ func (e *Engine) ingestFile(ctx context.Context, p rag.Principal, ref rag.DocRef
 	return err == nil, err
 }
 
+// maxSettleRounds bounds how often one embed job finds new work after it
+// thought it was done; past it the job retries later with backoff.
+const maxSettleRounds = 8
+
 // embedHandler runs embed_document and reembed_collection jobs: it embeds
 // every chunk hash of the collection missing from its space, then marks ready
-// the documents whose hashes are all embedded. A job for a collection that is
-// gone completes as a no-op, as does one whose work an earlier job did.
+// the documents whose hashes are all embedded, and checks again for versions
+// written meanwhile. A job for a collection that is gone completes as a
+// no-op, as does one whose work an earlier job did.
 func (e *Engine) embedHandler(ctx context.Context, j queue.Claimed) error {
 	var pl embedPayload
 	if err := json.Unmarshal(j.Payload, &pl); err != nil {
 		return queue.Permanent(fmt.Errorf("%s payload: %w", j.Kind, err))
 	}
 	sys := system(j.TenantID)
-	cols, err := e.st.ListCollections(ctx, sys)
-	if err != nil {
+	col, ok, err := e.collection(ctx, sys, pl.Collection)
+	if err != nil || !ok {
 		return err
 	}
-	var col *rag.Collection
-	for i := range cols {
-		if cols[i].Name == pl.Collection {
-			col = &cols[i]
-		}
-	}
-	if col == nil {
-		return nil
-	}
-	emb, ok := e.spaces[col.SpaceID]
-	if !ok {
+	emb, has := e.spaces[col.SpaceID]
+	if !has {
 		return queue.Permanent(fmt.Errorf("collection %q: no configured embedder for space %d", col.Name, col.SpaceID))
 	}
-	for {
+	for settled := 0; ; {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		missing, err := e.st.MissingEmbeddings(ctx, sys, col.Name, embedBatch)
-		if err != nil || len(missing) == 0 {
-			if err != nil {
-				return err
-			}
-			return e.st.PutEmbeddings(ctx, sys, col.SpaceID, nil)
-		}
-		var texts []string
-		var es []store.Embedding
-		for _, c := range missing {
-			for w, t := range (markdown.Chunk{HeadingPath: c.HeadingPath, Text: c.Text}).Windows(emb.MaxTokens(), emb.MaxTokens()/8) {
-				texts = append(texts, t)
-				es = append(es, store.Embedding{ChunkHash: c.ChunkHash, Window: w})
-			}
-		}
-		vecs, err := emb.EmbedDocuments(ctx, texts)
 		if err != nil {
 			return err
 		}
-		for i := range es {
-			es[i].Vector = vecs[i]
+		if len(missing) == 0 {
+			// Nothing new to store: the call only marks ready the documents
+			// whose hashes are all embedded already (unchanged chunks, empty
+			// documents).
+			if err := e.st.PutEmbeddings(ctx, sys, col.SpaceID, nil); err != nil {
+				return err
+			}
+			if missing, err = e.st.MissingEmbeddings(ctx, sys, col.Name, embedBatch); err != nil {
+				return err
+			}
+			if len(missing) == 0 {
+				return nil
+			}
+			if settled++; settled > maxSettleRounds {
+				return fmt.Errorf("collection %q: still changing after %d rounds", col.Name, maxSettleRounds)
+			}
 		}
-		if err := e.st.PutEmbeddings(ctx, sys, col.SpaceID, es); err != nil {
+		if err := e.embed(ctx, sys, emb, col.SpaceID, missing); err != nil {
 			return err
 		}
 	}
+}
+
+// collection returns the tenant's collection by name; false when it is gone.
+func (e *Engine) collection(ctx context.Context, p rag.Principal, name string) (rag.Collection, bool, error) {
+	cols, err := e.st.ListCollections(ctx, p)
+	if err != nil {
+		return rag.Collection{}, false, err
+	}
+	for _, c := range cols {
+		if c.Name == name {
+			return c, true, nil
+		}
+	}
+	return rag.Collection{}, false, nil
+}
+
+// embed embeds the chunks window by window and stores the vectors.
+func (e *Engine) embed(ctx context.Context, p rag.Principal, emb embed.Embedder, space rag.SpaceID, chunks []rag.Chunk) error {
+	var texts []string
+	var es []store.Embedding
+	for _, c := range chunks {
+		for w, t := range (markdown.Chunk{HeadingPath: c.HeadingPath, Text: c.Text}).Windows(emb.MaxTokens(), emb.MaxTokens()/8) {
+			texts = append(texts, t)
+			es = append(es, store.Embedding{ChunkHash: c.ChunkHash, Window: w})
+		}
+	}
+	vecs, err := emb.EmbedDocuments(ctx, texts)
+	if err != nil {
+		return err
+	}
+	for i := range es {
+		es[i].Vector = vecs[i]
+	}
+	return e.st.PutEmbeddings(ctx, p, space, es)
 }
 
 // GetDocument returns a readable document.

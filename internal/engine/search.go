@@ -23,7 +23,7 @@ func (e *Engine) Search(ctx context.Context, p rag.Principal, req rag.SearchRequ
 	if mode == "" {
 		mode = rag.SearchHybrid
 	}
-	if !slices.Contains([]rag.SearchMode{rag.SearchHybrid, rag.SearchVector, rag.SearchLexical}, mode) {
+	if !mode.Valid() {
 		return nil, fmt.Errorf("search mode %q: want hybrid, vector or lexical", mode)
 	}
 	limit := req.Limit
@@ -62,11 +62,7 @@ func (e *Engine) Search(ctx context.Context, p rag.Principal, req rag.SearchRequ
 		if err != nil {
 			return nil, err
 		}
-		ids := make([]rag.ChunkID, len(hits))
-		for i, h := range hits {
-			ids[i] = h.ChunkID
-		}
-		lists = append(lists, ids)
+		lists = append(lists, chunkIDs(hits, func(h store.LexicalHit) rag.ChunkID { return h.ChunkID }))
 	}
 	return e.hits(ctx, p, search.Fuse(limit, lists...))
 }
@@ -84,11 +80,16 @@ func (e *Engine) vectorList(ctx context.Context, p rag.Principal, space rag.Spac
 	if err != nil {
 		return nil, err
 	}
+	return chunkIDs(hits, func(h store.VectorHit) rag.ChunkID { return h.ChunkID }), nil
+}
+
+// chunkIDs keeps the ranked chunk ids of a hit list.
+func chunkIDs[H any](hits []H, id func(H) rag.ChunkID) []rag.ChunkID {
 	ids := make([]rag.ChunkID, len(hits))
 	for i, h := range hits {
-		ids[i] = h.ChunkID
+		ids[i] = id(h)
 	}
-	return ids, nil
+	return ids
 }
 
 // hits loads the fused chunks with their citations, keeping the fused order.
