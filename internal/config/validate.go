@@ -7,12 +7,20 @@ import (
 	"slices"
 )
 
+// roles are the valid server roles; Default enables all of them.
+var roles = []string{"api", "mcp", "ui", "worker"}
+
 var nameRe = regexp.MustCompile(`^[a-z0-9_-]+$`)
 
 // Validate checks the configuration and reports every problem at once.
 func (c Config) Validate() error {
 	var errs []error
 	bad := func(format string, a ...any) { errs = append(errs, fmt.Errorf(format, a...)) }
+	checkName := func(path, name string) {
+		if !nameRe.MatchString(name) {
+			bad("%s.name: %q must match [a-z0-9_-] (lowercase)", path, name)
+		}
+	}
 	oneOf := func(path, val string, allowed ...string) {
 		if !slices.Contains(allowed, val) {
 			bad("%s: %q is not one of %v", path, val, allowed)
@@ -24,9 +32,7 @@ func (c Config) Validate() error {
 		bad("database.url: required")
 	}
 	for name, e := range c.Embedders {
-		if !nameRe.MatchString(name) {
-			bad("embedders.%s: name must match [a-z0-9_-] (lowercase, so ENV overrides can address it)", name)
-		}
+		checkName("embedders."+name, name)
 		oneOf("embedders."+name+".kind", e.Kind, "openai", "local")
 		if e.Model == "" {
 			bad("embedders.%s.model: required", name)
@@ -37,8 +43,8 @@ func (c Config) Validate() error {
 		if col.Name == "" || seen[col.Name] {
 			bad("collections[%d].name: %q is empty or duplicated", i, col.Name)
 		}
-		if col.Name != "" && !nameRe.MatchString(col.Name) {
-			bad("collections[%d].name: %q must match [a-z0-9_-] (lowercase)", i, col.Name)
+		if col.Name != "" {
+			checkName(fmt.Sprintf("collections[%d]", i), col.Name)
 		}
 		seen[col.Name] = true
 		if _, ok := c.Embedders[col.Embedder]; !ok {
@@ -46,7 +52,7 @@ func (c Config) Validate() error {
 		}
 	}
 	for i, r := range c.Server.Roles {
-		oneOf(fmt.Sprintf("server.roles[%d]", i), r, "api", "mcp", "ui", "worker")
+		oneOf(fmt.Sprintf("server.roles[%d]", i), r, roles...)
 	}
 	if c.Queue.Workers < 1 {
 		bad("queue.workers: must be at least 1")

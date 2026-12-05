@@ -30,7 +30,6 @@ func loadConfig(cmd *cobra.Command) (*config.Config, error) {
 	if err != nil {
 		return nil, &ConfigError{Err: err}
 	}
-	NewLogger(cmd.ErrOrStderr(), cfg.Log.Level, cfg.Log.Format).Debug("config loaded", "path", path)
 	return cfg, nil
 }
 

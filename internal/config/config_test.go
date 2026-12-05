@@ -216,3 +216,23 @@ func TestRedactedMasksExtraBodyAndURLPasswords(t *testing.T) {
 		t.Error("Redacted must not mutate the original")
 	}
 }
+
+func TestRedactURLMasksSecrets(t *testing.T) {
+	cases := []struct{ name, in, want string }{
+		{"unparseable", "postgres://u:p@%zz/db", "***"},
+		{"query password", "postgres://h.example.com/db?sslmode=require&sslpassword=hunter2", "postgres://h.example.com/db?sslmode=require&sslpassword=***"},
+		{"query token mixed case", "https://h.example.com/x?ApiToken=abc&a=b", "https://h.example.com/x?ApiToken=***&a=b"},
+		{"userinfo and query", "postgres://u:pw@h.example.com/db?client_secret=s", "postgres://u:***@h.example.com/db?client_secret=***"},
+		{"keyword dsn", "host=h.example.com user=u password=hunter2 dbname=d", "host=h.example.com user=u password=*** dbname=d"},
+		{"keyword dsn quoted", "host=h password='a b' sslpassword=x", "host=h password=*** sslpassword=***"},
+		{"plain url", "https://h.example.com/db", "https://h.example.com/db"},
+	}
+	for _, tc := range cases {
+		cfg := config.Default()
+		cfg.Database.URL = tc.in
+		out := cfg.Redacted().String()
+		if !strings.Contains(out, "url: "+tc.want) && !strings.Contains(out, "url: '"+tc.want+"'") && !strings.Contains(out, "url: \""+tc.want+"\"") {
+			t.Errorf("%s: want url %q in:\n%s", tc.name, tc.want, out)
+		}
+	}
+}

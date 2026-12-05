@@ -5,6 +5,8 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -150,7 +152,7 @@ func Default() Config {
 		Database: Database{Driver: "sqlite", URL: "file:" + filepath.Join(dataDir(), "any-rag.db")},
 		Tenancy:  Tenancy{DefaultTenant: "default"},
 		Local:    Local{Principal: Principal{Subject: "local", Groups: []string{"*"}}},
-		Server:   Server{Listen: "127.0.0.1:7878", Roles: []string{"api", "mcp", "ui", "worker"}},
+		Server:   Server{Listen: "127.0.0.1:7878", Roles: slices.Clone(roles)},
 		Queue:    Queue{Workers: 2, Lease: 60 * time.Second, MaxAttempts: 8},
 		Sync:     Sync{TombstoneRetention: 2160 * time.Hour},
 		Log:      Log{Level: "info", Format: "text"},
@@ -204,15 +206,52 @@ func maskValues(m map[string]any) map[string]any {
 	return out
 }
 
+// secretKeyRe matches keys whose values must never be shown.
+var secretKeyRe = regexp.MustCompile(`(?i)password|secret|token`)
+
+// dsnSecretRe matches password-like key=value pairs of a libpq keyword DSN.
+var dsnSecretRe = regexp.MustCompile(`(?i)(\b[\w.-]*(?:password|secret|token)[\w.-]*\s*=\s*)('(?:[^'\\]|\\.)*'|\S+)`)
+
+// redactURL masks the userinfo password and password-like query values of a URL,
+// and password-like values of a keyword DSN. An unparseable value is fully masked.
 func redactURL(raw string) string {
+	if !strings.Contains(raw, "://") && strings.Contains(raw, "=") {
+		return dsnSecretRe.ReplaceAllString(raw, "${1}"+redacted)
+	}
 	u, err := url.Parse(raw)
-	if err != nil || u.User == nil {
-		return raw
+	if err != nil {
+		return redacted
 	}
-	if _, has := u.User.Password(); has {
-		u.User = url.UserPassword(u.User.Username(), redacted)
+	userinfo := ""
+	if u.User != nil {
+		userinfo = url.User(u.User.Username()).String()
+		if _, has := u.User.Password(); has {
+			userinfo += ":" + redacted
+		}
+		userinfo += "@"
 	}
-	return strings.Replace(u.String(), url.QueryEscape(redacted), redacted, 1)
+	pairs := strings.Split(u.RawQuery, "&")
+	for i, p := range pairs {
+		key, _, hasVal := strings.Cut(p, "=")
+		if k, err := url.QueryUnescape(key); err == nil {
+			key = k
+		}
+		if hasVal && secretKeyRe.MatchString(key) {
+			pairs[i] = p[:strings.Index(p, "=")+1] + redacted
+		}
+	}
+	u.RawQuery = strings.Join(pairs, "&")
+	u.User = nil
+	out := u.String()
+	if userinfo != "" {
+		scheme := u.Scheme + "://"
+		if strings.HasPrefix(out, scheme) {
+			out = scheme + userinfo + out[len(scheme):]
+		} else {
+			out = userinfo + out
+		}
+	}
+	return out
 }
 
 // Redacted is a secret-free view of a Config.

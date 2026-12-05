@@ -102,7 +102,8 @@ func Load(opts Options) (*Config, error) {
 func loadFile(k *koanf.Koanf, explicit string) (map[string]bool, error) {
 	path, required := explicit, explicit != ""
 	if path == "" {
-		path, required = os.Getenv(envPath), os.Getenv(envPath) != ""
+		path = os.Getenv(envPath)
+		required = path != ""
 	}
 	if path == "" {
 		path = findFile()
@@ -181,6 +182,8 @@ func expand(s string) string {
 	})
 }
 
+// expandAll expands strings in place inside maps and slices; it returns the
+// expanded value, which differs from v only when v is a string.
 func expandAll(v any) any {
 	switch t := v.(type) {
 	case string:

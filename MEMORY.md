@@ -14,5 +14,5 @@ Non-obvious decisions, newest last. Each entry: date, decision, why.
 - 2026-12-05: `${VAR:-default}` uses the default when VAR is unset or empty; plain `${VAR}` of an unset var expands to empty. Expansion runs on YAML string values only, never on ENV or flag values.
 - 2026-12-05: Flags are loaded by a flag-name to key table (`config.FlagKeys`) from changed flags only, not a generic posflag provider, so `--config` never becomes a config key.
 - 2026-12-05: Unknown `ANY_RAG_*` names without `__` (typos like ANY_RAG_LOG_LEVEL) log a warning naming the variable, never its value; ANY_RAG_CONFIG, ANY_RAG_UI_SESSION_KEY and names referenced as `${VAR}` in the config file are exempt.
-- 2026-12-05: ENV keys are lowercased, so embedder and collection names must match `[a-z0-9_-]` (validated) instead of adding case-preserving key parsing; simpler and keeps every name addressable by ENV.
+- 2026-12-05: ENV keys are lowercased, so embedder names must match `[a-z0-9_-]` (validated) instead of adding case-preserving key parsing. ENV still cannot address hyphenated embedder or collection names or list items (shell variable names cannot contain `-` and have no index syntax); use YAML for those.
 - 2026-12-05: `config show` masks every `extra_body` leaf (keys kept) and URL passwords in database, remote and embedder base URLs, since extra_body often carries auth tokens.
