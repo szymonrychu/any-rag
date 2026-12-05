@@ -2,12 +2,10 @@ package cli
 
 import (
 	"context"
-	"io"
 	"os"
 	"os/signal"
 	"syscall"
 
-	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/spf13/cobra"
 
 	"github.com/szymonrychu/any-rag/internal/mcpserver"
@@ -38,13 +36,9 @@ func newMCPCmd(deps *rootDeps) *cobra.Command {
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
 			return withTarget(ctx, cfg, deps, func(ctx context.Context, svc rag.Service, p rag.Principal) error {
-				t := &mcp.IOTransport{Reader: io.NopCloser(cmd.InOrStdin()), Writer: nopWriteCloser{out}}
+				t := mcpserver.StdioTransport(cmd.InOrStdin(), out)
 				return mcpserver.New(svc, mcpserver.Fixed(p), log, mcpserver.Options{}).Run(ctx, t)
 			})
 		},
 	}
 }
-
-type nopWriteCloser struct{ io.Writer }
-
-func (nopWriteCloser) Close() error { return nil }

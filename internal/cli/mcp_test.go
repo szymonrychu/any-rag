@@ -8,6 +8,9 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -327,4 +330,71 @@ func TestE2EMCPStdio(t *testing.T) {
 		}
 		assertOnlyProtocol(t, stop())
 	})
+}
+
+// TestE2EMCPStdioDrainsAtEOF pipes every request at once and closes stdin
+// right away, as `printf ... | any-rag mcp` does: each request read before EOF
+// still gets its response, slow tool calls included, and the exit code is 0.
+func TestE2EMCPStdioDrainsAtEOF(t *testing.T) {
+	bin := buildBinary(t)
+	target, err := url.Parse(embedStub(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy := httputil.NewSingleHostReverseProxy(target)
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(time.Second)
+		proxy.ServeHTTP(w, r)
+	}))
+	t.Cleanup(slow.Close)
+	dir := t.TempDir()
+	cfg := cfgFile(t, fmt.Sprintf("database:\n  driver: sqlite\n  url: %s\nembedders:\n  stub: {kind: openai, base_url: %s, model: m, dimensions: 8}\n"+
+		"collections:\n  - {name: notes, embedder: stub}\naccess:\n  rules:\n    - {collection: '*', path: '**', read: [eng], write: [eng]}\n",
+		"file:"+filepath.ToSlash(filepath.Join(dir, "a.db")), slow.URL))
+	in := strings.Join([]string{
+		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"0"}}}`,
+		`{"jsonrpc":"2.0","method":"notifications/initialized"}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`,
+		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"ingest","arguments":{"collection":"notes","path":"a.md","content":"# A\n\nzebra stripes\n","wait":true}}}`,
+		`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"search","arguments":{"query":"zebra","mode":"vector"}}}`,
+	}, "\n") + "\n"
+	cmd := exec.Command(bin, "mcp", "--config", cfg)
+	cmd.Stdin = strings.NewReader(in)
+	var stderr syncBuf
+	cmd.Stderr = &stderr
+	done := make(chan struct{})
+	var out []byte
+	go func() { out, err = cmd.Output(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(60 * time.Second):
+		_ = cmd.Process.Kill()
+		t.Fatal("any-rag mcp did not exit after stdin closed")
+	}
+	if err != nil {
+		t.Fatalf("any-rag mcp: %v\n%s", err, stderr.String())
+	}
+	assertOnlyProtocol(t, out)
+	got := map[int]bool{}
+	sc := bufio.NewScanner(bytes.NewReader(out))
+	sc.Buffer(nil, 64<<20)
+	for sc.Scan() {
+		var m struct {
+			ID     int             `json:"id"`
+			Error  json.RawMessage `json:"error"`
+			Result struct {
+				IsError bool `json:"isError"`
+			} `json:"result"`
+		}
+		_ = json.Unmarshal(sc.Bytes(), &m)
+		if m.Error != nil || m.Result.IsError {
+			t.Errorf("response %d failed: %s", m.ID, sc.Text())
+		}
+		got[m.ID] = true
+	}
+	for id := 1; id <= 4; id++ {
+		if !got[id] {
+			t.Errorf("no response to request %d; stdout:\n%s\nstderr:\n%s", id, out, stderr.String())
+		}
+	}
 }
