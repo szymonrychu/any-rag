@@ -1,0 +1,43 @@
+# any-rag agent instructions
+
+Single Go binary: CLI, MCP server (stdio and streamable HTTP) and HTTP service for RAG over markdown.
+Read `MEMORY.md` (decisions, with dates and reasons) before working. `ROADMAP.md` is human-owned: do not edit it.
+
+## Layout
+
+All packages are under `internal/` except `cmd/` and `tools/`.
+
+- `cmd/any-rag`: main; maps errors to exit codes (78 config, 1 runtime, 2 usage)
+- `internal/cli`: cobra commands; data commands call `rag.Service`
+- `internal/config`: typed config, loaders, validation
+- `internal/rag`: the `Service` interface (the one seam every frontend uses) and domain types
+- `internal/engine`: local `Service` implementation
+- `internal/store`, `store/sqlite`, `store/postgres`, `store/storetest`: persistence
+- `internal/migrations`, `internal/markdown`, `internal/embed`, `internal/access`
+- `internal/queue`, `internal/ingest`, `internal/search`, `internal/sync`
+- `internal/auth`, `internal/api`, `internal/client`, `internal/mcpserver`, `internal/web`
+- `internal/version`: build info injected via ldflags
+- `tools/gendocs`: generates config schema and CLI reference docs
+
+Dependency direction: `cli`, `api`, `mcpserver`, `web` depend on `rag` only (plus `config`, `auth`);
+`engine` and `client` implement `rag.Service`. Nothing outside `engine` imports `store`.
+
+## Commands
+
+    mise install          # toolchain and modules
+    mise run test         # go test ./...
+    mise run test:critical
+    mise run lint         # golangci-lint
+    mise run fmt
+
+Build with `CGO_ENABLED=0`. No Docker daemon is assumed locally: container-backed tests run in CI.
+
+## Conventions
+
+- TDD; test observable behaviour only, one test per behaviour, table-driven variants. No config-shape tests.
+- No coupling to any orchestrator, cluster or other any-* internals; use example.com in examples.
+- No em dashes, smart quotes, arrows or decorative Unicode. Plain hyphens and straight quotes.
+- Conventional commit titles. Update `CHANGELOG.md` under `## Unreleased` and `MEMORY.md` for non-obvious decisions.
+- Before each commit: `gitleaks git --pre-commit --staged --redact --no-banner`. Never skip hooks.
+- Keep PRs at about 400 changed lines or fewer, excluding generated files.
+- GitHub Actions are pinned by full commit SHA with a version comment.
