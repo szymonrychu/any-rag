@@ -14,144 +14,140 @@ import (
 
 // Config is the single source of truth for every setting.
 type Config struct {
-	Database    Database            `koanf:"database" yaml:"database"`
-	Embedders   map[string]Embedder `koanf:"embedders" yaml:"embedders"`
-	Collections []Collection        `koanf:"collections" yaml:"collections"`
-	Access      Access              `koanf:"access" yaml:"access"`
-	Auth        Auth                `koanf:"auth" yaml:"auth"`
-	Tenancy     Tenancy             `koanf:"tenancy" yaml:"tenancy"`
-	Local       Local               `koanf:"local" yaml:"local"`
-	Remote      Remote              `koanf:"remote" yaml:"remote"`
-	Server      Server              `koanf:"server" yaml:"server"`
-	UI          UI                  `koanf:"ui" yaml:"ui"`
-	Queue       Queue               `koanf:"queue" yaml:"queue"`
-	Sync        Sync                `koanf:"sync" yaml:"sync"`
-	Models      Models              `koanf:"models" yaml:"models"`
-	Log         Log                 `koanf:"log" yaml:"log"`
+	Database    Database            `koanf:"database" yaml:"database"`       // Store selection.
+	Embedders   map[string]Embedder `koanf:"embedders" yaml:"embedders"`     // Embedders by name.
+	Collections []Collection        `koanf:"collections" yaml:"collections"` // Declared collections.
+	Access      Access              `koanf:"access" yaml:"access"`           // Access control.
+	Auth        Auth                `koanf:"auth" yaml:"auth"`               // Authentication.
+	Tenancy     Tenancy             `koanf:"tenancy" yaml:"tenancy"`         // Tenant derivation.
+	Local       Local               `koanf:"local" yaml:"local"`             // Local command identity.
+	Remote      Remote              `koanf:"remote" yaml:"remote"`           // Remote instance.
+	Server      Server              `koanf:"server" yaml:"server"`           // HTTP server.
+	UI          UI                  `koanf:"ui" yaml:"ui"`                   // Web UI.
+	Queue       Queue               `koanf:"queue" yaml:"queue"`             // Job queue.
+	Sync        Sync                `koanf:"sync" yaml:"sync"`               // Change feed.
+	Models      Models              `koanf:"models" yaml:"models"`           // Local models.
+	Log         Log                 `koanf:"log" yaml:"log"`                 // Logging.
 }
 
 // Database selects the store: sqlite or postgres.
 type Database struct {
-	Driver string `koanf:"driver" yaml:"driver"`
-	URL    string `koanf:"url" yaml:"url"`
+	Driver string `koanf:"driver" yaml:"driver"` // Store backend: sqlite or postgres.
+	URL    string `koanf:"url" yaml:"url"`       // Database URL; a sqlite file: URL or a postgres:// URL.
 }
 
 // Embedder describes one embedding model: kind openai or local.
 type Embedder struct {
-	Kind       string         `koanf:"kind" yaml:"kind"`
-	BaseURL    string         `koanf:"base_url" yaml:"base_url"`
-	Model      string         `koanf:"model" yaml:"model"`
-	Dimensions int            `koanf:"dimensions" yaml:"dimensions"`
-	APIKey     string         `koanf:"api_key" yaml:"api_key"`
-	BatchSize  int            `koanf:"batch_size" yaml:"batch_size"`
-	MaxTokens  int            `koanf:"max_tokens" yaml:"max_tokens"`
-	ExtraBody  map[string]any `koanf:"extra_body" yaml:"extra_body"`
-	// Concurrency is the number of batches in flight at once (default 4).
-	Concurrency int `koanf:"concurrency" yaml:"concurrency"`
-	// DocPrefix and QueryPrefix are prepended to document and query texts.
-	DocPrefix   string `koanf:"doc_prefix" yaml:"doc_prefix"`
-	QueryPrefix string `koanf:"query_prefix" yaml:"query_prefix"`
-	// Normalise L2-normalises returned vectors.
-	Normalise bool `koanf:"normalise" yaml:"normalise"`
-	// Revision pins a model revision; it is part of the embedding-space identity.
-	Revision string `koanf:"revision" yaml:"revision"`
+	Kind        string         `koanf:"kind" yaml:"kind"`                 // Embedder kind: openai (HTTP API) or local (in-process model).
+	BaseURL     string         `koanf:"base_url" yaml:"base_url"`         // Base URL of the OpenAI-compatible API (kind openai).
+	Model       string         `koanf:"model" yaml:"model"`               // Model name.
+	Dimensions  int            `koanf:"dimensions" yaml:"dimensions"`     // Embedding vector size.
+	APIKey      string         `koanf:"api_key" yaml:"api_key"`           // API key for the embedding API; reference an ENV variable with ${VAR}.
+	BatchSize   int            `koanf:"batch_size" yaml:"batch_size"`     // Texts sent per embedding request.
+	MaxTokens   int            `koanf:"max_tokens" yaml:"max_tokens"`     // Maximum input tokens per text.
+	ExtraBody   map[string]any `koanf:"extra_body" yaml:"extra_body"`     // Extra JSON fields merged into every embedding request body.
+	Concurrency int            `koanf:"concurrency" yaml:"concurrency"`   // Batches in flight at once; default 4.
+	DocPrefix   string         `koanf:"doc_prefix" yaml:"doc_prefix"`     // Text prepended to every document before embedding; part of the embedding-space identity.
+	QueryPrefix string         `koanf:"query_prefix" yaml:"query_prefix"` // Text prepended to every query before embedding; part of the embedding-space identity.
+	Normalise   bool           `koanf:"normalise" yaml:"normalise"`       // L2-normalise returned vectors; part of the embedding-space identity.
+	Revision    string         `koanf:"revision" yaml:"revision"`         // Model revision pin; part of the embedding-space identity.
 }
 
 // Collection declares a named collection bound to an embedder.
 type Collection struct {
-	Name        string `koanf:"name" yaml:"name"`
-	Embedder    string `koanf:"embedder" yaml:"embedder"`
-	FTSLanguage string `koanf:"fts_language" yaml:"fts_language"`
+	Name        string `koanf:"name" yaml:"name"`                 // Collection name; lowercase letters, digits, - and _.
+	Embedder    string `koanf:"embedder" yaml:"embedder"`         // Name of the embedder (key under embedders) used by the collection.
+	FTSLanguage string `koanf:"fts_language" yaml:"fts_language"` // Full-text search language; simple when empty.
 }
 
 // Access holds the admin groups and the path rules.
 type Access struct {
-	Admins []string     `koanf:"admins" yaml:"admins"`
-	Rules  []AccessRule `koanf:"rules" yaml:"rules"`
+	Admins []string     `koanf:"admins" yaml:"admins"` // Groups with full access to every collection.
+	Rules  []AccessRule `koanf:"rules" yaml:"rules"`   // Path rules, evaluated in order.
 }
 
 // AccessRule grants read and write groups on a collection and path glob.
 type AccessRule struct {
-	Collection string   `koanf:"collection" yaml:"collection"`
-	Path       string   `koanf:"path" yaml:"path"`
-	Read       []string `koanf:"read" yaml:"read"`
-	Write      []string `koanf:"write" yaml:"write"`
+	Collection string   `koanf:"collection" yaml:"collection"` // Collection the rule applies to; * matches all.
+	Path       string   `koanf:"path" yaml:"path"`             // Document path glob; ** matches any depth.
+	Read       []string `koanf:"read" yaml:"read"`             // Groups allowed to read matching documents.
+	Write      []string `koanf:"write" yaml:"write"`           // Groups allowed to write matching documents.
 }
 
 // Auth configures OIDC and claim mapping.
 type Auth struct {
-	OIDC   OIDC   `koanf:"oidc" yaml:"oidc"`
-	Claims Claims `koanf:"claims" yaml:"claims"`
+	OIDC   OIDC   `koanf:"oidc" yaml:"oidc"`     // OIDC identity provider.
+	Claims Claims `koanf:"claims" yaml:"claims"` // Claim mapping.
 }
 
 // OIDC identifies the identity provider.
 type OIDC struct {
-	Issuer   string `koanf:"issuer" yaml:"issuer"`
-	Audience string `koanf:"audience" yaml:"audience"`
-	ClientID string `koanf:"client_id" yaml:"client_id"`
+	Issuer   string `koanf:"issuer" yaml:"issuer"`       // OIDC issuer URL; empty disables token authentication.
+	Audience string `koanf:"audience" yaml:"audience"`   // Expected token audience.
+	ClientID string `koanf:"client_id" yaml:"client_id"` // Client ID used by login and the UI.
 }
 
 // Claims names the token claims that carry groups and tenant.
 type Claims struct {
-	Groups string `koanf:"groups" yaml:"groups"`
-	Tenant string `koanf:"tenant" yaml:"tenant"`
+	Groups string `koanf:"groups" yaml:"groups"` // Token claim that carries the group names.
+	Tenant string `koanf:"tenant" yaml:"tenant"` // Token claim that carries the tenant; empty means the static default tenant.
 }
 
 // Tenancy configures tenant derivation.
 type Tenancy struct {
-	DefaultTenant string `koanf:"default_tenant" yaml:"default_tenant"`
-	RequireClaim  bool   `koanf:"require_claim" yaml:"require_claim"`
+	DefaultTenant string `koanf:"default_tenant" yaml:"default_tenant"` // Tenant used when no tenant claim is mapped.
+	RequireClaim  bool   `koanf:"require_claim" yaml:"require_claim"`   // Reject tokens that lack the tenant claim.
 }
 
 // Local is the identity used by local, unauthenticated commands.
 type Local struct {
-	Principal Principal `koanf:"principal" yaml:"principal"`
+	Principal Principal `koanf:"principal" yaml:"principal"` // Identity of local, unauthenticated commands.
 }
 
 // Principal is a subject with group memberships.
 type Principal struct {
-	Subject string   `koanf:"subject" yaml:"subject"`
-	Groups  []string `koanf:"groups" yaml:"groups"`
+	Subject string   `koanf:"subject" yaml:"subject"` // Subject name.
+	Groups  []string `koanf:"groups" yaml:"groups"`   // Group memberships; * matches every group.
 }
 
 // Remote points the CLI at a remote instance when URL is set.
 type Remote struct {
-	URL string `koanf:"url" yaml:"url"`
+	URL string `koanf:"url" yaml:"url"` // Base URL of a remote any-rag instance; when set, commands run against it.
 }
 
 // Server configures the HTTP listener and the roles it serves.
 type Server struct {
-	Listen    string   `koanf:"listen" yaml:"listen"`
-	Roles     []string `koanf:"roles" yaml:"roles"`
-	PublicURL string   `koanf:"public_url" yaml:"public_url"`
+	Listen    string   `koanf:"listen" yaml:"listen"`         // HTTP listen address.
+	Roles     []string `koanf:"roles" yaml:"roles"`           // Roles the server runs: api, mcp, ui, worker.
+	PublicURL string   `koanf:"public_url" yaml:"public_url"` // Externally visible base URL, used in OAuth metadata and links.
 }
 
 // UI configures the web UI.
 type UI struct {
-	SessionKey string `koanf:"session_key" yaml:"session_key"`
+	SessionKey string `koanf:"session_key" yaml:"session_key"` // Secret that signs UI session cookies.
 }
 
 // Queue configures the job workers.
 type Queue struct {
-	Workers     int           `koanf:"workers" yaml:"workers"`
-	Lease       time.Duration `koanf:"lease" yaml:"lease"`
-	MaxAttempts int           `koanf:"max_attempts" yaml:"max_attempts"`
+	Workers     int           `koanf:"workers" yaml:"workers"`           // Concurrent job workers.
+	Lease       time.Duration `koanf:"lease" yaml:"lease"`               // Job lease duration before another worker may retry it.
+	MaxAttempts int           `koanf:"max_attempts" yaml:"max_attempts"` // Attempts before a job is marked failed.
 }
 
 // Sync configures change-feed retention.
 type Sync struct {
-	TombstoneRetention time.Duration `koanf:"tombstone_retention" yaml:"tombstone_retention"`
+	TombstoneRetention time.Duration `koanf:"tombstone_retention" yaml:"tombstone_retention"` // How long deletion tombstones stay in the change feed.
 }
 
 // Models configures the local model cache.
 type Models struct {
-	CacheDir string `koanf:"cache_dir" yaml:"cache_dir"`
+	CacheDir string `koanf:"cache_dir" yaml:"cache_dir"` // Directory for downloaded local models; the user cache dir when empty.
 }
 
 // Log configures the stderr logger.
 type Log struct {
-	Level  string `koanf:"level" yaml:"level"`
-	Format string `koanf:"format" yaml:"format"`
+	Level  string `koanf:"level" yaml:"level"`   // Log level: debug, info, warn or error.
+	Format string `koanf:"format" yaml:"format"` // Log format: text or json.
 }
 
 // Default returns the configuration used when nothing else is set.
@@ -245,7 +241,8 @@ func redactURL(raw string) string {
 	if u.RawQuery != "" || u.ForceQuery {
 		b.WriteString("?" + redacted)
 	}
-	if u.Fragment != "" || strings.Contains(raw, "#") {
+	// url.Parse leaves Fragment empty for a bare trailing "#", so look at the raw text.
+	if strings.Contains(raw, "#") {
 		b.WriteString("#" + redacted)
 	}
 	return b.String()

@@ -25,3 +25,7 @@ run = "golangci-lint run ./..."
 [tasks.fmt]
 description = "Format Go sources"
 run = "golangci-lint fmt ./..."
+
+[tasks."docs:gen"]
+description = "Regenerate docs/reference (config schema, config table, CLI reference)"
+run = "go run ./tools/gendocs"
