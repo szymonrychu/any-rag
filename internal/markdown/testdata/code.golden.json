@@ -1,0 +1,27 @@
+{
+  "chunks": [
+    {
+      "ordinal": 0,
+      "kind": "code",
+      "heading_path": "Code",
+      "text": "func main() {}\n\nfunc other() {}",
+      "start_line": 4,
+      "end_line": 6,
+      "start_byte": 14,
+      "end_byte": 45,
+      "lang": "go",
+      "chunk_hash": "20442f70a7d9ef18c484e1cc8711facd6c47051a9170951528985e61c8f26ce6"
+    },
+    {
+      "ordinal": 1,
+      "kind": "code",
+      "heading_path": "Code",
+      "text": "indented code\nmore",
+      "start_line": 9,
+      "end_line": 10,
+      "start_byte": 55,
+      "end_byte": 77,
+      "chunk_hash": "8084805264a38332ad95f2cef2327dbd422f43c462c2ab6adb3210b547d1c87e"
+    }
+  ]
+}

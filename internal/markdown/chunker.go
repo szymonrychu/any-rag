@@ -1,0 +1,287 @@
+// Package markdown splits markdown documents into paragraph-level chunks.
+//
+// Chunk rules: paragraph; fenced or indented code block whole; list: one chunk
+// per top-level item including nested items; table whole; block quote as its
+// paragraphs with kind "quote"; HTML blocks text-extracted. Headings build the
+// heading path and are not chunks. YAML front matter is parsed, not chunked.
+package markdown
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"regexp"
+	"strings"
+
+	"github.com/yuin/goldmark"
+	"github.com/yuin/goldmark/ast"
+	"github.com/yuin/goldmark/extension"
+	"github.com/yuin/goldmark/text"
+	"golang.org/x/text/unicode/norm"
+	"gopkg.in/yaml.v3"
+)
+
+// Chunk kinds.
+const (
+	KindParagraph = "paragraph"
+	KindListItem  = "list_item"
+	KindCode      = "code"
+	KindTable     = "table"
+	KindQuote     = "quote"
+)
+
+// HeadingSep joins heading titles in a heading path.
+const HeadingSep = " > "
+
+// Chunk is one retrievable unit. Offsets are into the normalised source
+// (see Normalize), lines are 1-based.
+type Chunk struct {
+	Ordinal     int    `json:"ordinal"`
+	Kind        string `json:"kind"`
+	HeadingPath string `json:"heading_path"`
+	Text        string `json:"text"`
+	StartLine   int    `json:"start_line"`
+	EndLine     int    `json:"end_line"`
+	StartByte   int    `json:"start_byte"`
+	EndByte     int    `json:"end_byte"`
+	Lang        string `json:"lang,omitempty"`
+	Hash        string `json:"chunk_hash"`
+}
+
+// EmbedText is the text that gets embedded and hashed: heading path, then text.
+func (c Chunk) EmbedText() string {
+	if c.HeadingPath == "" {
+		return c.Text
+	}
+	return c.HeadingPath + "\n\n" + c.Text
+}
+
+// Document is the result of parsing one markdown file.
+type Document struct {
+	FrontMatter map[string]any
+	Chunks      []Chunk
+}
+
+// Normalize converts CRLF and CR to LF, applies Unicode NFC and trims trailing
+// spaces and tabs from every line.
+func Normalize(src []byte) []byte {
+	s := string(src)
+	s = strings.ReplaceAll(s, "\r\n", "\n")
+	s = strings.ReplaceAll(s, "\r", "\n")
+	s = norm.NFC.String(s)
+	lines := strings.Split(s, "\n")
+	for i, l := range lines {
+		lines[i] = strings.TrimRight(l, " \t")
+	}
+	return []byte(strings.Join(lines, "\n"))
+}
+
+// Parse normalises src and returns its front matter and chunks.
+func Parse(src []byte) (*Document, error) {
+	src = Normalize(src)
+	fm, body, err := splitFrontMatter(src)
+	if err != nil {
+		return nil, err
+	}
+	doc := &Document{FrontMatter: fm}
+	p := &walker{
+		src:  src,
+		base: body,
+		doc:  doc,
+	}
+	md := goldmark.New(goldmark.WithExtensions(extension.Table))
+	root := md.Parser().Parse(text.NewReader(src[body:]))
+	p.block(root, false)
+	return doc, nil
+}
+
+func splitFrontMatter(src []byte) (map[string]any, int, error) {
+	const open = "---\n"
+	if !bytes.HasPrefix(src, []byte(open)) {
+		return nil, 0, nil
+	}
+	rest := src[len(open):]
+	end, after := -1, 0
+	if bytes.HasPrefix(rest, []byte("---\n")) || bytes.Equal(rest, []byte("---")) {
+		end, after = 0, min(4, len(rest))
+	} else if i := bytes.Index(rest, []byte("\n---\n")); i >= 0 {
+		end, after = i+1, i+5
+	} else if bytes.HasSuffix(rest, []byte("\n---")) {
+		end, after = len(rest)-3, len(rest)
+	}
+	if end < 0 {
+		return nil, 0, nil
+	}
+	var fm map[string]any
+	if err := yaml.Unmarshal(rest[:end], &fm); err != nil {
+		return nil, 0, fmt.Errorf("front matter: %w", err)
+	}
+	return fm, len(open) + after, nil
+}
+
+type walker struct {
+	src      []byte // normalised source, including front matter
+	base     int    // byte offset where the parsed body starts
+	doc      *Document
+	headings []string // index = level-1
+}
+
+func (w *walker) block(n ast.Node, inQuote bool) {
+	for c := n.FirstChild(); c != nil; c = c.NextSibling() {
+		switch v := c.(type) {
+		case *ast.Heading:
+			w.heading(v)
+		case *ast.Paragraph, *ast.TextBlock:
+			kind := KindParagraph
+			if inQuote {
+				kind = KindQuote
+			}
+			w.emitLines(c, kind, "")
+		case *ast.FencedCodeBlock:
+			w.emitLines(c, KindCode, string(v.Language(w.body())))
+		case *ast.CodeBlock:
+			w.emitLines(c, KindCode, "")
+		case *ast.HTMLBlock:
+			w.emitLines(c, KindParagraph, "")
+		case *ast.List:
+			for it := v.FirstChild(); it != nil; it = it.NextSibling() {
+				w.emitExtent(it, KindListItem)
+			}
+		case *ast.Blockquote:
+			w.block(v, true)
+		default:
+			if c.Kind().String() == "Table" {
+				w.emitExtent(c, KindTable)
+			} else {
+				w.block(c, inQuote)
+			}
+		}
+	}
+}
+
+func (w *walker) body() []byte { return w.src[w.base:] }
+
+func (w *walker) heading(h *ast.Heading) {
+	var sb strings.Builder
+	_ = ast.Walk(h, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
+		if !entering {
+			return ast.WalkContinue, nil
+		}
+		switch t := n.(type) {
+		case *ast.Text:
+			sb.Write(t.Segment.Value(w.body()))
+		case *ast.String:
+			sb.Write(t.Value)
+		}
+		return ast.WalkContinue, nil
+	})
+	if h.Level-1 > len(w.headings) {
+		w.headings = append(w.headings, make([]string, h.Level-1-len(w.headings))...)
+	}
+	w.headings = append(w.headings[:h.Level-1], strings.TrimSpace(sb.String()))
+}
+
+func (w *walker) path() string {
+	var parts []string
+	for _, h := range w.headings {
+		if h != "" {
+			parts = append(parts, h)
+		}
+	}
+	return strings.Join(parts, HeadingSep)
+}
+
+var tagRe = regexp.MustCompile(`<[^>]*>`)
+
+// emitLines emits a leaf block whose content is its Lines().
+func (w *walker) emitLines(n ast.Node, kind, lang string) {
+	lines := n.Lines()
+	if lines.Len() == 0 {
+		return
+	}
+	body := w.body()
+	var parts []string
+	for i := 0; i < lines.Len(); i++ {
+		seg := lines.At(i)
+		parts = append(parts, strings.TrimRight(string(seg.Value(body)), "\n"))
+	}
+	start := w.base + lines.At(0).Start
+	end := w.base + lines.At(lines.Len()-1).Stop
+	for end > start && w.src[end-1] == '\n' {
+		end--
+	}
+	txt := strings.Join(parts, "\n")
+	if _, ok := n.(*ast.HTMLBlock); ok {
+		txt = strings.Join(strings.Fields(tagRe.ReplaceAllString(txt, " ")), " ")
+	}
+	if kind == KindCode {
+		txt = strings.TrimRight(txt, "\n")
+	}
+	if strings.TrimSpace(txt) == "" {
+		return
+	}
+	w.add(kind, lang, txt, start, end)
+}
+
+// emitExtent emits a container block whose raw source is the span of its
+// descendants' lines and inline text.
+func (w *walker) emitExtent(n ast.Node, kind string) {
+	lo, hi := -1, -1
+	body := w.body()
+	_ = ast.Walk(n, func(c ast.Node, entering bool) (ast.WalkStatus, error) {
+		if !entering {
+			return ast.WalkContinue, nil
+		}
+		note := func(s, e int) {
+			if lo < 0 || s < lo {
+				lo = s
+			}
+			if e > hi {
+				hi = e
+			}
+		}
+		if t, ok := c.(*ast.Text); ok {
+			note(t.Segment.Start, t.Segment.Stop)
+		} else if c.Type() == ast.TypeBlock {
+			ls := c.Lines()
+			for i := 0; i < ls.Len(); i++ {
+				note(ls.At(i).Start, ls.At(i).Stop)
+			}
+		}
+		return ast.WalkContinue, nil
+	})
+	if lo < 0 {
+		return
+	}
+	if kind == KindTable {
+		// widen to whole lines so the header row and pipes are kept
+		lo = bytes.LastIndexByte(body[:lo], '\n') + 1
+		if i := bytes.IndexByte(body[hi:], '\n'); i >= 0 {
+			hi += i
+		} else {
+			hi = len(body)
+		}
+	}
+	for hi > lo && body[hi-1] == '\n' {
+		hi--
+	}
+	w.add(kind, "", string(body[lo:hi]), w.base+lo, w.base+hi)
+}
+
+func (w *walker) add(kind, lang, txt string, start, end int) {
+	c := Chunk{
+		Ordinal:     len(w.doc.Chunks),
+		Kind:        kind,
+		HeadingPath: w.path(),
+		Text:        txt,
+		StartLine:   bytes.Count(w.src[:start], []byte("\n")) + 1,
+		StartByte:   start,
+		EndByte:     end,
+		Lang:        lang,
+	}
+	c.EndLine = c.StartLine + strings.Count(string(w.src[start:end]), "\n")
+	sum := sha256.Sum256([]byte(c.EmbedText()))
+	c.Hash = hex.EncodeToString(sum[:])
+	w.doc.Chunks = append(w.doc.Chunks, c)
+}
