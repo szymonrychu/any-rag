@@ -119,21 +119,27 @@ func (e *Engine) removeUnsent(ctx context.Context, p rag.Principal, req SyncRequ
 	if err != nil {
 		return err
 	}
+	kept := 0
 	for _, path := range paths {
 		if seen[path] {
 			continue
 		}
 		if !req.DryRun {
 			err := e.DeleteDocument(ctx, p, rag.DocRef{Collection: req.Collection, Path: path})
-			if errors.Is(err, rag.ErrForbidden) || isNotFound(err) {
+			if errors.Is(err, rag.ErrForbidden) {
 				total.Forbidden = append(total.Forbidden, path)
+				kept++
 				continue
 			}
-			if err != nil {
+			// Not found: already removed.
+			if err != nil && !isNotFound(err) {
 				return err
 			}
 		}
 		total.Removed = append(total.Removed, path)
+	}
+	if kept > 0 {
+		return fmt.Errorf("%d documents the remote no longer carries could not be removed (forbidden): the local copies stay", kept)
 	}
 	return nil
 }

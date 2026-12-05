@@ -16,7 +16,9 @@ change. After a 410 (tombstones newer than the cursor were collected), run
 again with --full: a full pull re-reads the remote's feed and deletes the local
 copies of documents earlier pulls from that remote (and remote subject) wrote
 that the feed no longer carries; local writes and other remotes' documents
-stay. A full push re-sends every document but cannot send deletes collected
+stay. --full therefore mirrors the remote: it also removes local copies the
+remote principal lost read access to, so run it with --dry-run first. It
+fails when a copy cannot be removed. A full push re-sends every document but cannot send deletes collected
 here. The token is remote.token (ANY_RAG_REMOTE__TOKEN) or the cached
 login; remote.token is sent only to remote.url when that is set.
 
@@ -29,7 +31,7 @@ any-rag pull --collection <name> [--remote <url>] [flags]
 ```
       --collection string   collection to sync (required)
       --dry-run             report what would change, write nothing, keep the cursor
-      --full                read the feed from its start (after a 410); a pull also removes documents the remote no longer has
+      --full                read the feed from its start (after a 410); a pull mirrors the remote and removes local copies it no longer returns (try --dry-run first)
   -h, --help                help for pull
   -o, --output string       output format: text or json (default "text")
       --remote string       remote any-rag URL (default remote.url)

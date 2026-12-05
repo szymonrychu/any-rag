@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"maps"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -300,6 +301,67 @@ func TestTombstoneGCExpiresOlderCursors(t *testing.T) {
 			feed := string(exportAll(t, again))
 			if strings.Contains(feed, "cats.md") || !strings.Contains(feed, "dogs.md") {
 				t.Fatalf("full feed after GC = %s; want dogs.md and no cats.md tombstone", feed)
+			}
+		})
+	}
+}
+
+// localRemote serves an engine as a pull source under its local principal.
+type localRemote struct{ *engine.Engine }
+
+func (r localRemote) Whoami(ctx context.Context, _ rag.Principal) (rag.Principal, error) {
+	return r.Engine.Whoami(ctx, r.LocalPrincipal())
+}
+
+func (r localRemote) Changes(ctx context.Context, _ rag.Principal, req rag.ChangesRequest) (io.ReadCloser, error) {
+	return r.Engine.Changes(ctx, r.LocalPrincipal(), req)
+}
+
+// TestPullFullFailsWhenDocumentsCannotBeRemoved: a full pull that leaves
+// local copies it could not delete (forbidden) returns an error naming the
+// count; a copy that is already gone (not found) counts as removed.
+func TestPullFullFailsWhenDocumentsCannotBeRemoved(t *testing.T) {
+	tests := []struct {
+		name      string
+		deleteErr error
+		wantErr   string
+	}{
+		{"forbidden", rag.ErrForbidden, "1 "},
+		{"already gone", rag.ErrNotFound, ""},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			var n atomic.Int64
+			cfg := stubConfig(config.Database{Driver: "sqlite", URL: "file:" + filepath.Join(t.TempDir(), "remote.db")}, "a")
+			cfg.Sync.TombstoneRetention = time.Nanosecond
+			remote := open(t, cfg, &n)
+			rp := remote.LocalPrincipal()
+			if _, err := remote.Ingest(ctx, rp, rag.IngestRequest{Collection: "docs", Files: corpus, Wait: true}); err != nil {
+				t.Fatal(err)
+			}
+			hook := &hookStore{}
+			local := openHooked(t, stubConfig(config.Database{Driver: "sqlite", URL: "file:" + filepath.Join(t.TempDir(), "local.db")}, "a"), &n, hook)
+			req := engine.SyncRequest{Peer: "http://remote.example.com", Collection: "docs"}
+			if _, err := local.Pull(ctx, local.LocalPrincipal(), localRemote{remote}, req); err != nil {
+				t.Fatal(err)
+			}
+			if err := remote.DeleteDocument(ctx, rp, rag.DocRef{Collection: "docs", Path: "cats.md"}); err != nil {
+				t.Fatal(err)
+			}
+			if err := open(t, cfg, &n).Drain(ctx); err != nil { // the GC drops the tombstone
+				t.Fatal(err)
+			}
+			hook.deleteErr, req.Full = tc.deleteErr, true
+			rep, err := local.Pull(ctx, local.LocalPrincipal(), localRemote{remote}, req)
+			if tc.wantErr == "" {
+				if err != nil || len(rep.Removed) != 1 {
+					t.Fatalf("pull --full = %+v, %v; want cats.md removed and no error", rep, err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("pull --full err = %v, want one naming %q documents that could not be removed", err, tc.wantErr)
 			}
 		})
 	}

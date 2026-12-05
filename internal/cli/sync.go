@@ -128,7 +128,9 @@ change. After a 410 (tombstones newer than the cursor were collected), run
 again with --full: a full pull re-reads the remote's feed and deletes the local
 copies of documents earlier pulls from that remote (and remote subject) wrote
 that the feed no longer carries; local writes and other remotes' documents
-stay. A full push re-sends every document but cannot send deletes collected
+stay. --full therefore mirrors the remote: it also removes local copies the
+remote principal lost read access to, so run it with --dry-run first. It
+fails when a copy cannot be removed. A full push re-sends every document but cannot send deletes collected
 here. The token is remote.token (ANY_RAG_REMOTE__TOKEN) or the cached
 login; remote.token is sent only to remote.url when that is set.`,
 		Args: cobra.NoArgs,
@@ -211,7 +213,7 @@ login; remote.token is sent only to remote.url when that is set.`,
 	cmd.Flags().String("remote", "", "remote any-rag URL (default remote.url)")
 	cmd.Flags().Bool("skip", false, "leave conflicting and forbidden documents and move the cursor past them")
 	cmd.Flags().Bool("dry-run", false, "report what would change, write nothing, keep the cursor")
-	cmd.Flags().Bool("full", false, "read the feed from its start (after a 410); a pull also removes documents the remote no longer has")
+	cmd.Flags().Bool("full", false, "read the feed from its start (after a 410); a pull mirrors the remote and removes local copies it no longer returns (try --dry-run first)")
 	if push {
 		cmd.Flags().Bool("force", false, "overwrite documents that changed on the remote")
 	}
