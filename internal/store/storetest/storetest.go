@@ -109,13 +109,13 @@ func Run(t *testing.T, open Opener) {
 		if err != nil || len(got) != 2 || got[0].Name != "a" || got[1].Name != "b" || got[0].SpaceID != f.space || got[0].FTSLanguage != "simple" {
 			t.Fatalf("list = %+v, %v", got, err)
 		}
-		if _, err := f.s.CreateCollection(ctx, f.a, rag.CollectionSpec{Name: "a"}, f.space); !errors.Is(err, store.ErrExists) {
+		if _, err := f.s.CreateCollection(ctx, f.a, rag.CollectionSpec{Name: "a"}, f.space); !errors.Is(err, rag.ErrExists) {
 			t.Errorf("duplicate create error = %v, want ErrExists", err)
 		}
 		if err := f.s.DeleteCollection(ctx, f.a, "a"); err != nil {
 			t.Fatal(err)
 		}
-		if err := f.s.DeleteCollection(ctx, f.a, "a"); !errors.Is(err, store.ErrNotFound) {
+		if err := f.s.DeleteCollection(ctx, f.a, "a"); !errors.Is(err, rag.ErrNotFound) {
 			t.Errorf("second delete error = %v, want ErrNotFound", err)
 		}
 		if got, _ := f.s.ListCollections(ctx, f.a); len(got) != 1 {
@@ -132,7 +132,7 @@ func Run(t *testing.T, open Opener) {
 		if err := f.s.DeleteCollection(ctx, f.a, "docs"); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := f.s.GetChunk(ctx, f.a, "c1"); !errors.Is(err, store.ErrNotFound) {
+		if _, err := f.s.GetChunk(ctx, f.a, "c1"); !errors.Is(err, rag.ErrNotFound) {
 			t.Errorf("chunk after collection delete: %v", err)
 		}
 	})
@@ -168,10 +168,10 @@ func Run(t *testing.T, open Opener) {
 		if v2.ID != v1.ID || v2.Version != 2 || v2.ParentHash != "h1" || !slices.Equal(v2.ReadGroups, []string{"r9"}) || len(chunks) != 1 || chunks[0].ID != "c3" {
 			t.Errorf("v2 = %+v chunks = %+v", v2, chunks)
 		}
-		if _, err := f.s.GetDocument(ctx, f.a, rag.DocRef{Collection: "docs", Path: "missing.md"}); !errors.Is(err, store.ErrNotFound) {
+		if _, err := f.s.GetDocument(ctx, f.a, rag.DocRef{Collection: "docs", Path: "missing.md"}); !errors.Is(err, rag.ErrNotFound) {
 			t.Errorf("missing document error = %v", err)
 		}
-		if _, err := f.s.PutDocument(ctx, f.a, write(rag.DocRef{Collection: "nope", Path: "a.md"}, "h")); !errors.Is(err, store.ErrNotFound) {
+		if _, err := f.s.PutDocument(ctx, f.a, write(rag.DocRef{Collection: "nope", Path: "a.md"}, "h")); !errors.Is(err, rag.ErrNotFound) {
 			t.Errorf("put into missing collection error = %v", err)
 		}
 	})
@@ -190,7 +190,7 @@ func Run(t *testing.T, open Opener) {
 		if err != nil || !got.Deleted || got.Version != 2 || len(chunks) != 0 {
 			t.Errorf("tombstone = %+v, %v, chunks %d", got, err, len(chunks))
 		}
-		if err := f.s.DeleteDocument(ctx, f.a, ref); !errors.Is(err, store.ErrNotFound) {
+		if err := f.s.DeleteDocument(ctx, f.a, ref); !errors.Is(err, rag.ErrNotFound) {
 			t.Errorf("delete of tombstone error = %v", err)
 		}
 		if revived, err := f.s.PutDocument(ctx, f.a, write(ref, "h3", chunk("c9", 0, "y"))); err != nil || revived.Deleted || revived.Version != 3 {
@@ -226,7 +226,7 @@ func Run(t *testing.T, open Opener) {
 		if len(page) != 1 || page[0].Seq != all[1].Seq {
 			t.Errorf("page after first with limit 1 = %+v", page)
 		}
-		if _, err := f.s.Changes(ctx, f.a, "missing", 0, 0); !errors.Is(err, store.ErrNotFound) {
+		if _, err := f.s.Changes(ctx, f.a, "missing", 0, 0); !errors.Is(err, rag.ErrNotFound) {
 			t.Errorf("feed of missing collection error = %v", err)
 		}
 	})
@@ -243,7 +243,7 @@ func Run(t *testing.T, open Opener) {
 		_, checks["GetChunk"] = f.s.GetChunk(ctx, f.b, "c1")
 		checks["DeleteDocument"] = f.s.DeleteDocument(ctx, f.b, ref)
 		for name, err := range checks {
-			if !errors.Is(err, store.ErrNotFound) {
+			if !errors.Is(err, rag.ErrNotFound) {
 				t.Errorf("%s as other tenant: %v, want ErrNotFound", name, err)
 			}
 		}
@@ -271,13 +271,13 @@ func Run(t *testing.T, open Opener) {
 			t.Fatal(err)
 		}
 		other := reader(f.b.TenantID, "r1", "r2", "w1")
-		if _, err := f.s.GetDocument(ctx, other, ref); !errors.Is(err, store.ErrNotFound) {
+		if _, err := f.s.GetDocument(ctx, other, ref); !errors.Is(err, rag.ErrNotFound) {
 			t.Errorf("GetDocument with matching groups in another tenant: %v", err)
 		}
-		if _, err := f.s.GetChunk(ctx, other, "c1"); !errors.Is(err, store.ErrNotFound) {
+		if _, err := f.s.GetChunk(ctx, other, "c1"); !errors.Is(err, rag.ErrNotFound) {
 			t.Errorf("GetChunk with matching groups in another tenant: %v", err)
 		}
-		if err := f.s.DeleteDocument(ctx, other, ref); !errors.Is(err, store.ErrNotFound) {
+		if err := f.s.DeleteDocument(ctx, other, ref); !errors.Is(err, rag.ErrNotFound) {
 			t.Errorf("DeleteDocument with matching groups in another tenant: %v", err)
 		}
 		if feed, _ := f.s.Changes(ctx, other, "docs", 0, 0); len(feed) != 0 {
@@ -312,7 +312,7 @@ func Run(t *testing.T, open Opener) {
 		if _, err := f.s.PutDocument(ctx, f.a, write(ref, "h1", chunk("c1", 0, "ok"), bad)); err == nil {
 			t.Fatal("PutDocument with an invalid chunk succeeded")
 		}
-		if _, err := f.s.GetDocument(ctx, f.a, ref); !errors.Is(err, store.ErrNotFound) {
+		if _, err := f.s.GetDocument(ctx, f.a, ref); !errors.Is(err, rag.ErrNotFound) {
 			t.Errorf("document after failed write: %v, want ErrNotFound", err)
 		}
 		if feed, err := f.s.Changes(ctx, f.a, "docs", 0, 0); err != nil || len(feed) != 0 {
@@ -368,7 +368,7 @@ func Run(t *testing.T, open Opener) {
 			"GetDocument wrong grp": func() error { _, err := f.s.GetDocument(ctx, r1, refB); return err }(),
 			"GetChunk wrong group":  func() error { _, err := f.s.GetChunk(ctx, r1, "cb"); return err }(),
 		} {
-			if !errors.Is(err, store.ErrNotFound) {
+			if !errors.Is(err, rag.ErrNotFound) {
 				t.Errorf("%s: %v, want ErrNotFound", name, err)
 			}
 		}
@@ -389,7 +389,7 @@ func Run(t *testing.T, open Opener) {
 		if got, _ := f.s.Changes(ctx, none, "docs", 0, 0); len(got) != 0 {
 			t.Errorf("feed without groups = %+v", got)
 		}
-		if _, err := f.s.GetDocument(ctx, reader("other", "r1"), ref); !errors.Is(err, store.ErrNotFound) {
+		if _, err := f.s.GetDocument(ctx, reader("other", "r1"), ref); !errors.Is(err, rag.ErrNotFound) {
 			t.Errorf("same group in another tenant: %v", err)
 		}
 	})
@@ -415,10 +415,10 @@ func Run(t *testing.T, open Opener) {
 			t.Errorf("wildcard Changes = %+v", got)
 		}
 		literal := reader("default", rag.WildcardGroup)
-		if _, err := f.s.GetDocument(ctx, literal, ref); !errors.Is(err, store.ErrNotFound) {
+		if _, err := f.s.GetDocument(ctx, literal, ref); !errors.Is(err, rag.ErrNotFound) {
 			t.Errorf("a literal * group without AllGroups reads: %v", err)
 		}
-		if _, err := f.s.GetChunk(ctx, literal, "c1"); !errors.Is(err, store.ErrNotFound) {
+		if _, err := f.s.GetChunk(ctx, literal, "c1"); !errors.Is(err, rag.ErrNotFound) {
 			t.Errorf("a literal * group without AllGroups reads a chunk: %v", err)
 		}
 		if got, _ := f.s.ListChunks(ctx, literal, ref); len(got) != 0 {
@@ -427,16 +427,16 @@ func Run(t *testing.T, open Opener) {
 		if got, _ := f.s.Changes(ctx, literal, "docs", 0, 0); len(got) != 0 {
 			t.Errorf("a literal * group without AllGroups sees changes %+v", got)
 		}
-		if _, err := f.s.PutDocument(ctx, literal, write(ref, "h3")); !errors.Is(err, store.ErrNotFound) {
+		if _, err := f.s.PutDocument(ctx, literal, write(ref, "h3")); !errors.Is(err, rag.ErrNotFound) {
 			t.Errorf("a literal * group without AllGroups writes: %v", err)
 		}
-		if _, err := f.s.GetDocument(ctx, rag.Principal{TenantID: "other", Groups: []string{rag.WildcardGroup}, AllGroups: true}, ref); !errors.Is(err, store.ErrNotFound) {
+		if _, err := f.s.GetDocument(ctx, rag.Principal{TenantID: "other", Groups: []string{rag.WildcardGroup}, AllGroups: true}, ref); !errors.Is(err, rag.ErrNotFound) {
 			t.Errorf("wildcard in another tenant: %v", err)
 		}
 		if _, err := f.s.PutDocument(ctx, star, write(ref, "h2")); err != nil {
 			t.Errorf("wildcard overwrite: %v", err)
 		}
-		if _, err := f.s.GetDocument(ctx, other, ref); !errors.Is(err, store.ErrNotFound) {
+		if _, err := f.s.GetDocument(ctx, other, ref); !errors.Is(err, rag.ErrNotFound) {
 			t.Errorf("non-wildcard reads another group: %v", err)
 		}
 		if err := f.s.DeleteDocument(ctx, star, ref); err != nil {
@@ -451,13 +451,13 @@ func Run(t *testing.T, open Opener) {
 			t.Fatal(err)
 		}
 		hidden, readOnly, writer := reader("default", "zz"), reader("default", "r1"), reader("default", "w1", "r1")
-		if err := f.s.DeleteDocument(ctx, hidden, ref); !errors.Is(err, store.ErrNotFound) {
+		if err := f.s.DeleteDocument(ctx, hidden, ref); !errors.Is(err, rag.ErrNotFound) {
 			t.Errorf("delete without read access: %v, want ErrNotFound", err)
 		}
-		if err := f.s.DeleteDocument(ctx, readOnly, ref); !errors.Is(err, store.ErrForbidden) {
+		if err := f.s.DeleteDocument(ctx, readOnly, ref); !errors.Is(err, rag.ErrForbidden) {
 			t.Errorf("delete by reader: %v, want ErrForbidden", err)
 		}
-		if _, err := f.s.PutDocument(ctx, readOnly, write(ref, "h2")); !errors.Is(err, store.ErrForbidden) {
+		if _, err := f.s.PutDocument(ctx, readOnly, write(ref, "h2")); !errors.Is(err, rag.ErrForbidden) {
 			t.Errorf("overwrite by reader: %v, want ErrForbidden", err)
 		}
 		if _, err := f.s.PutDocument(ctx, writer, write(ref, "h2")); err != nil {
@@ -495,7 +495,7 @@ func Run(t *testing.T, open Opener) {
 		if err != nil || n != 1 || len(seen) != 1 || seen[0] != "a.md" {
 			t.Fatalf("restamped %d (%v), %v", n, seen, err)
 		}
-		if _, err := f.s.GetDocument(ctx, reader("default", "r1"), ref); !errors.Is(err, store.ErrNotFound) {
+		if _, err := f.s.GetDocument(ctx, reader("default", "r1"), ref); !errors.Is(err, rag.ErrNotFound) {
 			t.Errorf("old reader after restamp: %v", err)
 		}
 		got, err := f.s.GetDocument(ctx, reader("default", "newr"), ref)
@@ -535,7 +535,7 @@ func Run(t *testing.T, open Opener) {
 		}
 		guest := reader(f.a.TenantID, "guest")
 		pub, priv := rag.DocRef{Collection: "docs", Path: "public/a.md"}, rag.DocRef{Collection: "docs", Path: "private/b.md"}
-		if _, err := f.s.GetDocument(ctx, guest, pub); !errors.Is(err, store.ErrNotFound) {
+		if _, err := f.s.GetDocument(ctx, guest, pub); !errors.Is(err, rag.ErrNotFound) {
 			t.Fatalf("guest before restamp: %v", err)
 		}
 		if ok, err := f.s.StaleACL(ctx, f.a, newRules.Hash()); err != nil || !ok {
@@ -554,7 +554,7 @@ func Run(t *testing.T, open Opener) {
 		if _, err := f.s.GetDocument(ctx, guest, pub); err != nil {
 			t.Errorf("guest after restamp, public: %v", err)
 		}
-		if _, err := f.s.GetDocument(ctx, guest, priv); !errors.Is(err, store.ErrNotFound) {
+		if _, err := f.s.GetDocument(ctx, guest, priv); !errors.Is(err, rag.ErrNotFound) {
 			t.Errorf("guest after restamp, private: %v", err)
 		}
 		if ok, _ := f.s.StaleACL(ctx, f.a, newRules.Hash()); ok {

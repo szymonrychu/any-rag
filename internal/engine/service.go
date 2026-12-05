@@ -268,7 +268,7 @@ func (e *Engine) GetChunk(ctx context.Context, p rag.Principal, id rag.ChunkID) 
 	return e.st.GetChunk(ctx, p, id)
 }
 
-func isNotFound(err error) bool { return errors.Is(err, store.ErrNotFound) }
+func isNotFound(err error) bool { return errors.Is(err, rag.ErrNotFound) }
 
 // Job returns a job of the principal's tenant.
 func (e *Engine) Job(ctx context.Context, p rag.Principal, id rag.JobID) (rag.Job, error) {
@@ -285,10 +285,17 @@ func (e *Engine) ListJobs(ctx context.Context, p rag.Principal, f rag.JobFilter)
 
 // Changes arrives with sync (M22).
 func (e *Engine) Changes(context.Context, rag.Principal, rag.ChangesRequest) (io.ReadCloser, error) {
-	return nil, fmt.Errorf("changes: %w", errNotImplemented)
+	return nil, fmt.Errorf("changes: %w", rag.ErrNotImplemented)
 }
 
 // Apply arrives with sync (M22).
 func (e *Engine) Apply(context.Context, rag.Principal, io.ReadCloser, rag.ApplyOptions) (rag.ApplyReport, error) {
-	return rag.ApplyReport{}, fmt.Errorf("apply: %w", errNotImplemented)
+	return rag.ApplyReport{}, fmt.Errorf("apply: %w", rag.ErrNotImplemented)
+}
+
+// Ready reaches the store with a real query (the instance id is cached, so it
+// proves nothing about the connection).
+func (e *Engine) Ready(ctx context.Context) error {
+	_, err := e.st.ListCollections(ctx, e.principal)
+	return err
 }

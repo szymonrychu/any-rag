@@ -1,0 +1,122 @@
+// Package api is the HTTP front end of rag.Service: the /api/v1 routes, health
+// and readiness, and the server lifecycle. It depends on rag only.
+package api
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net"
+	"net/http"
+	"sync/atomic"
+	"time"
+
+	"github.com/szymonrychu/any-rag/internal/rag"
+)
+
+// ErrUnauthenticated is returned by an Authenticator for a request without
+// valid credentials; the API answers 401.
+var ErrUnauthenticated = errors.New("unauthenticated")
+
+// Authenticator derives the principal of a request. It is the seam OIDC
+// plugs into: until then the server uses Local.
+type Authenticator func(r *http.Request) (rag.Principal, error)
+
+// Local authenticates every request as p (local, unauthenticated mode).
+func Local(p rag.Principal) Authenticator {
+	return func(*http.Request) (rag.Principal, error) { return p, nil }
+}
+
+// DefaultMaxUpload bounds one upload request body.
+const DefaultMaxUpload = 64 << 20
+
+// DefaultGrace is how long Serve waits for in-flight requests on shutdown.
+const DefaultGrace = 10 * time.Second
+
+// Options configure New.
+type Options struct {
+	// Service serves the /api/v1 routes; nil serves only health and readiness
+	// (a worker-only instance).
+	Service rag.Service
+	// Auth derives the principal; required with Service.
+	Auth      Authenticator
+	MaxUpload int64
+	Grace     time.Duration
+	Log       *slog.Logger
+}
+
+// Server is the HTTP server of one any-rag instance.
+type Server struct {
+	o        Options
+	mux      *http.ServeMux
+	draining atomic.Bool
+}
+
+// New builds the server and registers its routes.
+func New(o Options) *Server {
+	if o.MaxUpload <= 0 {
+		o.MaxUpload = DefaultMaxUpload
+	}
+	if o.Grace <= 0 {
+		o.Grace = DefaultGrace
+	}
+	if o.Log == nil {
+		o.Log = slog.Default()
+	}
+	s := &Server{o: o, mux: http.NewServeMux()}
+	for _, rt := range s.routes() {
+		if rt.needsService && o.Service == nil {
+			continue
+		}
+		s.mux.HandleFunc(rt.pattern, rt.h)
+	}
+	return s
+}
+
+// Handler is the root handler.
+func (s *Server) Handler() http.Handler { return s.mux }
+
+type status struct {
+	Status string `json:"status"`
+}
+
+func (s *Server) healthz(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, status{"ok"})
+}
+
+func (s *Server) readyz(w http.ResponseWriter, r *http.Request) {
+	if s.draining.Load() {
+		writeJSON(w, http.StatusServiceUnavailable, status{"shutting down"})
+		return
+	}
+	if s.o.Service != nil {
+		if err := s.o.Service.Ready(r.Context()); err != nil {
+			s.o.Log.Error("readiness check failed", "error", err)
+			writeJSON(w, http.StatusServiceUnavailable, status{"store unavailable"})
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, status{"ready"})
+}
+
+// Serve serves on ln until ctx is done, then fails readiness and shuts down
+// gracefully: in-flight requests get Grace to finish. It returns nil after a
+// clean shutdown.
+func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
+	srv := &http.Server{Handler: s.mux, ReadHeaderTimeout: 10 * time.Second}
+	done := make(chan error, 1)
+	go func() { done <- srv.Serve(ln) }()
+	select {
+	case err := <-done:
+		return err
+	case <-ctx.Done():
+	}
+	s.draining.Store(true)
+	sctx, cancel := context.WithTimeout(context.Background(), s.o.Grace)
+	defer cancel()
+	err := srv.Shutdown(sctx)
+	if serr := <-done; !errors.Is(serr, http.ErrServerClosed) && err == nil {
+		err = serr
+	}
+	return err
+}

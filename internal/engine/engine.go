@@ -3,7 +3,6 @@ package engine
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -233,9 +232,11 @@ func (e *Engine) LocalPrincipal() rag.Principal { return e.principal }
 // Close releases the store.
 func (e *Engine) Close() error { return e.st.Close() }
 
-var errNotImplemented = errors.New("not implemented yet")
-
 // Drain runs every due job inline with the service-mode worker code: local
 // blocking mode calls it so queued work (a re-embed after a model change, a
 // restamp) finishes before the command returns.
 func (e *Engine) Drain(ctx context.Context) error { return e.worker.Drain(ctx) }
+
+// Run is the service-mode worker: n loops that reap, drain and wait for a
+// wake-up until ctx is done.
+func (e *Engine) Run(ctx context.Context, n int) error { return e.worker.Run(ctx, n) }

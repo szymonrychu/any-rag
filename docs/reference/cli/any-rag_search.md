@@ -13,6 +13,7 @@ any-rag search <query> [flags]
   -h, --help                 help for search
       --k int                maximum hits (default 10)
       --mode string          hybrid, vector or lexical (default "hybrid")
+  -o, --output string        output format: text or json (default "text")
 ```
 
 ### Options inherited from parent commands
@@ -22,7 +23,6 @@ any-rag search <query> [flags]
       --database-url string   database URL
       --log-format string     log format: text or json
       --log-level string      log level: debug, info, warn, error
-  -o, --output string         output format: text or json (default "text")
 ```
 
 ### SEE ALSO

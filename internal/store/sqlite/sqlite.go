@@ -161,8 +161,8 @@ func (s *Store) CreateCollection(ctx context.Context, p rag.Principal, c rag.Col
 	var created rag.Collection
 	err = s.tx(ctx, func(tx *sql.Tx) error {
 		if _, err := getCollection(ctx, tx, p, c.Name); err == nil {
-			return fmt.Errorf("collection %q: %w", c.Name, store.ErrExists)
-		} else if !errors.Is(err, store.ErrNotFound) {
+			return fmt.Errorf("collection %q: %w", c.Name, rag.ErrExists)
+		} else if !errors.Is(err, rag.ErrNotFound) {
 			return err
 		}
 		_, err := tx.ExecContext(ctx,
@@ -218,7 +218,7 @@ func getCollection(ctx context.Context, q queryer, p rag.Principal, name string)
 	c, err := scanCollection(q.QueryRowContext(ctx,
 		"SELECT "+collectionColumns+" FROM collections WHERE tenant_id = ? AND name = ?", p.TenantID, name))
 	if errors.Is(err, sql.ErrNoRows) {
-		return rag.Collection{}, fmt.Errorf("collection %q: %w", name, store.ErrNotFound)
+		return rag.Collection{}, fmt.Errorf("collection %q: %w", name, rag.ErrNotFound)
 	}
 	return c, err
 }

@@ -41,7 +41,7 @@ func spaceDims(ctx context.Context, q queryer, space rag.SpaceID) (int, error) {
 	var dims int
 	err := q.QueryRowContext(ctx, "SELECT dims FROM embedding_spaces WHERE id = $1", space).Scan(&dims)
 	if errors.Is(err, sql.ErrNoRows) {
-		return 0, fmt.Errorf("space %d: %w", space, store.ErrNotFound)
+		return 0, fmt.Errorf("space %d: %w", space, rag.ErrNotFound)
 	}
 	return dims, err
 }

@@ -2,11 +2,19 @@ package rag
 
 import (
 	"errors"
+	"slices"
 	"time"
 )
 
 // ErrForbidden means the principal lacks a write group for the target.
 var ErrForbidden = errors.New("forbidden")
+
+// Errors every Service implementation returns, matched with errors.Is.
+var (
+	ErrNotFound       = errors.New("not found")
+	ErrExists         = errors.New("already exists")
+	ErrNotImplemented = errors.New("not implemented yet")
+)
 
 // Named identifiers keep the many string and integer ids from being mixed up.
 type (
@@ -215,6 +223,9 @@ const (
 
 // JobStatuses lists every job status.
 var JobStatuses = []JobStatus{JobQueued, JobRunning, JobDone, JobFailed, JobDead}
+
+// Valid reports whether s is one of JobStatuses.
+func (s JobStatus) Valid() bool { return slices.Contains(JobStatuses, s) }
 
 // JobKind names what a job does.
 type JobKind string

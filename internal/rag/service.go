@@ -42,4 +42,6 @@ type Service interface {
 	Changes(ctx context.Context, p Principal, req ChangesRequest) (io.ReadCloser, error)
 	Apply(ctx context.Context, p Principal, recs io.ReadCloser, opt ApplyOptions) (ApplyReport, error)
 	Whoami(ctx context.Context, p Principal) (Principal, error)
+	// Ready reports whether the backing store is reachable (readiness probe).
+	Ready(ctx context.Context) error
 }

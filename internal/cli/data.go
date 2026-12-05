@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -227,7 +226,7 @@ func newJobsCmd() *cobra.Command {
 			status, _ := cmd.Flags().GetString("status")
 			kind, _ := cmd.Flags().GetString("kind")
 			limit, _ := cmd.Flags().GetInt("limit")
-			if status != "" && !slices.Contains(rag.JobStatuses, rag.JobStatus(status)) {
+			if status != "" && !rag.JobStatus(status).Valid() {
 				return usagef("--status: %q is not one of %s", status, jobStatusNames())
 			}
 			return serve(cmd, func(ctx context.Context, svc rag.Service, p rag.Principal) (result, error) {

@@ -71,7 +71,7 @@ func TestChangedRulesEnqueueOneRestampThatRestamps(t *testing.T) {
 	if _, err := st.GetDocument(ctx, rag.Principal{TenantID: "default", Groups: []string{"new"}}, ref); err != nil {
 		t.Fatalf("new group cannot read after restamp: %v", err)
 	}
-	if _, err := st.GetDocument(ctx, rag.Principal{TenantID: "default", Groups: []string{"old"}}, ref); !errors.Is(err, store.ErrNotFound) {
+	if _, err := st.GetDocument(ctx, rag.Principal{TenantID: "default", Groups: []string{"old"}}, ref); !errors.Is(err, rag.ErrNotFound) {
 		t.Fatalf("old group still reads after restamp: %v", err)
 	}
 }

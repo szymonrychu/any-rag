@@ -44,7 +44,7 @@ func (e *Engine) Search(ctx context.Context, p rag.Principal, req rag.SearchRequ
 	}
 	for _, want := range req.Collections {
 		if !slices.Contains(names, want) {
-			return nil, fmt.Errorf("search collection %q: %w", want, store.ErrNotFound)
+			return nil, fmt.Errorf("search collection %q: %w", want, rag.ErrNotFound)
 		}
 	}
 	var lists [][]rag.ChunkID

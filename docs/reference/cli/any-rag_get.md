@@ -9,8 +9,9 @@ any-rag get <collection>/<path> | --chunk <id> [flags]
 ### Options
 
 ```
-      --chunk string   chunk id to show instead of a document
-  -h, --help           help for get
+      --chunk string    chunk id to show instead of a document
+  -h, --help            help for get
+  -o, --output string   output format: text or json (default "text")
 ```
 
 ### Options inherited from parent commands
@@ -20,7 +21,6 @@ any-rag get <collection>/<path> | --chunk <id> [flags]
       --database-url string   database URL
       --log-format string     log format: text or json
       --log-level string      log level: debug, info, warn, error
-  -o, --output string         output format: text or json (default "text")
 ```
 
 ### SEE ALSO

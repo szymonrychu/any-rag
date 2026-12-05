@@ -3,10 +3,12 @@ package cli
 
 import (
 	"errors"
+	"net"
 
 	"github.com/spf13/cobra"
 
 	"github.com/szymonrychu/any-rag/internal/config"
+	"github.com/szymonrychu/any-rag/internal/engine"
 	"github.com/szymonrychu/any-rag/internal/models"
 )
 
@@ -50,6 +52,19 @@ type RootOption func(*rootDeps)
 
 type rootDeps struct {
 	modelManager func(cacheDir string) *models.Manager
+	engineOpts   []engine.Option
+	onListen     func(net.Addr)
+}
+
+// WithOnListen registers a callback that serve calls with the bound address
+// once it listens (tests use it to learn the port of ":0").
+func WithOnListen(f func(net.Addr)) RootOption {
+	return func(d *rootDeps) { d.onListen = f }
+}
+
+// WithEngineOptions passes options to the engine serve builds (tests inject a stub embedder).
+func WithEngineOptions(o ...engine.Option) RootOption {
+	return func(d *rootDeps) { d.engineOpts = append(d.engineOpts, o...) }
 }
 
 // WithModelManager replaces how the model cache manager is built from models.cache_dir.
@@ -71,8 +86,11 @@ func NewRootCmd(opts ...RootOption) *cobra.Command {
 	}
 	root.SetFlagErrorFunc(func(_ *cobra.Command, err error) error { return &UsageError{Err: err} })
 	addConfigFlags(root)
-	addOutputFlag(root)
-	root.AddCommand(newVersionCmd(), newConfigCmd(), newModelsCmd(deps), newWhoamiCmd(),
-		newCollectionsCmd(), newIngestCmd(), newSearchCmd(), newGetCmd(), newDeleteCmd(), newJobsCmd())
+	// Only the data commands print a result, so only they take -o/--output.
+	for _, c := range []*cobra.Command{newCollectionsCmd(), newIngestCmd(), newSearchCmd(), newGetCmd(), newDeleteCmd(), newJobsCmd()} {
+		addOutputFlag(c)
+		root.AddCommand(c)
+	}
+	root.AddCommand(newVersionCmd(), newConfigCmd(), newModelsCmd(deps), newWhoamiCmd(), newServeCmd(deps))
 	return root
 }

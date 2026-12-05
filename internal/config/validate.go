@@ -15,8 +15,19 @@ import (
 // the config exit code (78) wherever it surfaces.
 var ErrInvalid = errors.New("invalid configuration")
 
+// Role is one thing a server instance does.
+type Role string
+
+// Server roles.
+const (
+	RoleAPI    Role = "api"
+	RoleMCP    Role = "mcp"
+	RoleUI     Role = "ui"
+	RoleWorker Role = "worker"
+)
+
 // roles are the valid server roles; Default enables all of them.
-var roles = []string{"api", "mcp", "ui", "worker"}
+var roles = []string{string(RoleAPI), string(RoleMCP), string(RoleUI), string(RoleWorker)}
 
 var nameRe = regexp.MustCompile(`^[a-z0-9_-]+$`)
 
