@@ -17,7 +17,9 @@ import (
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/extension"
+	east "github.com/yuin/goldmark/extension/ast"
 	"github.com/yuin/goldmark/text"
+	"github.com/yuin/goldmark/util"
 	"golang.org/x/text/unicode/norm"
 	"gopkg.in/yaml.v3"
 )
@@ -96,6 +98,8 @@ func Parse(src []byte) (*Document, error) {
 	return doc, nil
 }
 
+// splitFrontMatter splits a leading YAML block fenced by "---" lines. A block
+// whose closing fence is missing is not front matter: the whole source is body.
 func splitFrontMatter(src []byte) (map[string]any, int, error) {
 	const open = "---\n"
 	if !bytes.HasPrefix(src, []byte(open)) {
@@ -150,12 +154,10 @@ func (w *walker) block(n ast.Node, inQuote bool) {
 			}
 		case *ast.Blockquote:
 			w.block(v, true)
+		case *east.Table:
+			w.emitExtent(c, KindTable)
 		default:
-			if c.Kind().String() == "Table" {
-				w.emitExtent(c, KindTable)
-			} else {
-				w.block(c, inQuote)
-			}
+			w.block(c, inQuote)
 		}
 	}
 }
@@ -170,7 +172,7 @@ func (w *walker) heading(h *ast.Heading) {
 		}
 		switch t := n.(type) {
 		case *ast.Text:
-			sb.Write(t.Segment.Value(w.body()))
+			sb.Write(util.ResolveEntityNames(util.UnescapePunctuations(t.Segment.Value(w.body()))))
 		case *ast.String:
 			sb.Write(t.Value)
 		}

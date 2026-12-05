@@ -126,3 +126,26 @@ func TestInvalidFrontMatterIsAnError(t *testing.T) {
 		t.Error("want error for malformed front matter")
 	}
 }
+
+func TestUnterminatedFrontMatterIsBody(t *testing.T) {
+	doc, err := Parse([]byte("---\na: 1\n\ntext\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if doc.FrontMatter != nil {
+		t.Errorf("front matter = %v, want none", doc.FrontMatter)
+	}
+	if len(doc.Chunks) == 0 || !strings.Contains(doc.Chunks[len(doc.Chunks)-1].Text, "text") {
+		t.Errorf("unterminated fence must be parsed as body, got %+v", doc.Chunks)
+	}
+}
+
+func TestHeadingTextResolvesEntitiesAndEscapes(t *testing.T) {
+	doc, err := Parse([]byte("# A &amp; B \\*x\\*\n\nbody\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := doc.Chunks[0].HeadingPath, "A & B *x*"; got != want {
+		t.Errorf("HeadingPath = %q, want %q", got, want)
+	}
+}
