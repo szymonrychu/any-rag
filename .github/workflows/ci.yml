@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -38,6 +40,23 @@ jobs:
       - run: mise run docs:gen
       - name: Fail on stale references
         run: test -z "$(git status --porcelain -- docs/reference)"
+
+  # Optional: runs the real MiniLM embedding test (skipped in the normal test job).
+  # Triggered manually or on the "local-model" PR label; the model files are cached.
+  local-model:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'local-model')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ runner.temp }}/model-cache
+          key: any-rag-minilm-${{ hashFiles('internal/models/models.go') }}
+      - run: go test -count=1 -run TestMiniLMEmbedsOffline -v ./internal/embed/local
+        env:
+          ANY_RAG_TEST_LOCAL_MODEL: "1"
+          ANY_RAG_TEST_MODEL_CACHE: ${{ runner.temp }}/model-cache
 
   build:
     runs-on: ubuntu-latest

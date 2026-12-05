@@ -82,7 +82,7 @@ func (s *stub) handle(w http.ResponseWriter, r *http.Request) {
 func (s *stub) embedder(t *testing.T, mutate func(*config.Embedder)) embed.Embedder {
 	t.Helper()
 	cfg := config.Embedder{
-		Kind: "openai", BaseURL: s.srv.URL, Model: "m", Dimensions: 2, APIKey: "sekret", BatchSize: 3,
+		Kind: config.EmbedderKindOpenAI, BaseURL: s.srv.URL, Model: "m", Dimensions: 2, APIKey: "sekret", BatchSize: 3,
 	}
 	if mutate != nil {
 		mutate(&cfg)
@@ -145,7 +145,7 @@ func TestOpenAIRetriesOn429HonouringRetryAfter(t *testing.T) {
 		return false
 	}
 	var slept []time.Duration
-	e, err := embed.NewOpenAI(config.Embedder{Kind: "openai", BaseURL: s.srv.URL, Model: "m", Dimensions: 2},
+	e, err := embed.NewOpenAI(config.Embedder{Kind: config.EmbedderKindOpenAI, BaseURL: s.srv.URL, Model: "m", Dimensions: 2},
 		embed.WithSleep(func(_ context.Context, d time.Duration) error { slept = append(slept, d); return nil }))
 	if err != nil {
 		t.Fatal(err)
@@ -171,7 +171,7 @@ func TestOpenAIBacksOffExponentiallyOn5xx(t *testing.T) {
 		return false
 	}
 	var slept []time.Duration
-	e, _ := embed.NewOpenAI(config.Embedder{Kind: "openai", BaseURL: s.srv.URL, Model: "m", Dimensions: 2},
+	e, _ := embed.NewOpenAI(config.Embedder{Kind: config.EmbedderKindOpenAI, BaseURL: s.srv.URL, Model: "m", Dimensions: 2},
 		embed.WithSleep(func(_ context.Context, d time.Duration) error { slept = append(slept, d); return nil }))
 	if _, err := e.EmbedDocuments(context.Background(), texts(1)); err != nil {
 		t.Fatal(err)
@@ -265,7 +265,7 @@ func TestOpenAIStopsWhenContextCancelled(t *testing.T) {
 	s := newStub(t)
 	s.fail = func(_ int, w http.ResponseWriter) bool { w.WriteHeader(http.StatusTooManyRequests); return true }
 	ctx, cancel := context.WithCancel(context.Background())
-	e, _ := embed.NewOpenAI(config.Embedder{Kind: "openai", BaseURL: s.srv.URL, Model: "m", Dimensions: 2},
+	e, _ := embed.NewOpenAI(config.Embedder{Kind: config.EmbedderKindOpenAI, BaseURL: s.srv.URL, Model: "m", Dimensions: 2},
 		embed.WithSleep(func(context.Context, time.Duration) error { cancel(); return ctx.Err() }))
 	if _, err := e.EmbedDocuments(ctx, texts(1)); err == nil {
 		t.Fatal("want error")
@@ -278,23 +278,23 @@ func TestOpenAIStopsWhenContextCancelled(t *testing.T) {
 func TestRegistryBuildsFromConfigAndRejectsLocalWithoutBackend(t *testing.T) {
 	s := newStub(t)
 	reg, err := embed.NewRegistry(map[string]config.Embedder{
-		"default": {Kind: "openai", BaseURL: s.srv.URL, Model: "m", Dimensions: 2},
+		"default": {Kind: config.EmbedderKindOpenAI, BaseURL: s.srv.URL, Model: "m", Dimensions: 2},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	e, ok := reg.Get("default")
-	if !ok || e.Space().Provider != "openai" || e.Space().Dims != 2 {
+	if !ok || e.Space().Provider != config.EmbedderKindOpenAI || e.Space().Dims != 2 {
 		t.Fatalf("lookup failed: %v %v", e, ok)
 	}
 	if _, ok := reg.Get("nope"); ok {
 		t.Fatal("unknown name must not resolve")
 	}
-	if _, err := embed.NewRegistry(map[string]config.Embedder{"mini": {Kind: "local", Model: "x"}}); err == nil {
+	if _, err := embed.NewRegistry(map[string]config.Embedder{"mini": {Kind: config.EmbedderKindLocal, Model: "x"}}); err == nil {
 		t.Fatal("local without a backend must error")
 	}
 	local := func(config.Embedder) (embed.Embedder, error) { return e, nil }
-	if _, err := embed.NewRegistry(map[string]config.Embedder{"mini": {Kind: "local", Model: "x"}}, embed.WithLocal(local)); err != nil {
+	if _, err := embed.NewRegistry(map[string]config.Embedder{"mini": {Kind: config.EmbedderKindLocal, Model: "x"}}, embed.WithLocal(local)); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -341,7 +341,7 @@ func TestOpenAIDoesNotRetryNonTransientTransportErrors(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			var sleeps int
-			e, err := embed.NewOpenAI(config.Embedder{Kind: "openai", BaseURL: tc.url, Model: "m", Dimensions: 2},
+			e, err := embed.NewOpenAI(config.Embedder{Kind: config.EmbedderKindOpenAI, BaseURL: tc.url, Model: "m", Dimensions: 2},
 				embed.WithSleep(func(context.Context, time.Duration) error { sleeps++; return nil }))
 			if err != nil {
 				t.Fatal(err)
@@ -361,7 +361,7 @@ func TestOpenAIRetriesConnectionRefused(t *testing.T) {
 	url := srv.URL
 	srv.Close()
 	var sleeps int
-	e, err := embed.NewOpenAI(config.Embedder{Kind: "openai", BaseURL: url, Model: "m", Dimensions: 2},
+	e, err := embed.NewOpenAI(config.Embedder{Kind: config.EmbedderKindOpenAI, BaseURL: url, Model: "m", Dimensions: 2},
 		embed.WithSleep(func(context.Context, time.Duration) error { sleeps++; return nil }))
 	if err != nil {
 		t.Fatal(err)
@@ -415,12 +415,16 @@ func TestOpenAITransportErrorClassification(t *testing.T) {
 		{"unexpected eof", io.ErrUnexpectedEOF, true},
 		{"dial", &net.OpError{Op: "dial", Err: errors.New("connection refused")}, true},
 		{"dns", &net.OpError{Op: "dial", Err: &net.DNSError{Err: "no such host", Name: "example.com", IsNotFound: true}}, false},
+		{"dns timeout", &net.OpError{Op: "dial", Err: &net.DNSError{Err: "i/o timeout", Name: "example.com", IsTimeout: true}}, false},
+		{"bad address", &net.OpError{Op: "dial", Err: &net.AddrError{Err: "missing port in address", Addr: "example.com"}}, false},
+		{"unknown network", &net.OpError{Op: "dial", Err: net.UnknownNetworkError("bogus")}, false},
+		{"cancelled in dial", &net.OpError{Op: "dial", Err: context.Canceled}, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			var sleeps int
 			hc := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) { return nil, tc.err })}
-			e, err := embed.NewOpenAI(config.Embedder{Kind: "openai", BaseURL: "http://example.com", Model: "m", Dimensions: 2},
+			e, err := embed.NewOpenAI(config.Embedder{Kind: config.EmbedderKindOpenAI, BaseURL: "http://example.com", Model: "m", Dimensions: 2},
 				embed.WithHTTPClient(hc),
 				embed.WithSleep(func(context.Context, time.Duration) error { sleeps++; return nil }))
 			if err != nil {

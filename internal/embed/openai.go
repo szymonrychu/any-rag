@@ -292,10 +292,13 @@ func (o *openAI) post(ctx context.Context, payload []byte, n int) (vecs [][]floa
 // timeouts, failed dials (refused, unreachable), reset connections and
 // truncated responses are; DNS failures, bad schemes and other configuration
 // errors are not. Dial failures are matched by shape, not errno, because a
-// refused dial is WSAECONNREFUSED on Windows.
+// refused dial is WSAECONNREFUSED on Windows. A DNS timeout is a *net.DNSError
+// and so fails fast too: it is not retried even though it is a timeout.
 func transientTransport(err error) bool {
 	var dns *net.DNSError
-	if errors.As(err, &dns) {
+	var addr *net.AddrError
+	var unknown net.UnknownNetworkError
+	if errors.As(err, &dns) || errors.As(err, &addr) || errors.As(err, &unknown) || errors.Is(err, context.Canceled) {
 		return false
 	}
 	var ne net.Error
