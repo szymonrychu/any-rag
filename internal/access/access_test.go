@@ -1,0 +1,136 @@
+package access
+
+import (
+	"errors"
+	"slices"
+	"testing"
+
+	"github.com/szymonrychu/any-rag/internal/config"
+	"github.com/szymonrychu/any-rag/internal/rag"
+)
+
+func rules(t *testing.T, admins []string, rs ...config.AccessRule) *Rules {
+	t.Helper()
+	r, err := New(config.Access{Admins: admins, Rules: rs})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+func TestMatchGlobs(t *testing.T) {
+	tests := []struct {
+		name, collection, path string
+		ref                    rag.DocRef
+		want                   bool
+	}{
+		{"star collection", "*", "**", rag.DocRef{Collection: "docs", Path: "a/b/c.md"}, true},
+		{"exact collection", "docs", "**", rag.DocRef{Collection: "other", Path: "a.md"}, false},
+		{"single star stays in segment", "*", "*.md", rag.DocRef{Collection: "d", Path: "a/b.md"}, false},
+		{"single star matches file", "*", "*.md", rag.DocRef{Collection: "d", Path: "b.md"}, true},
+		{"double star any depth", "*", "guides/**", rag.DocRef{Collection: "d", Path: "guides/x/y/z.md"}, true},
+		{"double star zero segments", "*", "guides/**/z.md", rag.DocRef{Collection: "d", Path: "guides/z.md"}, true},
+		{"case sensitive path", "*", "Docs/**", rag.DocRef{Collection: "d", Path: "docs/a.md"}, false},
+		{"case sensitive collection", "Docs", "**", rag.DocRef{Collection: "docs", Path: "a.md"}, false},
+		{"trailing double star matches own directory", "*", "docs/**", rag.DocRef{Collection: "d", Path: "docs"}, true},
+		{"double star suffix is not recursive", "*", "**.md", rag.DocRef{Collection: "d", Path: "a/b.md"}, false},
+		{"double star suffix matches top level", "*", "**.md", rag.DocRef{Collection: "d", Path: "b.md"}, true},
+		{"empty segment does not match star", "*", "docs/*/a.md", rag.DocRef{Collection: "d", Path: "docs//a.md"}, false},
+		{"leading slash is a distinct path", "*", "docs/**", rag.DocRef{Collection: "d", Path: "/docs/a.md"}, false},
+		{"prefix mismatch", "*", "guides/**", rag.DocRef{Collection: "d", Path: "other/z.md"}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := rules(t, nil, config.AccessRule{Collection: tt.collection, Path: tt.path, Read: []string{"g"}})
+			_, got := r.Match(tt.ref)
+			if got != tt.want {
+				t.Errorf("Match = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestFirstMatchingRuleWins(t *testing.T) {
+	r := rules(t, nil,
+		config.AccessRule{Collection: "*", Path: "secret/**", Read: []string{"sec"}, Write: []string{"sec"}},
+		config.AccessRule{Collection: "*", Path: "**", Read: []string{"all"}, Write: []string{"ed"}},
+	)
+	s, ok := r.Match(rag.DocRef{Collection: "d", Path: "secret/a.md"})
+	if !ok || s.RuleID != "rule-1" || !slices.Equal(s.Read, []string{"sec"}) {
+		t.Errorf("secret stamp = %+v, %v", s, ok)
+	}
+	s, _ = r.Match(rag.DocRef{Collection: "d", Path: "pub.md"})
+	if s.RuleID != "rule-2" || !slices.Equal(s.Write, []string{"ed"}) {
+		t.Errorf("public stamp = %+v", s)
+	}
+}
+
+func TestAuthorizeWrite(t *testing.T) {
+	r := rules(t, []string{"root"}, config.AccessRule{Collection: "*", Path: "docs/**", Read: []string{"all"}, Write: []string{"ed"}})
+	in, out := rag.DocRef{Collection: "d", Path: "docs/a.md"}, rag.DocRef{Collection: "d", Path: "x.md"}
+	tests := []struct {
+		name   string
+		groups []string
+		ref    rag.DocRef
+		deny   bool
+	}{
+		{"writer", []string{"ed"}, in, false},
+		{"reader only", []string{"all"}, in, true},
+		{"no rule matches", []string{"ed"}, out, true},
+		{"admin without rule", []string{"root"}, out, false},
+		{"wildcard holder matches any write group", []string{"*"}, in, false},
+		{"wildcard holder still needs a matching rule", []string{"*"}, out, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			p := r.Resolve(LocalPrincipal(config.Principal{Groups: tt.groups}, "default"))
+			_, err := r.AuthorizeWrite(p, tt.ref)
+			if (err != nil) != tt.deny || (tt.deny && !errors.Is(err, rag.ErrForbidden)) {
+				t.Errorf("err = %v, deny = %v", err, tt.deny)
+			}
+		})
+	}
+}
+
+func TestHashChangesWithRulesNotAdmins(t *testing.T) {
+	rule := config.AccessRule{Collection: "*", Path: "**", Read: []string{"a"}}
+	base := rules(t, nil, rule).Hash()
+	if rules(t, []string{"x"}, rule).Hash() != base {
+		t.Error("admins changed the rules hash")
+	}
+	changed := rule
+	changed.Read = []string{"b"}
+	if rules(t, nil, changed).Hash() == base {
+		t.Error("changed read groups kept the hash")
+	}
+}
+
+func TestHashTreatsOmittedAndEmptyGroupsAlike(t *testing.T) {
+	omitted := rules(t, nil, config.AccessRule{Collection: "*", Path: "**"}).Hash()
+	empty := rules(t, nil, config.AccessRule{Collection: "*", Path: "**", Read: []string{}, Write: []string{}}).Hash()
+	if omitted != empty {
+		t.Error("omitted and empty group lists hash differently")
+	}
+}
+
+func TestRemotePrincipalWithLiteralStarGroupIsNotWildcard(t *testing.T) {
+	r := rules(t, nil, config.AccessRule{Collection: "*", Path: "**", Read: []string{"team"}, Write: []string{"team"}})
+	p := r.Resolve(rag.Principal{TenantID: "default", Groups: []string{"*"}})
+	if _, err := r.AuthorizeWrite(p, rag.DocRef{Collection: "d", Path: "a.md"}); !errors.Is(err, rag.ErrForbidden) {
+		t.Errorf("literal * group wrote: %v", err)
+	}
+}
+
+func TestNewRejectsBadGlob(t *testing.T) {
+	if _, err := New(config.Access{Rules: []config.AccessRule{{Collection: "[", Path: "**"}}}); err == nil {
+		t.Error("bad collection glob accepted")
+	}
+}
+
+func TestDefaultLocalPrincipalCanWriteWhatRulesStamp(t *testing.T) {
+	r := rules(t, nil, config.AccessRule{Collection: "*", Path: "**", Read: []string{"team"}, Write: []string{"team"}})
+	p := r.Resolve(LocalPrincipal(config.Default().Local.Principal, "default"))
+	if _, err := r.AuthorizeWrite(p, rag.DocRef{Collection: "d", Path: "a.md"}); err != nil {
+		t.Errorf("default local principal denied: %v", err)
+	}
+}

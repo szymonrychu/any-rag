@@ -1,6 +1,12 @@
 package rag
 
-import "time"
+import (
+	"errors"
+	"time"
+)
+
+// ErrForbidden means the principal lacks a write group for the target.
+var ErrForbidden = errors.New("forbidden")
 
 // Named identifiers keep the many string and integer ids from being mixed up.
 type (
@@ -25,7 +31,20 @@ type Principal struct {
 	TenantID TenantID `json:"tenant_id"`
 	Groups   []string `json:"groups"`
 	Admin    bool     `json:"admin"`
+	// AllGroups is trusted, never read from the wire or inferred from Groups:
+	// only the local principal loader sets it, from config. It matches every
+	// rule group (the default local principal).
+	AllGroups bool `json:"-"`
 }
+
+// WildcardGroup is the config marker in local.principal.groups that makes the
+// loader set AllGroups. It is not a stamp and is rejected in access config: a
+// document stamped "*" is read by nobody.
+const WildcardGroup = "*"
+
+// BypassACL reports whether p skips the group join and the stamped-write check
+// (admins and trusted all-groups principals); the tenant filter still applies.
+func (p Principal) BypassACL() bool { return p.Admin || p.AllGroups }
 
 // CollectionSpec is the input to create a collection.
 type CollectionSpec struct {

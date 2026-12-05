@@ -110,6 +110,7 @@ func schemaMapper(t reflect.Type) *jsonschema.Schema {
 // enums lists the closed value sets Validate enforces, by schema definition and key.
 var enums = map[string][]any{
 	"Database.driver": {"sqlite", "postgres"},
+	"Server.roles":    {"api", "mcp", "ui", "worker"}, // the items of the list
 	"Embedder.kind":   {"openai", "local"},
 	"Log.level":       {"debug", "info", "warn", "error"},
 	"Log.format":      {"text", "json"},
@@ -139,7 +140,14 @@ func applyDefaultsAndEnums(root *jsonschema.Schema, t reflect.Type, v reflect.Va
 			continue
 		}
 		if e, ok := enums[t.Name()+"."+f.Tag.Get("koanf")]; ok {
-			prop.Enum = e
+			if prop.Items != nil {
+				prop.Items.Enum = e
+			} else {
+				prop.Enum = e
+			}
+		}
+		if f.Type == durationType {
+			prop.Description = withDurationNote(prop.Description)
 		}
 		fv := v.Field(i)
 		if fv.IsZero() || f.Type.Kind() == reflect.Struct && f.Type != durationType || f.Type.Kind() == reflect.Map {
@@ -147,6 +155,11 @@ func applyDefaultsAndEnums(root *jsonschema.Schema, t reflect.Type, v reflect.Va
 		}
 		prop.Default = defaultValue(fv)
 	}
+}
+
+// withDurationNote tells readers how a duration is written in ENV and YAML.
+func withDurationNote(desc string) string {
+	return desc + " ENV values need a unit (for example 60s); a YAML integer means nanoseconds."
 }
 
 func defaultValue(v reflect.Value) any {
@@ -337,6 +350,9 @@ func walk(t reflect.Type, v reflect.Value, path string, envOK bool, comments map
 			walk(ft.Elem(), reflect.Value{}, key+"[]", false, comments, rows)
 		default:
 			typ, def := describe(ft, fv)
+			if ft == durationType {
+				desc = withDurationNote(desc)
+			}
 			*rows = append(*rows, row{key, envName(key, envOK), typ, def, desc})
 		}
 	}

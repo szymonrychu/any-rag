@@ -3,8 +3,10 @@ package config
 import (
 	"errors"
 	"fmt"
+	"path"
 	"regexp"
 	"slices"
+	"strings"
 )
 
 // roles are the valid server roles; Default enables all of them.
@@ -69,7 +71,30 @@ func (c Config) Validate() error {
 	if c.Queue.MaxAttempts < 1 {
 		bad("queue.max_attempts: must be at least 1")
 	}
+	if err := c.Access.ValidateGlobs(); err != nil {
+		errs = append(errs, err)
+	}
 	oneOf("log.level", c.Log.Level, "debug", "info", "warn", "error")
 	oneOf("log.format", c.Log.Format, "text", "json")
 	return errors.Join(errs...)
+}
+
+// ValidateGlobs reports the first malformed collection or path glob.
+func (a Access) ValidateGlobs() error {
+	if slices.Contains(a.Admins, "*") {
+		return errors.New(`access.admins: group "*" is reserved for local.principal.groups`)
+	}
+	for i, r := range a.Rules {
+		if slices.Contains(r.Read, "*") || slices.Contains(r.Write, "*") {
+			return fmt.Errorf(`access.rules[%d]: group "*" is reserved for local.principal.groups`, i)
+		}
+		for _, g := range []string{r.Collection, r.Path} {
+			for seg := range strings.SplitSeq(g, "/") {
+				if _, err := path.Match(seg, ""); err != nil {
+					return fmt.Errorf("access.rules[%d]: glob %q: %w", i, g, err)
+				}
+			}
+		}
+	}
+	return nil
 }

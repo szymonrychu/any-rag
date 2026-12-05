@@ -28,18 +28,18 @@
       "properties": {
         "collection": {
           "type": "string",
-          "description": "Collection the rule applies to; * matches all."
+          "description": "Collection glob the rule applies to; * matches all. Case-sensitive."
         },
         "path": {
           "type": "string",
-          "description": "Document path glob; ** matches any depth."
+          "description": "Document path glob; ** matches any depth, zero or more segments, so docs/** also matches docs itself; **.md is not recursive (only a whole ** segment is) and an empty path segment matches only **. Case-sensitive."
         },
         "read": {
           "items": {
             "type": "string"
           },
           "type": "array",
-          "description": "Groups allowed to read matching documents."
+          "description": "Groups allowed to read matching documents; empty hides them from everyone but admins."
         },
         "write": {
           "items": {
@@ -233,7 +233,7 @@
         },
         "concurrency": {
           "type": "integer",
-          "description": "Batches in flight at once; default 4."
+          "description": "Batches in flight at once; 0 uses the built-in value."
         },
         "doc_prefix": {
           "type": "string",
@@ -336,7 +336,7 @@
             "type": "string"
           },
           "type": "array",
-          "description": "Group memberships; * matches every group.",
+          "description": "Group memberships; * (local only) matches every rule group; a document stamped * is readable by no one, and * is rejected in access.admins and rule groups.",
           "default": [
             "*"
           ]
@@ -363,7 +363,7 @@
               "type": "integer"
             }
           ],
-          "description": "Job lease duration before another worker may retry it.",
+          "description": "Job lease duration before another worker may retry it. ENV values need a unit (for example 60s); a YAML integer means nanoseconds.",
           "default": "1m0s"
         },
         "max_attempts": {
@@ -396,7 +396,13 @@
         },
         "roles": {
           "items": {
-            "type": "string"
+            "type": "string",
+            "enum": [
+              "api",
+              "mcp",
+              "ui",
+              "worker"
+            ]
           },
           "type": "array",
           "description": "Roles the server runs: api, mcp, ui, worker.",
@@ -428,7 +434,7 @@
               "type": "integer"
             }
           ],
-          "description": "How long deletion tombstones stay in the change feed.",
+          "description": "How long deletion tombstones stay in the change feed. ENV values need a unit (for example 60s); a YAML integer means nanoseconds.",
           "default": "2160h0m0s"
         }
       },

@@ -9,8 +9,10 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 
+	"github.com/szymonrychu/any-rag/internal/access"
 	"github.com/szymonrychu/any-rag/internal/embed"
 	"github.com/szymonrychu/any-rag/internal/rag"
 )
@@ -19,7 +21,15 @@ import (
 var (
 	ErrNotFound = errors.New("not found")
 	ErrExists   = errors.New("already exists")
+	// ErrForbidden: the principal can read the document but holds none of its write groups.
+	ErrForbidden = rag.ErrForbidden
 )
+
+// GroupsJSON encodes the principal's groups for the SQL read-group join.
+func GroupsJSON(p rag.Principal) (string, error) {
+	b, err := json.Marshal(append([]string{}, p.Groups...))
+	return string(b), err
+}
 
 // DocumentWrite is one new version of a document: the caller computes hashes
 // and chunks, the store assigns the document id and version.
@@ -30,8 +40,10 @@ type DocumentWrite struct {
 	OriginInstanceID rag.InstanceID
 	SizeBytes        int64
 	FrontMatter      map[string]any
-	ReadGroups       []string
-	WriteGroups      []string
+	// ACLRuleID and ACLConfigHash record which rule set stamped the groups.
+	ACLRuleID, ACLConfigHash string
+	ReadGroups               []string
+	WriteGroups              []string
 	// Chunks replace the document's chunks; their DocumentID is set by the store.
 	Chunks []rag.Chunk
 }
@@ -58,6 +70,18 @@ type Store interface {
 	// row in one transaction. The document starts pending and live again if it
 	// was a tombstone.
 	PutDocument(ctx context.Context, p rag.Principal, w DocumentWrite) (rag.Document, error)
+	// Reads (GetDocument, GetChunk, ListChunks, Changes) see only documents
+	// with a read group in common with the principal, admins excepted; the
+	// join is inside the SQL. Writes to an existing document (PutDocument,
+	// DeleteDocument) need one of its stamped write groups: ErrNotFound when
+	// the principal cannot read it either, ErrForbidden when it can.
+	//
+	// StaleACL reports whether any document of the tenant carries another
+	// rules hash; RestampACL rewrites the groups of those documents from
+	// stamp (without a new version or change row) and returns how many.
+	StaleACL(ctx context.Context, p rag.Principal, hash string) (bool, error)
+	RestampACL(ctx context.Context, p rag.Principal, hash string, stamp func(rag.DocRef) access.Stamp) (int, error)
+
 	// GetDocument also returns tombstones (Deleted is set).
 	GetDocument(ctx context.Context, p rag.Principal, ref rag.DocRef) (rag.Document, error)
 	// DeleteDocument tombstones the document, drops its chunks and records a

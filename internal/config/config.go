@@ -46,7 +46,7 @@ type Embedder struct {
 	BatchSize   int            `koanf:"batch_size" yaml:"batch_size"`     // Texts sent per embedding request.
 	MaxTokens   int            `koanf:"max_tokens" yaml:"max_tokens"`     // Maximum input tokens per text.
 	ExtraBody   map[string]any `koanf:"extra_body" yaml:"extra_body"`     // Extra JSON fields merged into every embedding request body.
-	Concurrency int            `koanf:"concurrency" yaml:"concurrency"`   // Batches in flight at once; default 4.
+	Concurrency int            `koanf:"concurrency" yaml:"concurrency"`   // Batches in flight at once; 0 uses the built-in value.
 	DocPrefix   string         `koanf:"doc_prefix" yaml:"doc_prefix"`     // Text prepended to every document before embedding; part of the embedding-space identity.
 	QueryPrefix string         `koanf:"query_prefix" yaml:"query_prefix"` // Text prepended to every query before embedding; part of the embedding-space identity.
 	Normalise   bool           `koanf:"normalise" yaml:"normalise"`       // L2-normalise returned vectors; part of the embedding-space identity.
@@ -68,9 +68,9 @@ type Access struct {
 
 // AccessRule grants read and write groups on a collection and path glob.
 type AccessRule struct {
-	Collection string   `koanf:"collection" yaml:"collection"` // Collection the rule applies to; * matches all.
-	Path       string   `koanf:"path" yaml:"path"`             // Document path glob; ** matches any depth.
-	Read       []string `koanf:"read" yaml:"read"`             // Groups allowed to read matching documents.
+	Collection string   `koanf:"collection" yaml:"collection"` // Collection glob the rule applies to; * matches all. Case-sensitive.
+	Path       string   `koanf:"path" yaml:"path"`             // Document path glob; ** matches any depth, zero or more segments, so docs/** also matches docs itself; **.md is not recursive (only a whole ** segment is) and an empty path segment matches only **. Case-sensitive.
+	Read       []string `koanf:"read" yaml:"read"`             // Groups allowed to read matching documents; empty hides them from everyone but admins.
 	Write      []string `koanf:"write" yaml:"write"`           // Groups allowed to write matching documents.
 }
 
@@ -107,7 +107,7 @@ type Local struct {
 // Principal is a subject with group memberships.
 type Principal struct {
 	Subject string   `koanf:"subject" yaml:"subject"` // Subject name.
-	Groups  []string `koanf:"groups" yaml:"groups"`   // Group memberships; * matches every group.
+	Groups  []string `koanf:"groups" yaml:"groups"`   // Group memberships; * (local only) matches every rule group; a document stamped * is readable by no one, and * is rejected in access.admins and rule groups.
 }
 
 // Remote points the CLI at a remote instance when URL is set.

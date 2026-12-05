@@ -16,7 +16,7 @@ Load order: defaults, YAML file (`--config`, `ANY_RAG_CONFIG`, `./any-rag.yaml`,
 | `embedders.<name>.batch_size` | `ANY_RAG_EMBEDDERS__<NAME>__BATCH_SIZE` | int |  | Texts sent per embedding request. |
 | `embedders.<name>.max_tokens` | `ANY_RAG_EMBEDDERS__<NAME>__MAX_TOKENS` | int |  | Maximum input tokens per text. |
 | `embedders.<name>.extra_body` | `ANY_RAG_EMBEDDERS__<NAME>__EXTRA_BODY` | map |  | Extra JSON fields merged into every embedding request body. |
-| `embedders.<name>.concurrency` | `ANY_RAG_EMBEDDERS__<NAME>__CONCURRENCY` | int |  | Batches in flight at once; default 4. |
+| `embedders.<name>.concurrency` | `ANY_RAG_EMBEDDERS__<NAME>__CONCURRENCY` | int |  | Batches in flight at once; 0 uses the built-in value. |
 | `embedders.<name>.doc_prefix` | `ANY_RAG_EMBEDDERS__<NAME>__DOC_PREFIX` | string |  | Text prepended to every document before embedding; part of the embedding-space identity. |
 | `embedders.<name>.query_prefix` | `ANY_RAG_EMBEDDERS__<NAME>__QUERY_PREFIX` | string |  | Text prepended to every query before embedding; part of the embedding-space identity. |
 | `embedders.<name>.normalise` | `ANY_RAG_EMBEDDERS__<NAME>__NORMALISE` | bool |  | L2-normalise returned vectors; part of the embedding-space identity. |
@@ -25,9 +25,9 @@ Load order: defaults, YAML file (`--config`, `ANY_RAG_CONFIG`, `./any-rag.yaml`,
 | `collections[].embedder` | YAML only | string |  | Name of the embedder (key under embedders) used by the collection. |
 | `collections[].fts_language` | YAML only | string |  | Full-text search language; simple when empty. |
 | `access.admins` | `ANY_RAG_ACCESS__ADMINS` | list of string |  | Groups with full access to every collection. |
-| `access.rules[].collection` | YAML only | string |  | Collection the rule applies to; * matches all. |
-| `access.rules[].path` | YAML only | string |  | Document path glob; ** matches any depth. |
-| `access.rules[].read` | YAML only | list of string |  | Groups allowed to read matching documents. |
+| `access.rules[].collection` | YAML only | string |  | Collection glob the rule applies to; * matches all. Case-sensitive. |
+| `access.rules[].path` | YAML only | string |  | Document path glob; ** matches any depth, zero or more segments, so docs/** also matches docs itself; **.md is not recursive (only a whole ** segment is) and an empty path segment matches only **. Case-sensitive. |
+| `access.rules[].read` | YAML only | list of string |  | Groups allowed to read matching documents; empty hides them from everyone but admins. |
 | `access.rules[].write` | YAML only | list of string |  | Groups allowed to write matching documents. |
 | `auth.oidc.issuer` | `ANY_RAG_AUTH__OIDC__ISSUER` | string |  | OIDC issuer URL; empty disables token authentication. |
 | `auth.oidc.audience` | `ANY_RAG_AUTH__OIDC__AUDIENCE` | string |  | Expected token audience. |
@@ -37,16 +37,16 @@ Load order: defaults, YAML file (`--config`, `ANY_RAG_CONFIG`, `./any-rag.yaml`,
 | `tenancy.default_tenant` | `ANY_RAG_TENANCY__DEFAULT_TENANT` | string | `default` | Tenant used when no tenant claim is mapped. |
 | `tenancy.require_claim` | `ANY_RAG_TENANCY__REQUIRE_CLAIM` | bool | `false` | Reject tokens that lack the tenant claim. |
 | `local.principal.subject` | `ANY_RAG_LOCAL__PRINCIPAL__SUBJECT` | string | `local` | Subject name. |
-| `local.principal.groups` | `ANY_RAG_LOCAL__PRINCIPAL__GROUPS` | list of string | `*` | Group memberships; * matches every group. |
+| `local.principal.groups` | `ANY_RAG_LOCAL__PRINCIPAL__GROUPS` | list of string | `*` | Group memberships; * (local only) matches every rule group; a document stamped * is readable by no one, and * is rejected in access.admins and rule groups. |
 | `remote.url` | `ANY_RAG_REMOTE__URL` | string |  | Base URL of a remote any-rag instance; when set, commands run against it. |
 | `server.listen` | `ANY_RAG_SERVER__LISTEN` | string | `127.0.0.1:7878` | HTTP listen address. |
 | `server.roles` | `ANY_RAG_SERVER__ROLES` | list of string | `api,mcp,ui,worker` | Roles the server runs: api, mcp, ui, worker. |
 | `server.public_url` | `ANY_RAG_SERVER__PUBLIC_URL` | string |  | Externally visible base URL, used in OAuth metadata and links. |
 | `ui.session_key` | `ANY_RAG_UI__SESSION_KEY` | string | `${ANY_RAG_UI_SESSION_KEY}` | Secret that signs UI session cookies. |
 | `queue.workers` | `ANY_RAG_QUEUE__WORKERS` | int | `2` | Concurrent job workers. |
-| `queue.lease` | `ANY_RAG_QUEUE__LEASE` | duration | `1m0s` | Job lease duration before another worker may retry it. |
+| `queue.lease` | `ANY_RAG_QUEUE__LEASE` | duration | `1m0s` | Job lease duration before another worker may retry it. ENV values need a unit (for example 60s); a YAML integer means nanoseconds. |
 | `queue.max_attempts` | `ANY_RAG_QUEUE__MAX_ATTEMPTS` | int | `8` | Attempts before a job is marked failed. |
-| `sync.tombstone_retention` | `ANY_RAG_SYNC__TOMBSTONE_RETENTION` | duration | `2160h0m0s` | How long deletion tombstones stay in the change feed. |
+| `sync.tombstone_retention` | `ANY_RAG_SYNC__TOMBSTONE_RETENTION` | duration | `2160h0m0s` | How long deletion tombstones stay in the change feed. ENV values need a unit (for example 60s); a YAML integer means nanoseconds. |
 | `models.cache_dir` | `ANY_RAG_MODELS__CACHE_DIR` | string |  | Directory for downloaded local models; the user cache dir when empty. |
 | `log.level` | `ANY_RAG_LOG__LEVEL` | string | `info` | Log level: debug, info, warn or error. |
 | `log.format` | `ANY_RAG_LOG__FORMAT` | string | `text` | Log format: text or json. |
