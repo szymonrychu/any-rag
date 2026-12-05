@@ -1,0 +1,72 @@
+package config
+
+import (
+	"errors"
+	"fmt"
+	"regexp"
+	"slices"
+)
+
+// roles are the valid server roles; Default enables all of them.
+var roles = []string{"api", "mcp", "ui", "worker"}
+
+var nameRe = regexp.MustCompile(`^[a-z0-9_-]+$`)
+
+// Validate checks the configuration and reports every problem at once.
+func (c Config) Validate() error {
+	var errs []error
+	bad := func(format string, a ...any) { errs = append(errs, fmt.Errorf(format, a...)) }
+	checkName := func(path, name string) {
+		if !nameRe.MatchString(name) {
+			bad("%s.name: %q must match [a-z0-9_-] (lowercase)", path, name)
+		}
+	}
+	oneOf := func(path, val string, allowed ...string) {
+		if !slices.Contains(allowed, val) {
+			bad("%s: %q is not one of %v", path, val, allowed)
+		}
+	}
+
+	oneOf("database.driver", c.Database.Driver, "sqlite", "postgres")
+	if c.Database.URL == "" {
+		bad("database.url: required")
+	}
+	names := make([]string, 0, len(c.Embedders))
+	for name := range c.Embedders {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	for _, name := range names {
+		e := c.Embedders[name]
+		checkName("embedders."+name, name)
+		oneOf("embedders."+name+".kind", e.Kind, "openai", "local")
+		if e.Model == "" {
+			bad("embedders.%s.model: required", name)
+		}
+	}
+	seen := map[string]bool{}
+	for i, col := range c.Collections {
+		if col.Name == "" || seen[col.Name] {
+			bad("collections[%d].name: %q is empty or duplicated", i, col.Name)
+		}
+		if col.Name != "" {
+			checkName(fmt.Sprintf("collections[%d]", i), col.Name)
+		}
+		seen[col.Name] = true
+		if _, ok := c.Embedders[col.Embedder]; !ok {
+			bad("collections[%d].embedder: %q is not a defined embedder", i, col.Embedder)
+		}
+	}
+	for i, r := range c.Server.Roles {
+		oneOf(fmt.Sprintf("server.roles[%d]", i), r, roles...)
+	}
+	if c.Queue.Workers < 1 {
+		bad("queue.workers: must be at least 1")
+	}
+	if c.Queue.MaxAttempts < 1 {
+		bad("queue.max_attempts: must be at least 1")
+	}
+	oneOf("log.level", c.Log.Level, "debug", "info", "warn", "error")
+	oneOf("log.format", c.Log.Format, "text", "json")
+	return errors.Join(errs...)
+}
