@@ -17,6 +17,14 @@ embedders:
 collections:
   - name: docs
     embedder: mini
+# The image grants nobody write access by default; like a real user, the smoke
+# config adds a rule for the group the local principal (groups: ["*"]) is in.
+access:
+  rules:
+    - collection: docs
+      path: "**"
+      read: [users]
+      write: [users]
 YAML
 chmod 0644 "$dir/config.yaml"
 

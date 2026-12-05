@@ -194,10 +194,9 @@ jobs:
           done
       - name: Container smoke test
         run: |
-          for ref in $(docker image ls --format '{{.Repository}}:{{.Tag}}' ghcr.io/szymonrychu/any-rag); do
-            [ "$(docker image inspect --format '{{.Architecture}}' "$ref")" = amd64 ] && image=$ref && break
-          done
-          test -n "${image:-}"
+          version=$(jq -r .version dist/metadata.json)
+          image=ghcr.io/szymonrychu/any-rag:${version}-amd64
+          docker image inspect "$image" >/dev/null
           mise run smoke:image "$image"
       # The release config relies on goreleaser dropping empty tags/images
       # entries: no floating tags and no Docker Hub namespace must still succeed
