@@ -5,11 +5,12 @@ package auth
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
-	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -41,17 +42,24 @@ var SigningAlgs = []string{
 	oidc.PS256, oidc.PS384, oidc.PS512, oidc.EdDSA,
 }
 
-// tenantRe is the tenant claim shape: the lowercase [a-z0-9_-] of config
-// names, at most 64 characters.
-var tenantRe = regexp.MustCompile(`^[a-z0-9_-]{1,64}$`)
+// joseAlgs is SigningAlgs for go-jose, built once.
+var joseAlgs = func() []jose.SignatureAlgorithm {
+	out := make([]jose.SignatureAlgorithm, len(SigningAlgs))
+	for i, a := range SigningAlgs {
+		out[i] = jose.SignatureAlgorithm(a)
+	}
+	return out
+}()
 
 // Verifier authenticates requests by their bearer token.
 type Verifier struct {
-	v       *oidc.IDTokenVerifier
-	claims  config.Claims
-	tenancy config.Tenancy
-	resolve func(rag.Principal) rag.Principal
-	now     func() time.Time
+	v        *oidc.IDTokenVerifier
+	issuer   string
+	audience string
+	claims   config.Claims
+	tenancy  config.Tenancy
+	resolve  func(rag.Principal) rag.Principal
+	now      func() time.Time
 }
 
 type options struct {
@@ -100,7 +108,7 @@ func New(ctx context.Context, a config.Auth, t config.Tenancy, resolve func(rag.
 		SupportedSigningAlgs: SigningAlgs,
 		SkipExpiryCheck:      true, // exp and nbf are checked with a symmetric ClockSkew
 	})
-	return &Verifier{v: v, claims: a.Claims, tenancy: t, resolve: resolve, now: o.now}, nil
+	return &Verifier{v: v, issuer: a.OIDC.Issuer, audience: a.OIDC.Audience, claims: a.Claims, tenancy: t, resolve: resolve, now: o.now}, nil
 }
 
 func unauthenticated(reason string) error { return rag.Unauthenticated{Reason: reason} }
@@ -114,20 +122,23 @@ func (v *Verifier) Authenticate(r *http.Request) (rag.Principal, error) {
 	if !ok || !strings.EqualFold(scheme, "Bearer") || raw == "" {
 		return rag.Principal{}, unauthenticated("missing token")
 	}
-	if _, err := jose.ParseSigned(raw, algs()); err != nil {
+	jws, err := jose.ParseSigned(raw, joseAlgs)
+	if err != nil {
 		var alg *jose.ErrUnexpectedSignatureAlgorithm
 		if errors.As(err, &alg) {
 			return rag.Principal{}, unauthenticated("unsupported algorithm")
 		}
 		return rag.Principal{}, unauthenticated("malformed token")
 	}
+	// The claims are read once from this parse; they are trusted only after
+	// Verify succeeds, which checks the signature over these same bytes.
+	var claims map[string]any
+	if err := json.Unmarshal(jws.UnsafePayloadWithoutVerification(), &claims); err != nil || claims == nil {
+		return rag.Principal{}, unauthenticated("malformed token")
+	}
 	tok, err := v.v.Verify(r.Context(), raw)
 	if err != nil {
-		return rag.Principal{}, unauthenticated(reason(err))
-	}
-	var claims map[string]any
-	if err := tok.Claims(&claims); err != nil {
-		return rag.Principal{}, unauthenticated("malformed token")
+		return rag.Principal{}, unauthenticated(v.reason(claims, err))
 	}
 	now := v.now()
 	if tok.Expiry.IsZero() || now.After(tok.Expiry.Add(ClockSkew)) {
@@ -144,41 +155,43 @@ func (v *Verifier) Authenticate(r *http.Request) (rag.Principal, error) {
 		c := lookup(claims, v.claims.Tenant)
 		s, _ := c.(string)
 		switch {
-		case tenantRe.MatchString(s):
+		case rag.TenantID(s).Valid():
 			tenant = s
 		case c != nil || v.tenancy.RequireClaim:
 			// A malformed claim never falls back to the shared default tenant.
-			return rag.Principal{}, fmt.Errorf("%w: tenant claim %q is missing or not [a-z0-9_-]{1,64}", rag.ErrForbidden, v.claims.Tenant)
+			return rag.Principal{}, fmt.Errorf("%w: tenant claim %q is missing or not %s", rag.ErrForbidden, v.claims.Tenant, rag.TenantPattern)
 		}
 	}
 	// AllGroups stays false: only the local loader grants the wildcard.
 	return v.resolve(rag.Principal{Subject: tok.Subject, TenantID: rag.TenantID(tenant), Groups: v.groups(claims)}), nil
 }
 
-func algs() []jose.SignatureAlgorithm {
-	out := make([]jose.SignatureAlgorithm, len(SigningAlgs))
-	for i, a := range SigningAlgs {
-		out[i] = jose.SignatureAlgorithm(a)
-	}
-	return out
-}
-
-// reason maps a go-oidc verification error to its category. go-oidc has no
-// typed errors for these, so the match is on its message prefixes.
-func reason(err error) string {
-	msg := err.Error()
+// reason names why Verify rejected a token with these (unverified) claims.
+// go-oidc has no typed errors for issuer, audience or signature failures (it
+// wraps them with %v; its one typed error, TokenExpiredError, cannot occur
+// with SkipExpiryCheck), so issuer and audience are compared here, and only
+// the signature falls back to go-oidc's message prefix. Tests pin every
+// category on a real token, so a go-oidc wording change fails them.
+func (v *Verifier) reason(claims map[string]any, err error) string {
 	switch {
-	case strings.HasPrefix(msg, "oidc: id token issued by a different provider"):
+	case claims["iss"] != v.issuer:
 		return "bad issuer"
-	case strings.HasPrefix(msg, "oidc: expected audience"):
+	case !hasAudience(claims["aud"], v.audience):
 		return "bad audience"
-	case strings.HasPrefix(msg, "failed to verify signature"):
+	case strings.HasPrefix(err.Error(), "failed to verify signature"):
 		return "bad signature"
-	case strings.HasPrefix(msg, "oidc: malformed jwt"), strings.HasPrefix(msg, "oidc: failed to unmarshal claims"):
-		return "malformed token"
 	default:
 		return "invalid token"
 	}
+}
+
+// hasAudience reports whether the aud claim (a string or a list) names want.
+func hasAudience(aud any, want string) bool {
+	if s, ok := aud.(string); ok {
+		return s == want
+	}
+	list, _ := aud.([]any)
+	return slices.Contains(list, any(want))
 }
 
 // groups reads the groups claim (a list of strings or one string), strips
@@ -228,16 +241,21 @@ func lookup(claims map[string]any, path string) any {
 	return cur
 }
 
+// errKeysFloored is the answer to a key set request within KeyRefetchFloor of
+// a failed fetch, when no earlier fetch succeeded.
+var errKeysFloored = errors.New("key set fetch failed less than KeyRefetchFloor ago")
+
 // keysFloor answers requests for the key set url from memory while the last
-// successful fetch is younger than KeyRefetchFloor; other requests pass.
+// fetch, successful or not, is younger than KeyRefetchFloor: the last good key
+// set if there is one, else errKeysFloored. Other requests pass.
 type keysFloor struct {
 	next http.RoundTripper
 	now  func() time.Time
 	url  string
 
 	mu   sync.Mutex
-	at   time.Time
-	resp []byte
+	at   time.Time // last fetch attempt; zero before the first
+	resp []byte    // last good key set
 	hdr  http.Header
 }
 
@@ -247,7 +265,8 @@ func (f *keysFloor) RoundTrip(r *http.Request) (*http.Response, error) {
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.resp == nil || f.now().Sub(f.at) >= KeyRefetchFloor {
+	if f.at.IsZero() || f.now().Sub(f.at) >= KeyRefetchFloor {
+		f.at = f.now()
 		resp, err := f.next.RoundTrip(r)
 		if err != nil || resp.StatusCode != http.StatusOK {
 			return resp, err
@@ -257,7 +276,10 @@ func (f *keysFloor) RoundTrip(r *http.Request) (*http.Response, error) {
 		if err != nil {
 			return nil, err
 		}
-		f.at, f.resp, f.hdr = f.now(), body, resp.Header
+		f.resp, f.hdr = body, resp.Header
+	}
+	if f.resp == nil {
+		return nil, errKeysFloored
 	}
 	return &http.Response{StatusCode: http.StatusOK, Status: "200 OK", Header: f.hdr.Clone(),
 		Body: io.NopCloser(bytes.NewReader(f.resp)), ContentLength: int64(len(f.resp)), Request: r}, nil

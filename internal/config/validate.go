@@ -107,6 +107,9 @@ func (c Config) Validate() error {
 			bad("auth.claims.groups_map.%s: %q is not a group a token may grant (empty, or the wildcard reserved for local.principal.groups)", from, to)
 		}
 	}
+	if !rag.TenantID(c.Tenancy.DefaultTenant).Valid() {
+		bad("tenancy.default_tenant: %q must match %s", c.Tenancy.DefaultTenant, rag.TenantPattern)
+	}
 	if c.Tenancy.RequireClaim && c.Auth.Claims.Tenant == "" {
 		bad("tenancy.require_claim: needs auth.claims.tenant")
 	}

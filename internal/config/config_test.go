@@ -486,3 +486,25 @@ func TestValidateRequiresTokenAuthSettings(t *testing.T) {
 		})
 	}
 }
+
+func TestValidateRejectsMalformedDefaultTenant(t *testing.T) {
+	for name, tenant := range map[string]string{
+		"empty":           "",
+		"uppercase":       "Acme",
+		"path characters": "a/../b",
+		"over 64":         strings.Repeat("a", 65),
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg := config.Default()
+			cfg.Tenancy.DefaultTenant = tenant
+			if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "tenancy.default_tenant") {
+				t.Fatalf("error %v, want mention of tenancy.default_tenant", err)
+			}
+		})
+	}
+	cfg := config.Default()
+	cfg.Tenancy.DefaultTenant = strings.Repeat("a", 64)
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("64-character default tenant: %v", err)
+	}
+}

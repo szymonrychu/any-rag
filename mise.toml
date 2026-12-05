@@ -14,6 +14,11 @@ run = "go mod download"
 description = "Run all tests"
 run = "go test ./..."
 
+[tasks."test:race"]
+description = "Run the auth and api tests under the race detector (needs cgo and a C compiler)"
+env = { CGO_ENABLED = "1" }
+run = "go test -race -count=1 ./internal/auth/... ./internal/api/..."
+
 [tasks."test:critical"]
 description = "Run the tests tagged critical"
 run = "go test -run Critical ./..."

@@ -2,6 +2,7 @@ package rag
 
 import (
 	"errors"
+	"regexp"
 	"slices"
 	"time"
 )
@@ -271,3 +272,13 @@ type JobFilter struct {
 	Kind   JobKind   `json:"kind,omitempty"`
 	Limit  int       `json:"limit,omitempty"`
 }
+
+// tenantRe is the tenant id shape: the lowercase [a-z0-9_-] of config names,
+// at most 64 characters, since a tenant id is stored and comes from tokens.
+var tenantRe = regexp.MustCompile(`^[a-z0-9_-]{1,64}$`)
+
+// TenantPattern describes the valid tenant id shape for error messages.
+const TenantPattern = "[a-z0-9_-]{1,64}"
+
+// Valid reports whether t has the tenant id shape, TenantPattern.
+func (t TenantID) Valid() bool { return tenantRe.MatchString(string(t)) }

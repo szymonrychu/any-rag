@@ -100,6 +100,8 @@ func TestAuthenticateVerifiesTokensAndMapsClaims(t *testing.T) {
 		{name: "no exp", v: strict, header: "Bearer " + iss.Token(t, with("exp", nil)), want: rag.ErrUnauthenticated, reason: "expired"},
 		{name: "not yet valid", v: strict, header: "Bearer " + iss.Token(t, with("nbf", now.Add(time.Hour).Unix())), want: rag.ErrUnauthenticated, reason: "not yet valid"},
 		{name: "wrong audience", v: strict, header: "Bearer " + iss.Token(t, with("aud", "someone-else")), want: rag.ErrUnauthenticated, reason: "bad audience"},
+		{name: "claims not json", v: strict, header: "Bearer " + iss.Sign("not json"), want: rag.ErrUnauthenticated, reason: "malformed token"},
+		{name: "audience list without ours", v: strict, header: "Bearer " + iss.Token(t, with("aud", []string{"a", "b"})), want: rag.ErrUnauthenticated, reason: "bad audience"},
 		{name: "wrong issuer", v: strict, header: "Bearer " + iss.Token(t, with("iss", "https://idp.example.com")), want: rag.ErrUnauthenticated, reason: "bad issuer"},
 		{name: "foreign signing key", v: strict, header: "Bearer " + other.Token(t, with("iss", iss.URL)), want: rag.ErrUnauthenticated, reason: "bad signature"},
 		{name: "alg none", v: strict, header: "Bearer " + unsigned(t, "none", nil, full()), want: rag.ErrUnauthenticated, reason: "unsupported algorithm"},
@@ -208,30 +210,118 @@ func TestClockSkewIsSymmetric(t *testing.T) {
 	}
 }
 
-// countKeys counts the requests that are not discovery (the JWKS fetches).
-type countKeys struct{ n atomic.Int32 }
-
-func (c *countKeys) RoundTrip(r *http.Request) (*http.Response, error) {
-	if !strings.HasSuffix(r.URL.Path, "/.well-known/openid-configuration") {
-		c.n.Add(1)
-	}
-	return http.DefaultTransport.RoundTrip(r)
+// countKeys counts the requests that are not discovery (the JWKS fetches) and
+// fails them while fail is set (a 503 or, with netErr, a network error).
+type countKeys struct {
+	n      atomic.Int32
+	fail   atomic.Bool
+	netErr bool
 }
 
-func TestKeyRefetchesAreFlooredPerInterval(t *testing.T) {
-	iss, other := authtest.New(t), authtest.New(t)
-	c, keys := newClock(), &countKeys{}
+func (c *countKeys) RoundTrip(r *http.Request) (*http.Response, error) {
+	if strings.HasSuffix(r.URL.Path, "/.well-known/openid-configuration") {
+		return http.DefaultTransport.RoundTrip(r)
+	}
+	c.n.Add(1)
+	switch {
+	case !c.fail.Load():
+		return http.DefaultTransport.RoundTrip(r)
+	case c.netErr:
+		return nil, errors.New("connection refused")
+	default:
+		return &http.Response{StatusCode: http.StatusServiceUnavailable, Status: "503 Service Unavailable",
+			Header: http.Header{}, Body: http.NoBody, Request: r}, nil
+	}
+}
+
+// floored builds a verifier for iss on a test clock with a counting key
+// transport, and a call that authenticates one token.
+func floored(t *testing.T, iss *authtest.Issuer, keys *countKeys) (*clock, func(string) error) {
+	t.Helper()
+	c := newClock()
 	v, err := auth.New(context.Background(), config.Auth{OIDC: config.OIDC{Issuer: iss.URL, Audience: authtest.Audience}},
 		config.Tenancy{DefaultTenant: "default"}, func(p rag.Principal) rag.Principal { return p }, auth.WithClock(c.now), auth.WithTransport(keys))
 	if err != nil {
 		t.Fatal(err)
 	}
-	call := func(tok string) error {
+	return c, func(tok string) error {
 		r, _ := http.NewRequest("GET", "http://example.com/", nil)
 		r.Header.Set("Authorization", "Bearer "+tok)
 		_, err := v.Authenticate(r)
 		return err
 	}
+}
+
+// eventually retries f for up to 2s until it returns nil. go-oidc clears its
+// in-flight key fetch only after waking the waiters, so a call right after a
+// fetch can briefly share the finished fetch instead of starting one.
+func eventually(f func() error) (err error) {
+	for deadline := time.Now().Add(2 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		if err = f(); err == nil || time.Now().After(deadline) {
+			return err
+		}
+	}
+}
+
+func TestKeyRotationIsPickedUpWithinTheFloor(t *testing.T) {
+	iss, keys := authtest.New(t), &countKeys{}
+	c, call := floored(t, iss, keys)
+	if err := call(iss.Token(t, nil)); err != nil {
+		t.Fatal(err)
+	}
+	// Rotated right after a fetch: the new kid is unknown until the floor passes.
+	iss.Rotate(t)
+	rotated := iss.Token(t, nil)
+	if err := call(rotated); !errors.Is(err, rag.ErrUnauthenticated) {
+		t.Fatalf("new kid within the floor: err = %v, want unauthenticated", err)
+	}
+	c.t.Add(int64(auth.KeyRefetchFloor))
+	if err := eventually(func() error { return call(rotated) }); err != nil {
+		t.Fatalf("new kid once the floor passed: %v", err)
+	}
+	if n := keys.n.Load(); n != 2 {
+		t.Fatalf("key set fetched %d times, want 2", n)
+	}
+	// After a quiet period the first unknown kid fetches at once.
+	c.t.Add(int64(5 * time.Minute))
+	iss.Rotate(t)
+	if err := eventually(func() error { return call(iss.Token(t, nil)) }); err != nil {
+		t.Fatalf("first new kid after a quiet period: %v", err)
+	}
+	if n := keys.n.Load(); n != 3 {
+		t.Fatalf("key set fetched %d times, want 3", n)
+	}
+}
+
+func TestFailedKeyFetchesAreFloored(t *testing.T) {
+	for name, netErr := range map[string]bool{"5xx": false, "network error": true} {
+		t.Run(name, func(t *testing.T) {
+			iss, keys := authtest.New(t), &countKeys{netErr: netErr}
+			keys.fail.Store(true)
+			c, call := floored(t, iss, keys)
+			for range 5 {
+				if err := call(iss.Token(t, nil)); !errors.Is(err, rag.ErrUnauthenticated) {
+					t.Fatalf("issuer down: err = %v, want unauthenticated", err)
+				}
+			}
+			if n := keys.n.Load(); n != 1 {
+				t.Fatalf("down issuer asked %d times within the floor, want 1", n)
+			}
+			keys.fail.Store(false)
+			c.t.Add(int64(auth.KeyRefetchFloor))
+			if err := eventually(func() error { return call(iss.Token(t, nil)) }); err != nil {
+				t.Fatalf("issuer back after the floor: %v", err)
+			}
+			if n := keys.n.Load(); n != 2 {
+				t.Fatalf("key set fetched %d times, want 2", n)
+			}
+		})
+	}
+}
+
+func TestKeyRefetchesAreFlooredPerInterval(t *testing.T) {
+	iss, other, keys := authtest.New(t), authtest.New(t), &countKeys{}
+	c, call := floored(t, iss, keys)
 	if err := call(iss.Token(t, nil)); err != nil {
 		t.Fatal(err)
 	}
@@ -247,8 +337,16 @@ func TestKeyRefetchesAreFlooredPerInterval(t *testing.T) {
 		t.Fatalf("key set fetched %d times within the floor, want 1", n)
 	}
 	c.t.Add(int64(auth.KeyRefetchFloor + time.Second))
-	if err := call(forged); !errors.Is(err, rag.ErrUnauthenticated) {
-		t.Fatalf("forged token: err = %v, want unauthenticated", err)
+	if err := eventually(func() error {
+		if err := call(forged); !errors.Is(err, rag.ErrUnauthenticated) {
+			t.Fatalf("forged token: err = %v, want unauthenticated", err)
+		}
+		if keys.n.Load() < 2 {
+			return errors.New("key set not refetched after the floor")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 	if n := keys.n.Load(); n != 2 {
 		t.Fatalf("key set fetched %d times after the floor, want 2", n)
