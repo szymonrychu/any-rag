@@ -1,0 +1,148 @@
+package config_test
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/szymonrychu/any-rag/internal/config"
+)
+
+func writeYAML(t *testing.T, body string) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "any-rag.yaml")
+	if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func TestLoadPrecedenceDefaultsYAMLEnvFlags(t *testing.T) {
+	path := writeYAML(t, "log:\n  level: warn\n  format: json\nqueue:\n  workers: 5\n")
+	t.Setenv("ANY_RAG_LOG__LEVEL", "error")
+	flags := map[string]string{"log-format": "text"}
+
+	cfg, err := config.Load(config.Options{Path: path, Flags: flags})
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if cfg.Log.Level != "error" {
+		t.Errorf("env should beat yaml: level = %q", cfg.Log.Level)
+	}
+	if cfg.Log.Format != "text" {
+		t.Errorf("flag should beat yaml: format = %q", cfg.Log.Format)
+	}
+	if cfg.Queue.Workers != 5 {
+		t.Errorf("yaml should beat defaults: workers = %d", cfg.Queue.Workers)
+	}
+	if cfg.Queue.MaxAttempts != 8 {
+		t.Errorf("default kept: max_attempts = %d", cfg.Queue.MaxAttempts)
+	}
+}
+
+func TestLoadEnvConfigPathAndTypedValues(t *testing.T) {
+	path := writeYAML(t, "log:\n  level: warn\n")
+	t.Setenv("ANY_RAG_CONFIG", path)
+	t.Setenv("ANY_RAG_QUEUE__LEASE", "90s")
+	t.Setenv("ANY_RAG_SERVER__ROLES", "api,mcp")
+
+	cfg, err := config.Load(config.Options{})
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if cfg.Log.Level != "warn" {
+		t.Errorf("ANY_RAG_CONFIG not used: level = %q", cfg.Log.Level)
+	}
+	if cfg.Queue.Lease.Seconds() != 90 {
+		t.Errorf("lease = %v", cfg.Queue.Lease)
+	}
+	if len(cfg.Server.Roles) != 2 || cfg.Server.Roles[1] != "mcp" {
+		t.Errorf("roles = %v", cfg.Server.Roles)
+	}
+}
+
+func TestLoadExpandsVariablesInYAMLStrings(t *testing.T) {
+	t.Setenv("RAG_TEST_KEY", "s3cret")
+	t.Setenv("RAG_TEST_EMPTY", "")
+	path := writeYAML(t, `
+embedders:
+  default:
+    kind: openai
+    model: m
+    api_key: "${RAG_TEST_KEY}"
+    base_url: "${RAG_TEST_UNSET:-https://x.example.com}/v1"
+ui:
+  session_key: "${RAG_TEST_EMPTY:-fallback}"
+`)
+	cfg, err := config.Load(config.Options{Path: path})
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	e := cfg.Embedders["default"]
+	if e.APIKey != "s3cret" {
+		t.Errorf("api_key = %q", e.APIKey)
+	}
+	if e.BaseURL != "https://x.example.com/v1" {
+		t.Errorf("base_url = %q", e.BaseURL)
+	}
+	if cfg.UI.SessionKey != "fallback" {
+		t.Errorf("default for empty var: session_key = %q", cfg.UI.SessionKey)
+	}
+}
+
+func TestLoadRejectsUnknownKeyWithPath(t *testing.T) {
+	path := writeYAML(t, "queue:\n  wrokers: 3\n")
+	_, err := config.Load(config.Options{Path: path})
+	if err == nil || !strings.Contains(err.Error(), "wrokers") {
+		t.Fatalf("want unknown key error naming wrokers, got %v", err)
+	}
+}
+
+func TestLoadRejectsMissingExplicitFile(t *testing.T) {
+	if _, err := config.Load(config.Options{Path: filepath.Join(t.TempDir(), "nope.yaml")}); err == nil {
+		t.Fatal("want error for missing explicit config file")
+	}
+}
+
+func TestValidateReportsEveryProblem(t *testing.T) {
+	path := writeYAML(t, `
+database:
+  driver: mysql
+log:
+  level: loud
+collections:
+  - name: docs
+    embedder: ghost
+`)
+	_, err := config.Load(config.Options{Path: path})
+	if err == nil {
+		t.Fatal("want validation error")
+	}
+	for _, want := range []string{"database.driver", "log.level", "collections[0].embedder"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q missing %q", err, want)
+		}
+	}
+}
+
+func TestRedactedHidesSecrets(t *testing.T) {
+	cfg := config.Default()
+	cfg.Database.Driver = "postgres"
+	cfg.Database.URL = "postgres://user:hunter2@db.example.com/rag"
+	cfg.UI.SessionKey = "session-secret"
+	cfg.Embedders = map[string]config.Embedder{"default": {Kind: "openai", APIKey: "sk-abc"}}
+
+	out := cfg.Redacted()
+	for _, leaked := range []string{"hunter2", "session-secret", "sk-abc"} {
+		if strings.Contains(out.String(), leaked) {
+			t.Errorf("redacted output leaks %q", leaked)
+		}
+	}
+	if !strings.Contains(out.String(), "user") || !strings.Contains(out.String(), "db.example.com") {
+		t.Errorf("redaction should keep non-secret URL parts: %s", out.String())
+	}
+	if cfg.UI.SessionKey != "session-secret" {
+		t.Error("Redacted must not mutate the original")
+	}
+}
