@@ -22,6 +22,8 @@ RAG service, CLI and MCP server in a single binary
 * [any-rag import](any-rag_import.md)	 - Apply a bundle through the ingest path; "-" reads it from stdin
 * [any-rag ingest](any-rag_ingest.md)	 - Ingest markdown files, directories or globs; "-" reads one document from stdin
 * [any-rag jobs](any-rag_jobs.md)	 - Inspect queue jobs
+* [any-rag login](any-rag_login.md)	 - Sign in to the remote instance and cache the token
+* [any-rag logout](any-rag_logout.md)	 - Forget the cached token of the remote instance
 * [any-rag models](any-rag_models.md)	 - Manage the local embedding model cache
 * [any-rag search](any-rag_search.md)	 - Search chunks and print ranked hits with citations
 * [any-rag serve](any-rag_serve.md)	 - Run the HTTP service (API and queue worker, per server.roles)

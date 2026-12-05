@@ -59,6 +59,8 @@ type rootDeps struct {
 	onListen     func(net.Addr)
 	// remote opens the service of a configured remote.url (client.Open unless a test injects one).
 	remote func(cfg *config.Config) (rag.Service, rag.Principal, error)
+	// openBrowser launches the browser of 'login --browser'.
+	openBrowser func(url string) error
 }
 
 // depsKey carries the root dependencies to every command through its context.
@@ -87,7 +89,7 @@ func WithModelManager(f func(cacheDir string) *models.Manager) RootOption {
 
 // NewRootCmd builds the any-rag root command.
 func NewRootCmd(opts ...RootOption) *cobra.Command {
-	deps := &rootDeps{modelManager: func(dir string) *models.Manager { return models.NewManager(dir) }, remote: client.Open}
+	deps := &rootDeps{modelManager: func(dir string) *models.Manager { return models.NewManager(dir) }, remote: client.Open, openBrowser: openBrowser}
 	for _, o := range opts {
 		o(deps)
 	}
@@ -107,6 +109,6 @@ func NewRootCmd(opts ...RootOption) *cobra.Command {
 		addOutputFlag(c)
 		root.AddCommand(c)
 	}
-	root.AddCommand(newVersionCmd(), newConfigCmd(), newModelsCmd(deps), newWhoamiCmd(), newServeCmd(deps), newUICmd(deps))
+	root.AddCommand(newVersionCmd(), newConfigCmd(), newModelsCmd(deps), newWhoamiCmd(), newLoginCmd(deps), newLogoutCmd(), newServeCmd(deps), newUICmd(deps))
 	return root
 }

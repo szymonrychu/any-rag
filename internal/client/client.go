@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/szymonrychu/any-rag/internal/config"
+	"github.com/szymonrychu/any-rag/internal/login"
 	"github.com/szymonrychu/any-rag/internal/rag"
 	"github.com/szymonrychu/any-rag/internal/sync"
 )
@@ -99,11 +100,30 @@ func defaultHTTPClient() *http.Client {
 // Open is how the CLI turns a configured remote.url into a service. The
 // returned principal is zero: the remote knows who the caller is.
 func Open(cfg *config.Config) (rag.Service, rag.Principal, error) {
-	s, err := New(cfg.Remote.URL, cfg.Remote.Token)
+	token := cfg.Remote.Token
+	if token == "" {
+		var err error
+		if token, err = cachedToken(cfg); err != nil {
+			return nil, rag.Principal{}, err
+		}
+	}
+	s, err := New(cfg.Remote.URL, token)
 	if err != nil {
 		return nil, rag.Principal{}, err
 	}
 	return s, rag.Principal{}, nil
+}
+
+// cachedToken is the token 'any-rag login' stored for remote.url, refreshed
+// when it has expired; "" when none is cached.
+func cachedToken(cfg *config.Config) (string, error) {
+	c, err := login.DefaultCache()
+	if err != nil {
+		return "", nil // no user config dir, so no cache to read
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	return login.Token(ctx, c, cfg.Remote.URL, login.Params{Issuer: cfg.Auth.OIDC.Issuer, ClientID: cfg.Auth.OIDC.ClientID})
 }
 
 func loopback(host string) bool {
