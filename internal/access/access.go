@@ -32,7 +32,7 @@ type Rules struct {
 // New validates the globs and computes the rules hash. The hash covers the
 // rules only: admins bypass at check time and are never stamped.
 func New(c config.Access) (*Rules, error) {
-	if err := c.ValidateGlobs(); err != nil {
+	if err := c.Validate(); err != nil {
 		return nil, err
 	}
 	// Omitted (nil) and empty group lists are the same rule: hash a canonical form.

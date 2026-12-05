@@ -414,8 +414,18 @@ func Run(t *testing.T, open Opener) {
 		if got, _ := f.s.Changes(ctx, star, "docs", 0, 0); len(got) != 1 {
 			t.Errorf("wildcard Changes = %+v", got)
 		}
-		if _, err := f.s.GetDocument(ctx, reader("default", "*"), ref); !errors.Is(err, store.ErrNotFound) {
+		literal := reader("default", rag.WildcardGroup)
+		if _, err := f.s.GetDocument(ctx, literal, ref); !errors.Is(err, store.ErrNotFound) {
 			t.Errorf("a literal * group without AllGroups reads: %v", err)
+		}
+		if _, err := f.s.GetChunk(ctx, literal, "c1"); !errors.Is(err, store.ErrNotFound) {
+			t.Errorf("a literal * group without AllGroups reads a chunk: %v", err)
+		}
+		if got, _ := f.s.ListChunks(ctx, literal, ref); len(got) != 0 {
+			t.Errorf("a literal * group without AllGroups lists chunks %+v", got)
+		}
+		if got, _ := f.s.Changes(ctx, literal, "docs", 0, 0); len(got) != 0 {
+			t.Errorf("a literal * group without AllGroups sees changes %+v", got)
 		}
 		if _, err := f.s.PutDocument(ctx, reader("default", "*"), write(ref, "h3")); !errors.Is(err, store.ErrNotFound) {
 			t.Errorf("a literal * group without AllGroups writes: %v", err)

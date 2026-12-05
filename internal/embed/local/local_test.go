@@ -167,6 +167,19 @@ func TestRejectsUnknownModelAndRevisionMismatch(t *testing.T) {
 	}
 }
 
+func TestAcceptsDimensionsOfTheModelOrUnset(t *testing.T) {
+	f := newFixture(t)
+	for _, dims := range []int{0, tinyModel().Dims} {
+		c := config.Embedder{Kind: config.EmbedderKindLocal, Model: repo, Dimensions: dims}
+		e, err := local.New(c, f.mgr, f.opts...)
+		if err != nil {
+			t.Errorf("dimensions %d rejected: %v", dims, err)
+		} else if got := e.Space().Dims; got != tinyModel().Dims {
+			t.Errorf("dimensions %d: space has %d dims, want %d", dims, got, tinyModel().Dims)
+		}
+	}
+}
+
 func TestChecksumMismatchSurfacesOnFirstUse(t *testing.T) {
 	f := newFixture(t)
 	bad := tinyModel()
