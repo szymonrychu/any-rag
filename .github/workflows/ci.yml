@@ -185,7 +185,8 @@ jobs:
           for repo in ghcr.io/szymonrychu/any-rag docker.io/example/any-rag; do
             for arch in amd64 arm64; do
               n=0
-              for ref in $(docker image ls --format '{{.Repository}}:{{.Tag}}' "$repo"); do
+              # the local daemon stores Docker Hub images without the docker.io/ prefix
+              for ref in $(docker image ls --format '{{.Repository}}:{{.Tag}}' "${repo#docker.io/}"); do
                 [ "$(docker image inspect --format '{{.Architecture}}' "$ref")" = "$arch" ] && n=$((n+1))
               done
               [ "$n" -gt 0 ] || { echo "no $arch image for $repo" >&2; exit 1; }
