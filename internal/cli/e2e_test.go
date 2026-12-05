@@ -1,0 +1,130 @@
+package cli_test
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+)
+
+// embedStub is an OpenAI-compatible embeddings server: a bag of words over 8
+// dimensions, so texts sharing words are close.
+func embedStub(t *testing.T) string {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Input []string `json:"input"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		type item struct {
+			Index     int       `json:"index"`
+			Embedding []float64 `json:"embedding"`
+		}
+		var data []item
+		for i, txt := range body.Input {
+			v := make([]float64, 8)
+			for j := range v {
+				v[j] = 0.01
+			}
+			for _, word := range strings.Fields(strings.ToLower(txt)) {
+				sum := 0
+				for _, c := range word {
+					sum += int(c)
+				}
+				v[sum%8]++
+			}
+			data = append(data, item{i, v})
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": data})
+	}))
+	t.Cleanup(srv.Close)
+	return srv.URL
+}
+
+// TestE2ELocalCLI drives the built binary: create, ingest (file, glob, dir,
+// stdin), search, get, delete, jobs. It runs on every CI OS.
+func TestE2ELocalCLI(t *testing.T) {
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "any-rag")
+	if runtime.GOOS == "windows" {
+		bin += ".exe"
+	}
+	build := exec.Command("go", "build", "-o", bin, "../../cmd/any-rag")
+	build.Env = append(os.Environ(), "CGO_ENABLED=0")
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build: %v\n%s", err, out)
+	}
+	cfg := filepath.Join(dir, "c.yaml")
+	conf := fmt.Sprintf("database:\n  driver: sqlite\n  url: %s\nembedders:\n  stub:\n    kind: openai\n    base_url: %s\n    model: m\n    dimensions: 8\naccess:\n  rules:\n    - collection: \"*\"\n      path: \"**\"\n      read: [eng]\n      write: [eng]\n",
+		"file:"+filepath.ToSlash(filepath.Join(dir, "a.db")), embedStub(t))
+	if err := os.WriteFile(cfg, []byte(conf), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	docs := filepath.Join(dir, "docs")
+	if err := os.MkdirAll(filepath.Join(docs, "sub"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	write := func(rel, body string) {
+		if err := os.WriteFile(filepath.Join(docs, rel), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("alpha.md", "# Alpha\n\nThe giraffe eats acacia leaves.\n")
+	write("sub/beta.md", "# Beta\n\nSubmarines dive under the ocean.\n")
+	write("skip.txt", "not markdown")
+
+	run := func(stdin string, args ...string) string {
+		t.Helper()
+		cmd := exec.Command(bin, append(args, "--config", cfg)...)
+		cmd.Stdin = strings.NewReader(stdin)
+		var out, errb bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &out, &errb
+		if err := cmd.Run(); err != nil {
+			t.Fatalf("any-rag %v: %v\n%s", args, err, errb.String())
+		}
+		return out.String()
+	}
+
+	run("", "collections", "create", "notes", "--embedder", "stub")
+	if out := run("", "collections", "list", "-o", "json"); !strings.Contains(out, `"name": "notes"`) {
+		t.Fatalf("collections list: %s", out)
+	}
+	run("", "ingest", docs, "--collection", "notes")
+	run("", "ingest", filepath.Join(docs, "*.md"), "--collection", "notes")
+	run("# Stdin\n\nPelicans fish near the harbour.\n", "ingest", "-", "--collection", "notes", "--path", "inbox/pelican.md")
+
+	var hits []struct {
+		Collection string `json:"collection"`
+		Path       string `json:"path"`
+		Chunk      struct{ ID string }
+	}
+	if err := json.Unmarshal([]byte(run("", "search", "giraffe", "acacia", "--collection", "notes", "--k", "1", "-o", "json")), &hits); err != nil || len(hits) != 1 {
+		t.Fatalf("search: %v %v", hits, err)
+	}
+	if hits[0].Path != "alpha.md" {
+		t.Fatalf("top hit %q, want alpha.md", hits[0].Path)
+	}
+	if out := run("", "search", "pelicans harbour", "--mode", "lexical"); !strings.Contains(out, "notes/inbox/pelican.md") {
+		t.Fatalf("stdin doc not searchable: %s", out)
+	}
+	if out := run("", "get", "notes/sub/beta.md"); !strings.Contains(out, "status: ready") {
+		t.Fatalf("get: %s", out)
+	}
+	if out := run("", "get", "--chunk", hits[0].Chunk.ID); !strings.Contains(out, "giraffe") {
+		t.Fatalf("get chunk: %s", out)
+	}
+	if out := run("", "jobs", "list", "--status", "done"); !strings.Contains(out, "embed_document") {
+		t.Fatalf("jobs: %s", out)
+	}
+	run("", "delete", "notes/alpha.md")
+	if out := run("", "search", "giraffe acacia", "--collection", "notes", "-o", "json"); strings.Contains(out, "alpha.md") {
+		t.Fatalf("deleted document still found: %s", out)
+	}
+}

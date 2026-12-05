@@ -276,9 +276,9 @@ func (e *Engine) Job(ctx context.Context, p rag.Principal, id rag.JobID) (rag.Jo
 // Whoami reports the principal as the engine sees it.
 func (e *Engine) Whoami(_ context.Context, p rag.Principal) (rag.Principal, error) { return p, nil }
 
-// ListJobs arrives with the CLI jobs command (M16).
-func (e *Engine) ListJobs(context.Context, rag.Principal, rag.JobFilter) ([]rag.Job, error) {
-	return nil, fmt.Errorf("list jobs: %w", errNotImplemented)
+// ListJobs lists the principal's tenant's jobs, newest first.
+func (e *Engine) ListJobs(ctx context.Context, p rag.Principal, f rag.JobFilter) ([]rag.Job, error) {
+	return e.st.ListJobs(ctx, p, f)
 }
 
 // Changes arrives with sync (M22).

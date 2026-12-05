@@ -1,0 +1,152 @@
+package cli
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"github.com/spf13/cobra"
+
+	"github.com/szymonrychu/any-rag/internal/rag"
+)
+
+func newIngestCmd() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "ingest <path|glob|-> ...",
+		Short: "Ingest markdown files, directories or globs; \"-\" reads one document from stdin",
+		Long: `Ingest markdown into a collection. A directory is walked for .md and .markdown
+files and documents are named by their path below it; a file is named by its
+base name; a glob is expanded here (so quoting it works on every OS) and
+documents are named by their path below the glob's fixed directory prefix.
+"-" reads stdin as the document named by --path.`,
+		Args: cobra.MinimumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			col, _ := cmd.Flags().GetString("collection")
+			wait, _ := cmd.Flags().GetBool("wait")
+			stdinPath, _ := cmd.Flags().GetString("path")
+			if col == "" {
+				return usagef("--collection is required")
+			}
+			files, err := collectFiles(args, stdinPath, cmd.InOrStdin())
+			if err != nil {
+				return err
+			}
+			if len(files) == 0 {
+				return usagef("no markdown files match %s", strings.Join(args, " "))
+			}
+			return withService(cmd, func(ctx context.Context, svc rag.Service, p rag.Principal) error {
+				res, err := svc.Ingest(ctx, p, rag.IngestRequest{Collection: col, Files: files, Wait: wait})
+				if err != nil {
+					return err
+				}
+				out := struct {
+					Files  int         `json:"files"`
+					JobIDs []rag.JobID `json:"job_ids"`
+				}{len(files), res.JobIDs}
+				return printResult(cmd, out, func(w io.Writer) error {
+					_, err := fmt.Fprintf(w, "ingested %d files into %s, %d jobs\n", len(files), col, len(res.JobIDs))
+					return err
+				})
+			})
+		},
+	}
+	cmd.Flags().String("collection", "", "target collection (required)")
+	cmd.Flags().Bool("wait", true, "wait until the documents are embedded (--wait=false only queues them)")
+	cmd.Flags().String("path", "stdin.md", "document path used for stdin (-)")
+	return cmd
+}
+
+// collectFiles expands every argument into ingest files, de-duplicated by
+// document path (the first one wins), in a stable order.
+func collectFiles(args []string, stdinPath string, stdin io.Reader) ([]rag.IngestFile, error) {
+	var files []rag.IngestFile
+	seen := map[string]bool{}
+	add := func(path string, content []byte) {
+		if !seen[path] {
+			seen[path] = true
+			files = append(files, rag.IngestFile{Path: path, Content: content})
+		}
+	}
+	for _, a := range args {
+		if a == "-" {
+			b, err := io.ReadAll(stdin)
+			if err != nil {
+				return nil, err
+			}
+			add(stdinPath, b)
+			continue
+		}
+		roots, base, err := expand(a)
+		if err != nil {
+			return nil, err
+		}
+		for _, r := range roots {
+			if err := readTree(r, base, add); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return files, nil
+}
+
+// expand resolves one argument to existing paths and the directory document
+// paths are relative to ("" means the base name of each file).
+func expand(arg string) (paths []string, base string, err error) {
+	if fi, err := os.Stat(arg); err == nil {
+		if fi.IsDir() {
+			return []string{arg}, arg, nil
+		}
+		return []string{arg}, "", nil
+	}
+	if !strings.ContainsAny(arg, "*?[") {
+		return nil, "", usagef("%s: no such file or directory", arg)
+	}
+	paths, err = filepath.Glob(arg)
+	if err != nil {
+		return nil, "", usagef("%s: %v", arg, err)
+	}
+	sort.Strings(paths)
+	// The fixed prefix: the directory part before the first wildcard.
+	prefix := arg[:strings.IndexAny(arg, "*?[")]
+	if i := strings.LastIndexAny(prefix, `/\`); i >= 0 {
+		return paths, prefix[:i+1], nil
+	}
+	return paths, "", nil
+}
+
+func readTree(root, base string, add func(string, []byte)) error {
+	return filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			return nil
+		}
+		// Files named directly are taken as they are; files found by walking a
+		// directory only when they look like markdown.
+		if p != root {
+			if ext := strings.ToLower(filepath.Ext(p)); ext != ".md" && ext != ".markdown" {
+				return nil
+			}
+		}
+		b, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		name := filepath.Base(p)
+		if base != "" {
+			rel, err := filepath.Rel(base, p)
+			if err != nil {
+				return err
+			}
+			name = rel
+		}
+		add(filepath.ToSlash(name), b)
+		return nil
+	})
+}

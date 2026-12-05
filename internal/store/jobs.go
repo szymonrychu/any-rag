@@ -31,7 +31,7 @@ type JobsDialect struct {
 	Listen func(ctx context.Context, db *sql.DB, wake chan<- struct{}) error
 }
 
-// Jobs implements queue.Backend, EnqueueJob and GetJob over database/sql for
+// Jobs implements queue.Backend, EnqueueJob, GetJob and ListJobs over database/sql for
 // both stores. Every transition is one status-guarded UPDATE.
 type Jobs struct {
 	db   *sql.DB
@@ -201,6 +201,39 @@ func (j *Jobs) GetJob(ctx context.Context, p rag.Principal, id rag.JobID) (rag.J
 		return rag.Job{}, fmt.Errorf("job %s: %w", id, ErrNotFound)
 	}
 	return out, err
+}
+
+// ListJobs returns the principal's tenant's jobs, newest first, narrowed by
+// the filter's status and kind; a limit below 1 means 50.
+func (j *Jobs) ListJobs(ctx context.Context, p rag.Principal, f rag.JobFilter) ([]rag.Job, error) {
+	q := `SELECT id, kind, status, attempts, last_error, created_at, updated_at FROM jobs WHERE tenant_id = ?`
+	args := []any{p.TenantID}
+	if f.Status != "" {
+		q += ` AND status = ?`
+		args = append(args, f.Status)
+	}
+	if f.Kind != "" {
+		q += ` AND kind = ?`
+		args = append(args, f.Kind)
+	}
+	limit := f.Limit
+	if limit < 1 {
+		limit = 50
+	}
+	rows, err := j.db.QueryContext(ctx, j.d.Rewrite(q+` ORDER BY created_at DESC, id DESC LIMIT ?`), append(args, limit)...)
+	if err != nil {
+		return nil, fmt.Errorf("list jobs: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var out []rag.Job
+	for rows.Next() {
+		var jb rag.Job
+		if err := rows.Scan(&jb.ID, &jb.Kind, &jb.Status, &jb.Attempts, &jb.LastError, timeScan{&jb.CreatedAt}, timeScan{&jb.UpdatedAt}); err != nil {
+			return nil, err
+		}
+		out = append(out, jb)
+	}
+	return out, rows.Err()
 }
 
 // timeScan reads a timestamp stored natively (Postgres) or as UTC text in
