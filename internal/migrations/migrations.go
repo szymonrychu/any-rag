@@ -30,8 +30,19 @@ const lockTimeout = 60 * time.Second
 // every OS SQLite does, and is dropped by the OS if the holder dies. In-memory
 // databases have no file, are private to one handle, and need no lock.
 func lockSQLite(ctx context.Context, db *sql.DB) (func(), error) {
+	// Locating the file reads the main database, which another starting process
+	// may hold write-locked; busy_timeout is per connection, so set it on the
+	// pinned connection before the first statement touches the file.
 	var path string
-	err := db.QueryRowContext(ctx, "SELECT file FROM pragma_database_list WHERE name = 'main'").Scan(&path)
+	mc, err := db.Conn(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("locate database file: %w", err)
+	}
+	defer func() { _ = mc.Close() }()
+	if _, err := mc.ExecContext(ctx, fmt.Sprintf("PRAGMA busy_timeout = %d", lockTimeout.Milliseconds())); err != nil {
+		return nil, fmt.Errorf("locate database file: %w", err)
+	}
+	err = mc.QueryRowContext(ctx, "SELECT file FROM pragma_database_list WHERE name = 'main'").Scan(&path)
 	if err != nil {
 		return nil, fmt.Errorf("locate database file: %w", err)
 	}
