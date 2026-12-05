@@ -150,13 +150,24 @@ func TestMCPOverHTTPRequiresTokensAndEnforcesTenantAndACL(t *testing.T) {
 			base, _, _ := startServe(t, cfg, "0.0.0.0:0")
 			endpoint := base + "/mcp"
 
-			resp, err := http.Post(endpoint, "application/json", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
-			if err != nil {
-				t.Fatal(err)
-			}
-			_ = resp.Body.Close()
-			if resp.StatusCode != http.StatusUnauthorized || resp.Header.Get("WWW-Authenticate") != `Bearer resource_metadata="https://rag.example.com/.well-known/oauth-protected-resource"` {
-				t.Fatalf("POST /mcp without a token = %d %q, want 401 naming the resource metadata", resp.StatusCode, resp.Header.Get("WWW-Authenticate"))
+			for _, m := range []struct{ method, body string }{
+				{http.MethodPost, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`},
+				{http.MethodGet, ""},
+				{http.MethodDelete, ""},
+			} {
+				req, err := http.NewRequest(m.method, endpoint, strings.NewReader(m.body))
+				if err != nil {
+					t.Fatal(err)
+				}
+				req.Header.Set("Content-Type", "application/json")
+				resp, err := http.DefaultClient.Do(req)
+				if err != nil {
+					t.Fatal(err)
+				}
+				_ = resp.Body.Close()
+				if resp.StatusCode != http.StatusUnauthorized || resp.Header.Get("WWW-Authenticate") != `Bearer resource_metadata="https://rag.example.com/.well-known/oauth-protected-resource"` {
+					t.Fatalf("%s /mcp without a token = %d %q, want 401 naming the resource metadata", m.method, resp.StatusCode, resp.Header.Get("WWW-Authenticate"))
+				}
 			}
 			expired := iss.Token(t, map[string]any{"groups": []string{"r"}, "exp": time.Now().Add(-time.Hour).Unix()})
 			if _, err := connectHTTP(t, endpoint, expired); err == nil {

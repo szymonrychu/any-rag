@@ -93,7 +93,7 @@ func runServe(ctx context.Context, cmd *cobra.Command, cfg *config.Config, deps 
 				return p, nil
 			}
 			return rag.Principal{}, rag.ErrUnauthenticated
-		}, log)
+		}, log, mcpserver.Options{MaxContent: o.MaxUpload})
 	}
 	if cfg.Server.Has(config.RoleUI) {
 		wo := web.Options{Service: e, Auth: authn, Resource: o.Resource, Log: log}

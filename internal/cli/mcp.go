@@ -39,7 +39,7 @@ func newMCPCmd(deps *rootDeps) *cobra.Command {
 			defer stop()
 			return withTarget(ctx, cfg, deps, func(ctx context.Context, svc rag.Service, p rag.Principal) error {
 				t := &mcp.IOTransport{Reader: io.NopCloser(cmd.InOrStdin()), Writer: nopWriteCloser{out}}
-				return mcpserver.New(svc, mcpserver.Fixed(p), log).Run(ctx, t)
+				return mcpserver.New(svc, mcpserver.Fixed(p), log, mcpserver.Options{}).Run(ctx, t)
 			})
 		},
 	}

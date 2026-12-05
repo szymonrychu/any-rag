@@ -18,16 +18,31 @@ import (
 	"github.com/szymonrychu/any-rag/internal/version"
 )
 
-// Input bounds of the tools. Content is bounded by MaxContent; the HTTP body
-// limit (MaxRequestBody) and the stdio frame limit sit above it.
+// Input bounds of the tools.
 const (
-	MaxQuery       = 4096
-	MaxName        = 1024 // collection names, paths and ids
-	MaxLimit       = 100
-	DefaultLimit   = 10
-	MaxContent     = 8 << 20
-	MaxRequestBody = MaxContent + 1<<20
+	MaxQuery     = 4096
+	MaxName      = 1024 // collection names, paths and ids
+	MaxLimit     = 100
+	DefaultLimit = 10
+	// DefaultMaxContent bounds one ingested document when Options.MaxContent
+	// is zero; it equals the API's default upload bound.
+	DefaultMaxContent = 64 << 20
 )
+
+// Options tune the server.
+type Options struct {
+	// MaxContent bounds the content of one ingested document, the same value
+	// as the API's MaxUpload (DefaultMaxContent when zero). The HTTP body
+	// limit sits 1 MiB above it.
+	MaxContent int64
+}
+
+func (o Options) maxContent() int64 {
+	if o.MaxContent <= 0 {
+		return DefaultMaxContent
+	}
+	return o.MaxContent
+}
 
 // PrincipalFunc returns the principal of a tool call: fixed for stdio, the
 // authenticated request's for HTTP.
@@ -72,12 +87,12 @@ type (
 
 // New builds the MCP server with the tools over svc. principal resolves the
 // caller of each call; log gets only error categories, never tool arguments.
-func New(svc rag.Service, principal PrincipalFunc, log *slog.Logger) *mcp.Server {
+func New(svc rag.Service, principal PrincipalFunc, log *slog.Logger, opts Options) *mcp.Server {
 	if log == nil {
 		log = slog.Default()
 	}
 	s := mcp.NewServer(&mcp.Implementation{Name: "any-rag", Version: version.Version}, &mcp.ServerOptions{Logger: log})
-	t := tools{svc: svc, principal: principal, log: log}
+	t := tools{svc: svc, principal: principal, log: log, maxContent: opts.maxContent()}
 	ro := &mcp.ToolAnnotations{ReadOnlyHint: true}
 	mcp.AddTool(s, &mcp.Tool{Name: "search", Description: "Search the readable documents; returns ranked paragraphs with their citation.", Annotations: ro}, run(t, t.search))
 	mcp.AddTool(s, &mcp.Tool{Name: "get_document", Description: "Get a document's metadata and status by collection and path.", Annotations: ro}, run(t, t.getDocument))
@@ -92,16 +107,17 @@ func New(svc rag.Service, principal PrincipalFunc, log *slog.Logger) *mcp.Server
 // Handler serves the tools over stateless streamable HTTP: no session state,
 // so any replica answers any request. The caller authenticates the request
 // before it reaches the handler.
-func Handler(svc rag.Service, principal PrincipalFunc, log *slog.Logger) http.Handler {
-	s := New(svc, principal, log)
+func Handler(svc rag.Service, principal PrincipalFunc, log *slog.Logger, opts Options) http.Handler {
+	s := New(svc, principal, log, opts)
 	return mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return s },
-		&mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true, Logger: log, MaxRequestBodyBytes: MaxRequestBody})
+		&mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true, Logger: log, MaxRequestBodyBytes: opts.maxContent() + 1<<20})
 }
 
 type tools struct {
-	svc       rag.Service
-	principal PrincipalFunc
-	log       *slog.Logger
+	svc        rag.Service
+	principal  PrincipalFunc
+	log        *slog.Logger
+	maxContent int64
 }
 
 // run adapts a tool body to the SDK: it resolves the principal and turns a
@@ -211,7 +227,7 @@ func (t tools) listCollections(ctx context.Context, p rag.Principal, _ struct{})
 }
 
 func (t tools) ingest(ctx context.Context, p rag.Principal, in ingestIn) (rag.IngestResult, error) {
-	if err := errors.Join(checkDoc(docIn{in.Collection, in.Path}), check("content", in.Content, MaxContent)); err != nil {
+	if err := errors.Join(checkDoc(docIn{in.Collection, in.Path}), check("content", in.Content, int(t.maxContent))); err != nil {
 		return rag.IngestResult{}, err
 	}
 	res, err := t.svc.Ingest(ctx, p, rag.IngestRequest{Collection: in.Collection, Wait: in.Wait,
