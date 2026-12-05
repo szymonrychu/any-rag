@@ -1,12 +1,13 @@
 package engine
 
 import (
-	"bytes"
+	"bufio"
 	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"io"
+	"os"
 
 	"github.com/szymonrychu/any-rag/internal/rag"
 	"github.com/szymonrychu/any-rag/internal/store"
@@ -25,6 +26,28 @@ func invalidf(format string, a ...any) error {
 // read (a document record with its embeddings, or a tombstone). Limit bounds
 // the feed entries read; 0 reads them all.
 func (e *Engine) Changes(ctx context.Context, p rag.Principal, req rag.ChangesRequest) (io.ReadCloser, error) {
+	s, err := e.spoolChanges(ctx, p, req)
+	if err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+
+// spool is a collection's record stream held in a temp file, with its size
+// known up front (tar needs it). Close removes the file.
+type spool struct {
+	io.Reader
+	size int64
+	file *os.File
+}
+
+func (s *spool) Close() error { return errors.Join(s.file.Close(), os.Remove(s.file.Name())) }
+
+// spoolChanges writes the records of one collection straight into a temp
+// file, record by record, so no whole-collection buffer is held in memory. The
+// manifest carries counts known only afterwards, so it is appended after the
+// body and read ahead of it.
+func (e *Engine) spoolChanges(ctx context.Context, p rag.Principal, req rag.ChangesRequest) (_ *spool, err error) {
 	col, ok, err := e.collection(ctx, p, req.Collection)
 	if err != nil {
 		return nil, err
@@ -60,32 +83,53 @@ func (e *Engine) Changes(ctx context.Context, p rag.Principal, req rag.ChangesRe
 	if err != nil {
 		return nil, err
 	}
-	var body bytes.Buffer
+	tmp, err := os.CreateTemp("", "any-rag-changes-*.ndjson")
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		if err != nil {
+			err = errors.Join(err, tmp.Close(), os.Remove(tmp.Name()))
+		}
+	}()
+	body := bufio.NewWriter(tmp)
 	counts := map[string]int{}
 	for _, id := range order {
 		ref, ok := refs[id]
 		if !ok {
 			continue
 		}
-		n, err := e.writeDocument(ctx, p, &body, ref, spaceKey)
+		n, err := e.writeDocument(ctx, p, body, ref, spaceKey)
 		if err != nil {
 			return nil, err
 		}
 		counts[n.Type]++
 		counts[sync.TypeEmbedding] += n.Embeddings
 	}
+	if err := body.Flush(); err != nil {
+		return nil, err
+	}
+	bodySize, err := tmp.Seek(0, io.SeekCurrent)
+	if err != nil {
+		return nil, err
+	}
 	origin, err := e.st.InstanceID(ctx)
 	if err != nil {
 		return nil, err
 	}
-	var out bytes.Buffer
+	// The manifest is written into the same file after the body, then read
+	// back first through a section reader: no second file, no RAM copy.
 	manifest := sync.Record{Type: sync.TypeManifest, Format: sync.Format, Source: origin, Tenant: p.TenantID,
 		Collection: col.Name, SpaceKey: spaceKey, Counts: counts, Cursor: cursor}
-	if err := sync.Encode(&out, manifest); err != nil {
+	if err := sync.Encode(tmp, manifest); err != nil {
 		return nil, err
 	}
-	out.Write(body.Bytes())
-	return io.NopCloser(&out), nil
+	total, err := tmp.Seek(0, io.SeekCurrent)
+	if err != nil {
+		return nil, err
+	}
+	r := io.MultiReader(io.NewSectionReader(tmp, bodySize, total-bodySize), io.NewSectionReader(tmp, 0, bodySize))
+	return &spool{Reader: r, size: total, file: tmp}, nil
 }
 
 type written struct {

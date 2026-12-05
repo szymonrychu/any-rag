@@ -7,6 +7,7 @@ import (
 	"io"
 	"maps"
 	"os"
+	"path/filepath"
 	"slices"
 
 	"github.com/spf13/cobra"
@@ -26,13 +27,18 @@ func newExportCmd() *cobra.Command {
 				return usagef("--out is required")
 			}
 			return serve(cmd, func(ctx context.Context, svc rag.Service, p rag.Principal) (result, error) {
-				f, err := os.OpenFile(out, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+				// Write beside --out and rename on success, so a failed export
+				// never touches an existing --out file.
+				f, err := os.CreateTemp(filepath.Dir(out), ".any-rag-export-*")
 				if err != nil {
 					return result{}, err
 				}
 				written, err := svc.ExportBundle(ctx, p, f, names)
-				if err = errors.Join(err, f.Close()); err != nil {
-					_ = os.Remove(out)
+				if err = errors.Join(err, f.Close()); err == nil {
+					err = os.Rename(f.Name(), out)
+				}
+				if err != nil {
+					_ = os.Remove(f.Name())
 					return result{}, err
 				}
 				names = written
@@ -69,10 +75,7 @@ or to --collection.`,
 			}
 			return serve(cmd, func(ctx context.Context, svc rag.Service, p rag.Principal) (result, error) {
 				reports, err := svc.ImportBundle(ctx, p, in, rag.ApplyOptions{Collection: col, Wait: wait})
-				if err != nil {
-					return result{}, err
-				}
-				return result{reports, func(w io.Writer) error {
+				res := result{reports, func(w io.Writer) error {
 					for _, name := range slices.Sorted(maps.Keys(reports)) {
 						r := reports[name]
 						if _, err := fmt.Fprintf(w, "%s: applied %d, skipped %d, forbidden %d\n", name, r.Applied, r.Skipped, len(r.Forbidden)); err != nil {
@@ -80,7 +83,12 @@ or to --collection.`,
 						}
 					}
 					return nil
-				}}, nil
+				}}
+				if err != nil {
+					// Show what was applied before the failure, then fail.
+					return result{}, errors.Join(err, printResult(cmd, res.v, res.text))
+				}
+				return res, nil
 			})
 		},
 	}

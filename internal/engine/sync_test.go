@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"io"
+	"maps"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -210,7 +212,7 @@ func TestImportBundleReturnsReportsAppliedBeforeFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	var bundle bytes.Buffer
-	if err := sync.WriteBundle(&bundle, map[string][]byte{"docs": exportAll(t, src), "zzz": []byte("not json\n")}); err != nil {
+	if err := writeBundle(&bundle, map[string][]byte{"docs": exportAll(t, src), "zzz": []byte("not json\n")}); err != nil {
 		t.Fatal(err)
 	}
 	dst := open(t, stubConfig(dbs["sqlite"](t), "a"), &n)
@@ -218,4 +220,15 @@ func TestImportBundleReturnsReportsAppliedBeforeFailure(t *testing.T) {
 	if err == nil || reports["docs"].Applied == 0 {
 		t.Fatalf("ImportBundle = %+v, %v; want the error and the reports of files applied before it", reports, err)
 	}
+}
+
+// writeBundle builds a bundle through the production BundleWriter.
+func writeBundle(w io.Writer, files map[string][]byte) error {
+	bw := sync.NewBundleWriter(w)
+	for _, name := range slices.Sorted(maps.Keys(files)) {
+		if err := bw.Add(name, int64(len(files[name])), bytes.NewReader(files[name])); err != nil {
+			return err
+		}
+	}
+	return bw.Close()
 }

@@ -1,8 +1,11 @@
 package cli_test
 
 import (
+	"archive/tar"
 	"bytes"
+	"compress/gzip"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -191,5 +194,49 @@ func TestE2ELocalCLI(t *testing.T) {
 	runWith(cfg2, "", "import", bundle)
 	if out := runWith(cfg2, "", "search", "submarines ocean", "--collection", "notes", "-o", "json"); !strings.Contains(out, "sub/beta.md") {
 		t.Fatalf("imported instance cannot find sub/beta.md: %s", out)
+	}
+
+	// A failed export leaves a pre-existing --out file alone.
+	keep := filepath.Join(dir, "keep.tar.gz")
+	if err := os.WriteFile(keep, []byte("precious"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	failCmd := exec.Command(bin, "export", "--out", keep, "--collection", "nope", "--config", cfg)
+	if err := failCmd.Run(); err == nil {
+		t.Fatal("export of a missing collection succeeded")
+	}
+	if got, err := os.ReadFile(keep); err != nil || string(got) != "precious" {
+		t.Fatalf("pre-existing --out after failed export = %q, %v", got, err)
+	}
+
+	// A bundle whose second file is invalid: the first file's report is shown
+	// and the command fails.
+	var raw bytes.Buffer
+	gz := gzip.NewWriter(&raw)
+	tw := tar.NewWriter(gz)
+	for _, f := range []struct{ name, body string }{
+		{"notes.ndjson", `{"type":"manifest","format":1,"collection":"notes"}` + "\n" +
+			`{"type":"document","path":"fresh.md","content":"# Fresh\n\nA new page.\n"}` + "\n"},
+		{"zzz.ndjson", "not json\n"},
+	} {
+		if err := tw.WriteHeader(&tar.Header{Name: f.name, Mode: 0o600, Size: int64(len(f.body))}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write([]byte(f.body)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := errors.Join(tw.Close(), gz.Close()); err != nil {
+		t.Fatal(err)
+	}
+	bad := filepath.Join(dir, "bad.tar.gz")
+	if err := os.WriteFile(bad, raw.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	impCmd := exec.Command(bin, "import", bad, "--config", cfg2)
+	var impOut bytes.Buffer
+	impCmd.Stdout = &impOut
+	if err := impCmd.Run(); err == nil || !strings.Contains(impOut.String(), "notes: applied 1") {
+		t.Fatalf("import of a bundle with a bad second file: err = %v, output %q; want failure with the first file's report", err, impOut.String())
 	}
 }

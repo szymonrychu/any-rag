@@ -14,10 +14,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"math"
 	"path"
-	"slices"
 	"strings"
 	"time"
 
@@ -198,17 +196,6 @@ func (b *BundleWriter) Add(name string, size int64, r io.Reader) error {
 
 // Close finishes the archive; it does not close the underlying writer.
 func (b *BundleWriter) Close() error { return errors.Join(b.tw.Close(), b.gz.Close()) }
-
-// WriteBundle writes a .tar.gz with one NDJSON file per collection.
-func WriteBundle(w io.Writer, files map[string][]byte) error {
-	bw := NewBundleWriter(w)
-	for _, name := range slices.Sorted(maps.Keys(files)) {
-		if err := bw.Add(name, int64(len(files[name])), bytes.NewReader(files[name])); err != nil {
-			return err
-		}
-	}
-	return bw.Close()
-}
 
 // ReadBundle calls f with the records of each file of a bundle, in archive
 // order, within DefaultLimits.

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"io"
-	"os"
 
 	"github.com/szymonrychu/any-rag/internal/rag"
 	"github.com/szymonrychu/any-rag/internal/sync"
@@ -38,24 +37,12 @@ func (e *Engine) ExportBundle(ctx context.Context, p rag.Principal, w io.Writer,
 // entry size first) and copies it into the bundle, so memory stays bounded by
 // one collection at a time on disk, not in RAM.
 func addCollection(ctx context.Context, e *Engine, p rag.Principal, bw *sync.BundleWriter, name string) (err error) {
-	rc, err := e.Changes(ctx, p, rag.ChangesRequest{Collection: name})
+	sp, err := e.spoolChanges(ctx, p, rag.ChangesRequest{Collection: name})
 	if err != nil {
 		return err
 	}
-	defer func() { err = errors.Join(err, rc.Close()) }()
-	tmp, err := os.CreateTemp("", "any-rag-export-*.ndjson")
-	if err != nil {
-		return err
-	}
-	defer func() { err = errors.Join(err, tmp.Close(), os.Remove(tmp.Name())) }()
-	size, err := io.Copy(tmp, rc)
-	if err != nil {
-		return err
-	}
-	if _, err := tmp.Seek(0, io.SeekStart); err != nil {
-		return err
-	}
-	return bw.Add(name, size, tmp)
+	defer func() { err = errors.Join(err, sp.Close()) }()
+	return bw.Add(name, sp.size, sp)
 }
 
 // ImportBundle applies each file of a bundle through Apply.

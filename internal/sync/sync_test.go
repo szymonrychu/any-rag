@@ -27,7 +27,7 @@ func TestBundleCarriesRecordsAndVectorsLosslessly(t *testing.T) {
 		}
 	}
 	var bundle bytes.Buffer
-	if err := sync.WriteBundle(&bundle, map[string][]byte{"notes": feed.Bytes(), "other": nil}); err != nil {
+	if err := writeBundle(&bundle, map[string][]byte{"notes": feed.Bytes(), "other": nil}); err != nil {
 		t.Fatal(err)
 	}
 	var names []string
@@ -77,7 +77,7 @@ func TestBundleLimitsFailClearly(t *testing.T) {
 	small := sync.Limits{LineBytes: 64, EntryBytes: 1 << 10, Files: 2, TotalBytes: 1 << 20}
 	bundle := func(files map[string][]byte) *bytes.Buffer {
 		var b bytes.Buffer
-		if err := sync.WriteBundle(&b, files); err != nil {
+		if err := writeBundle(&b, files); err != nil {
 			t.Fatal(err)
 		}
 		return &b
@@ -137,4 +137,15 @@ func TestBundleBoundsSkippedEntries(t *testing.T) {
 			t.Errorf("%s: err = %v, want %q", name, err, tc.want)
 		}
 	}
+}
+
+// writeBundle builds a bundle through the production BundleWriter.
+func writeBundle(w io.Writer, files map[string][]byte) error {
+	bw := sync.NewBundleWriter(w)
+	for _, name := range slices.Sorted(maps.Keys(files)) {
+		if err := bw.Add(name, int64(len(files[name])), bytes.NewReader(files[name])); err != nil {
+			return err
+		}
+	}
+	return bw.Close()
 }
