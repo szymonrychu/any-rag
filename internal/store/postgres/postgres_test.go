@@ -282,20 +282,6 @@ func TestLexicalPlansAnIndexScanOnTheTsvGIN(t *testing.T) {
 	}
 }
 
-// listening signals ready once JobWakeups has returned (LISTEN established).
-type listening struct {
-	store.Store
-	ready chan struct{}
-}
-
-func (l *listening) JobWakeups(ctx context.Context) (<-chan struct{}, error) {
-	ch, err := l.Store.JobWakeups(ctx)
-	if err == nil {
-		close(l.ready)
-	}
-	return ch, err
-}
-
 // A job enqueued through another connection pool (another replica) wakes a
 // worker sleeping on an hour-long poll: only LISTEN/NOTIFY can cross stores.
 func TestNotifyWakesAWorkerOfAnotherStore(t *testing.T) {
@@ -307,14 +293,14 @@ func TestNotifyWakesAWorkerOfAnotherStore(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = b.Close() })
 	got := make(chan rag.JobID, 1)
-	ready := make(chan struct{})
-	w := &queue.Worker{Backend: &listening{Store: a, ready: ready}, Name: "w", Lease: time.Minute, Poll: time.Hour,
+	lb := storetest.NewListening(a)
+	w := &queue.Worker{Backend: lb, Name: "w", Lease: time.Minute, Poll: time.Hour,
 		Handlers: map[rag.JobKind]queue.Handler{rag.JobEmbedDocument: func(_ context.Context, j queue.Claimed) error { got <- j.ID; return nil }}}
 	rctx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	go func() { _ = w.Run(rctx, 1); close(done) }()
 	defer func() { cancel(); <-done }()
-	<-ready // LISTEN is established, a later NOTIFY cannot be missed
+	<-lb.Ready // LISTEN is established, a later NOTIFY cannot be missed
 	id, err := b.EnqueueJob(ctx, rag.Principal{TenantID: "default"}, queue.Enqueue{Kind: rag.JobEmbedDocument, Payload: json.RawMessage(`{}`)})
 	if err != nil {
 		t.Fatal(err)
@@ -378,10 +364,10 @@ func TestChangeWritesSerialisePerCollection(t *testing.T) {
 	// A write to c1 blocks on the lock.
 	c1Done := make(chan error, 1)
 	go func() { c1Done <- put("c1", "after.md", "h2") }()
-	waitFor(t, func() bool {
+	storetest.WaitFor(t, func() bool {
 		var n int
 		err := db.QueryRowContext(ctx,
-			"SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND wait_event = 'advisory'").Scan(&n)
+			"SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND wait_event = 'advisory' AND datname = current_database()").Scan(&n)
 		return err == nil && n > 0
 	}, "the c1 write to wait on the advisory lock")
 	select {
@@ -419,17 +405,5 @@ func TestChangeWritesSerialisePerCollection(t *testing.T) {
 	}
 	if len(paged) != len(all) || paged[0] != all[0].Seq || paged[1] != all[1].Seq || paged[0] >= paged[1] {
 		t.Fatalf("cursor paging saw %v, full feed %+v", paged, all)
-	}
-}
-
-// waitFor polls cond until it holds or a bounded deadline passes.
-func waitFor(t *testing.T, cond func() bool, what string) {
-	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for !cond() {
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for %s", what)
-		}
-		time.Sleep(10 * time.Millisecond)
 	}
 }

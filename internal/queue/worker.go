@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math/rand/v2"
+	"runtime/debug"
 	"sync"
 	"time"
 
@@ -31,8 +32,8 @@ func Backoff(attempts int) time.Duration {
 
 // Defaults for a Worker whose Lease or Poll is zero or negative.
 const (
-	DefaultLease = time.Minute
-	DefaultPoll  = 5 * time.Second
+	defaultLease = time.Minute
+	defaultPoll  = 5 * time.Second
 )
 
 // Worker claims and runs jobs. Drain is the blocking local-mode loop; Run is
@@ -48,18 +49,25 @@ type Worker struct {
 	Log     *slog.Logger
 }
 
+func (w *Worker) logger() *slog.Logger {
+	if w.Log == nil {
+		return slog.Default()
+	}
+	return w.Log
+}
+
 // lease and poll apply the defaults to unset durations (a zero lease would
 // panic the heartbeat ticker; a zero poll would spin).
 func (w *Worker) lease() time.Duration {
 	if w.Lease <= 0 {
-		return DefaultLease
+		return defaultLease
 	}
 	return w.Lease
 }
 
 func (w *Worker) poll() time.Duration {
 	if w.Poll <= 0 {
-		return DefaultPoll
+		return defaultPoll
 	}
 	return w.Poll
 }
@@ -86,10 +94,7 @@ func (w *Worker) Run(ctx context.Context, n int) error {
 	if err != nil {
 		return err
 	}
-	log := w.Log
-	if log == nil {
-		log = slog.Default()
-	}
+	log := w.logger()
 	var wg sync.WaitGroup
 	for range n {
 		wg.Go(func() {
@@ -162,7 +167,9 @@ func (w *Worker) run(ctx context.Context, j Claimed) error {
 func (w *Worker) handle(ctx context.Context, j Claimed) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			err = fmt.Errorf("handler panic: %v", r)
+			stack := debug.Stack()
+			w.logger().Error("handler panic", "job", j.ID, "kind", j.Kind, "panic", r, "stack", string(stack))
+			err = fmt.Errorf("handler panic: %v\n%s", r, stack)
 		}
 	}()
 	h, ok := w.Handlers[j.Kind]

@@ -6,4 +6,4 @@ import "github.com/szymonrychu/any-rag/internal/rag"
 func KNNQuery(space rag.SpaceID, dims int) string { return knnIndexQuery(space, dims) }
 
 // LexicalQuery exposes the lexical query text for the plan test.
-func LexicalQuery() string { return lexicalQuery() }
+func LexicalQuery() string { return lexicalQuery }

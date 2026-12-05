@@ -14,7 +14,9 @@ import (
 // and its GIN index; collections with another fts_language are matched on a
 // vector built at query time in that language (no index: only their chunks
 // are scanned, and they are the exception).
-func lexicalQuery() string {
+var lexicalQuery = buildLexicalQuery()
+
+func buildLexicalQuery() string {
 	branch := func(vec, lang, cond string) string {
 		return fmt.Sprintf(`SELECT c.id, c.document_id, ts_rank_cd(%[1]s, websearch_to_tsquery(%[2]s, $5)) AS score
 		FROM chunks c
@@ -39,7 +41,7 @@ func (s *Store) Lexical(ctx context.Context, p rag.Principal, q store.LexicalQue
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, lexicalQuery(), append(args, q.Query, q.K)...)
+	rows, err := s.db.QueryContext(ctx, lexicalQuery, append(args, q.Query, q.K)...)
 	if err != nil {
 		return nil, err
 	}

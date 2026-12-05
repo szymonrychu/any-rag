@@ -203,10 +203,6 @@ func (j *Jobs) GetJob(ctx context.Context, p rag.Principal, id rag.JobID) (rag.J
 	return out, err
 }
 
-// TimeLayout is the format of every SQLite timestamp column (see the
-// migration defaults).
-const TimeLayout = "2006-01-02T15:04:05.000Z"
-
 // timeScan reads a timestamp stored natively (Postgres) or as UTC text in
 // TimeLayout (SQLite).
 type timeScan struct{ t *time.Time }

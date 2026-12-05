@@ -8,6 +8,10 @@ const (
 	ModeRead           = "read"
 	ModeWrite          = "write"
 	StatusPending      = "pending"
+
+	// TimeLayout is the format of every SQLite timestamp column (see the
+	// migration defaults).
+	TimeLayout = "2006-01-02T15:04:05.000Z"
 )
 
 // DocRow is the part of a document row a write needs.
