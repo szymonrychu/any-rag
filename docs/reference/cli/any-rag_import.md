@@ -1,0 +1,38 @@
+## any-rag import
+
+Apply a bundle through the ingest path; "-" reads it from stdin
+
+### Synopsis
+
+Apply an export bundle. Documents go through the normal ingest path (chunking,
+groups stamped from this instance's access rules); embeddings are taken only
+when the bundle's embedding space is the collection's, else documents are
+embedded here. Each file of the bundle is applied to the collection it names,
+or to --collection.
+
+```
+any-rag import <bundle.tar.gz|-> [flags]
+```
+
+### Options
+
+```
+      --collection string   apply every file to this collection (default: the one each file names)
+  -h, --help                help for import
+  -o, --output string       output format: text or json (default "text")
+      --wait                wait until the imported documents are embedded (default true)
+```
+
+### Options inherited from parent commands
+
+```
+      --config string         path to the config file (default: $ANY_RAG_CONFIG, ./any-rag.yaml, user config dir)
+      --database-url string   database URL
+      --log-format string     log format: text or json
+      --log-level string      log level: debug, info, warn, error
+```
+
+### SEE ALSO
+
+* [any-rag](any-rag.md)	 - RAG service, CLI and MCP server in a single binary
+

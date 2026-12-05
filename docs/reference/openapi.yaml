@@ -163,7 +163,7 @@ components:
       type: object
       required: [applied, skipped]
       additionalProperties: false
-      properties: {applied: {type: integer}, skipped: {type: integer}, conflicts: {type: array, items: {type: string}}}
+      properties: {applied: {type: integer}, skipped: {type: integer}, conflicts: {type: array, items: {type: string}}, forbidden: {type: array, items: {type: string}}}
     Principal:
       type: object
       required: [subject, tenant_id, groups, admin]

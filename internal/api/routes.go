@@ -90,6 +90,8 @@ func (s *Server) fail(w http.ResponseWriter, err error) {
 		code, msg = http.StatusNotFound, "not found"
 	case errors.Is(err, rag.ErrExists):
 		code, msg = http.StatusConflict, "already exists"
+	case errors.Is(err, rag.ErrInvalid):
+		code, msg = http.StatusBadRequest, "invalid input"
 	case errors.Is(err, rag.ErrNotImplemented):
 		code, msg = http.StatusNotImplemented, "not implemented"
 	case errors.As(err, &tooBig):

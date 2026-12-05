@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 
 	"github.com/google/uuid"
 	"github.com/szymonrychu/any-rag/internal/embed"
@@ -154,7 +153,7 @@ func (e *Engine) ingestFile(ctx context.Context, p rag.Principal, ref rag.DocRef
 		return false, err
 	}
 	_, err = e.st.PutDocument(ctx, p, store.DocumentWrite{Ref: ref, ContentHash: hash, ParentHash: prev.ContentHash,
-		OriginInstanceID: origin, SizeBytes: int64(len(src)), FrontMatter: doc.FrontMatter,
+		OriginInstanceID: origin, SizeBytes: int64(len(src)), Content: string(src), FrontMatter: doc.FrontMatter,
 		ACLRuleID: stamp.RuleID, ACLConfigHash: e.rules.Hash(), ReadGroups: stamp.Read, WriteGroups: stamp.Write, Chunks: chunks})
 	return err == nil, err
 }
@@ -281,16 +280,6 @@ func (e *Engine) Whoami(_ context.Context, p rag.Principal) (rag.Principal, erro
 // ListJobs lists the principal's tenant's jobs, newest first.
 func (e *Engine) ListJobs(ctx context.Context, p rag.Principal, f rag.JobFilter) ([]rag.Job, error) {
 	return e.st.ListJobs(ctx, p, f)
-}
-
-// Changes arrives with sync (M22).
-func (e *Engine) Changes(context.Context, rag.Principal, rag.ChangesRequest) (io.ReadCloser, error) {
-	return nil, fmt.Errorf("changes: %w", rag.ErrNotImplemented)
-}
-
-// Apply arrives with sync (M22).
-func (e *Engine) Apply(context.Context, rag.Principal, io.ReadCloser, rag.ApplyOptions) (rag.ApplyReport, error) {
-	return rag.ApplyReport{}, fmt.Errorf("apply: %w", rag.ErrNotImplemented)
 }
 
 // Ready reaches the store with a real query (the instance id is cached, so it

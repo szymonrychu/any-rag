@@ -62,12 +62,17 @@ func TestE2ELocalCLI(t *testing.T) {
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build: %v\n%s", err, out)
 	}
-	cfg := filepath.Join(dir, "c.yaml")
-	conf := fmt.Sprintf("database:\n  driver: sqlite\n  url: %s\nembedders:\n  stub:\n    kind: openai\n    base_url: %s\n    model: m\n    dimensions: 8\naccess:\n  rules:\n    - collection: \"*\"\n      path: \"**\"\n      read: [eng]\n      write: [eng]\n",
-		"file:"+filepath.ToSlash(filepath.Join(dir, "a.db")), embedStub(t))
-	if err := os.WriteFile(cfg, []byte(conf), 0o600); err != nil {
-		t.Fatal(err)
+	stubURL := embedStub(t)
+	writeCfg := func(name, db string) string {
+		conf := fmt.Sprintf("database:\n  driver: sqlite\n  url: %s\nembedders:\n  stub:\n    kind: openai\n    base_url: %s\n    model: m\n    dimensions: 8\naccess:\n  rules:\n    - collection: \"*\"\n      path: \"**\"\n      read: [eng]\n      write: [eng]\n",
+			"file:"+filepath.ToSlash(filepath.Join(dir, db)), stubURL)
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte(conf), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
 	}
+	cfg := writeCfg("c.yaml", "a.db")
 	docs := filepath.Join(dir, "docs")
 	if err := os.MkdirAll(filepath.Join(docs, "sub"), 0o750); err != nil {
 		t.Fatal(err)
@@ -83,7 +88,7 @@ func TestE2ELocalCLI(t *testing.T) {
 	write("sub/note.txt", "plain text beside beta")
 	write("sub/gamma.markdown", "# Gamma\n\nA different extension than the glob.\n")
 
-	run := func(stdin string, args ...string) string {
+	runWith := func(cfg, stdin string, args ...string) string {
 		t.Helper()
 		cmd := exec.Command(bin, append(args, "--config", cfg)...)
 		cmd.Stdin = strings.NewReader(stdin)
@@ -93,6 +98,10 @@ func TestE2ELocalCLI(t *testing.T) {
 			t.Fatalf("any-rag %v: %v\n%s", args, err, errb.String())
 		}
 		return out.String()
+	}
+	run := func(stdin string, args ...string) string {
+		t.Helper()
+		return runWith(cfg, stdin, args...)
 	}
 
 	run("", "collections", "create", "notes", "--embedder", "stub")
@@ -171,5 +180,16 @@ func TestE2ELocalCLI(t *testing.T) {
 	}
 	if out := run("", "search", "submarines ocean", "--collection", "notes", "-o", "json"); !strings.Contains(out, "sub/beta.md") {
 		t.Fatalf("beta.md lost after deleting alpha.md: %s", out)
+	}
+
+	// Export the instance to a bundle and import it into a fresh database.
+	bundle := filepath.Join(dir, "notes.tar.gz")
+	run("", "export", "--out", bundle)
+	cfg2 := writeCfg("c2.yaml", "b.db")
+	runWith(cfg2, "", "collections", "create", "notes", "--embedder", "stub")
+	runWith(cfg2, "", "collections", "create", "globbed", "--embedder", "stub")
+	runWith(cfg2, "", "import", bundle)
+	if out := runWith(cfg2, "", "search", "submarines ocean", "--collection", "notes", "-o", "json"); !strings.Contains(out, "sub/beta.md") {
+		t.Fatalf("imported instance cannot find sub/beta.md: %s", out)
 	}
 }

@@ -29,7 +29,9 @@ type DocumentWrite struct {
 	ParentHash       string
 	OriginInstanceID rag.InstanceID
 	SizeBytes        int64
-	FrontMatter      map[string]any
+	// Content is the normalised Markdown, kept so sync can carry the document.
+	Content     string
+	FrontMatter map[string]any
 	// ACLRuleID and ACLConfigHash record which rule set stamped the groups.
 	ACLRuleID, ACLConfigHash string
 	ReadGroups               []string
@@ -171,6 +173,11 @@ type Store interface {
 	// delete change with the next version.
 	DeleteDocument(ctx context.Context, p rag.Principal, ref rag.DocRef) error
 	GetChunk(ctx context.Context, p rag.Principal, id rag.ChunkID) (rag.Chunk, error)
+	// DocumentContent returns the stored Markdown of a live document the principal may read.
+	DocumentContent(ctx context.Context, p rag.Principal, ref rag.DocRef) (string, error)
+	// ListEmbeddings returns the collection's embeddings, in its space, of the
+	// chunk hashes (tenant-scoped; hashes name the caller's readable chunks).
+	ListEmbeddings(ctx context.Context, p rag.Principal, collection string, hashes []string) ([]Embedding, error)
 	// ListChunks returns the document's chunks in ordinal order.
 	ListChunks(ctx context.Context, p rag.Principal, ref rag.DocRef) ([]rag.Chunk, error)
 

@@ -18,6 +18,8 @@ type ChangesRequest struct {
 type ApplyOptions struct {
 	Collection string `json:"collection"`
 	DryRun     bool   `json:"dry_run,omitempty"`
+	// Wait blocks until the applied documents are embedded (local mode).
+	Wait bool `json:"wait,omitempty"`
 }
 
 // ApplyReport counts what a push applied.
@@ -25,6 +27,8 @@ type ApplyReport struct {
 	Applied   int      `json:"applied"`
 	Skipped   int      `json:"skipped"`
 	Conflicts []string `json:"conflicts,omitempty"`
+	// Forbidden lists the paths the principal may not write.
+	Forbidden []string `json:"forbidden,omitempty"`
 }
 
 // Service is implemented by engine (local database) and client (remote API).
