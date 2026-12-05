@@ -14,11 +14,8 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/ast"
-	"github.com/yuin/goldmark/extension"
 	east "github.com/yuin/goldmark/extension/ast"
-	"github.com/yuin/goldmark/text"
 	"github.com/yuin/goldmark/util"
 	"golang.org/x/text/unicode/norm"
 	"gopkg.in/yaml.v3"
@@ -68,7 +65,10 @@ type Document struct {
 // Normalize strips a leading UTF-8 BOM, converts CRLF and CR to LF, applies Unicode NFC and trims trailing
 // spaces and tabs from every line.
 func Normalize(src []byte) []byte {
-	s := strings.TrimPrefix(string(src), "\ufeff")
+	return normalizeText(strings.TrimPrefix(string(src), "\ufeff"))
+}
+
+func normalizeText(s string) []byte {
 	s = strings.ReplaceAll(s, "\r\n", "\n")
 	s = strings.ReplaceAll(s, "\r", "\n")
 	s = norm.NFC.String(s)
@@ -81,20 +81,15 @@ func Normalize(src []byte) []byte {
 
 // Parse normalises src and returns its front matter and chunks.
 func Parse(src []byte) (*Document, error) {
-	src = Normalize(src)
-	fm, body, err := splitFrontMatter(src)
+	doc := &Document{}
+	fm, err := Stream(bytes.NewReader(src), StreamOptions{}, func(c Chunk) error {
+		doc.Chunks = append(doc.Chunks, c)
+		return nil
+	})
 	if err != nil {
 		return nil, err
 	}
-	doc := &Document{FrontMatter: fm}
-	w := &walker{
-		src:  src,
-		base: body,
-		doc:  doc,
-	}
-	md := goldmark.New(goldmark.WithExtensions(extension.Table))
-	root := md.Parser().Parse(text.NewReader(src[body:]))
-	w.block(root, false)
+	doc.FrontMatter = fm
 	return doc, nil
 }
 
@@ -139,11 +134,19 @@ func splitFrontMatter(src []byte) (map[string]any, int, error) {
 	}
 }
 
+// walker turns the parsed blocks of one section into chunks. The heading
+// stack and ordinal carry over between sections.
 type walker struct {
-	src      []byte // normalised source, including front matter
-	base     int    // byte offset where the parsed body starts
-	doc      *Document
+	src      []byte // normalised section source, including front matter in the first one
+	base     int    // byte offset in src where the parsed body starts
+	absByte  int    // offset of src[0] in the whole normalised source
+	absLine  int    // newlines before src[0] in the whole normalised source
+	ordinal  int
+	emit     func(Chunk) error
+	err      error
 	headings []string // index = level-1
+
+	lastStart, lastLine int // incremental line counter cache
 }
 
 func (w *walker) block(n ast.Node, inQuote bool) {
@@ -297,18 +300,27 @@ func trimTail(b []byte, start, end int) int {
 }
 
 func (w *walker) add(kind, lang, txt string, start, end int) {
+	if w.err != nil {
+		return
+	}
+	if start < w.lastStart {
+		w.lastStart, w.lastLine = 0, 0
+	}
+	w.lastLine += bytes.Count(w.src[w.lastStart:start], []byte("\n"))
+	w.lastStart = start
 	c := Chunk{
-		Ordinal:     len(w.doc.Chunks),
+		Ordinal:     w.ordinal,
 		Kind:        kind,
 		HeadingPath: w.path(),
 		Text:        txt,
-		StartLine:   bytes.Count(w.src[:start], []byte("\n")) + 1,
-		StartByte:   start,
-		EndByte:     end,
+		StartLine:   w.absLine + w.lastLine + 1,
+		StartByte:   w.absByte + start,
+		EndByte:     w.absByte + end,
 		Lang:        lang,
 	}
-	c.EndLine = c.StartLine + strings.Count(string(w.src[start:end]), "\n")
+	c.EndLine = c.StartLine + bytes.Count(w.src[start:end], []byte("\n"))
 	sum := sha256.Sum256([]byte(c.EmbedText()))
 	c.Hash = hex.EncodeToString(sum[:])
-	w.doc.Chunks = append(w.doc.Chunks, c)
+	w.ordinal++
+	w.err = w.emit(c)
 }
