@@ -7,13 +7,16 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	gopath "path"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/invopop/jsonschema"
 	"github.com/spf13/cobra/doc"
+	"gopkg.in/yaml.v3"
 
 	"github.com/szymonrychu/any-rag/internal/cli"
 	"github.com/szymonrychu/any-rag/internal/config"
@@ -30,24 +33,19 @@ func main() {
 
 // generate reads the config sources under root and rewrites outDir.
 func generate(root, outDir string) error {
-	comments := map[string]string{}
-	r := &jsonschema.Reflector{FieldNameTag: "koanf", CommentMap: comments}
-	// ExtractGoComments keys by the walked path, so it must run from the repo root.
-	prev, err := os.Getwd()
+	comments, err := configComments(root)
 	if err != nil {
 		return err
 	}
-	if err := os.Chdir(root); err != nil {
-		return err
+	r := &jsonschema.Reflector{
+		FieldNameTag:               "koanf",
+		CommentMap:                 comments,
+		RequiredFromJSONSchemaTags: true, // strict decoding fills defaults, so no key is required
+		Mapper:                     schemaMapper,
 	}
-	err = r.AddGoComments(modulePath, filepath.Join("internal", "config"))
-	if cerr := os.Chdir(prev); err == nil {
-		err = cerr
-	}
-	if err != nil {
-		return err
-	}
-	schema, err := json.MarshalIndent(r.Reflect(&config.Config{}), "", "  ")
+	root0 := r.Reflect(&config.Config{})
+	applyDefaultsAndEnums(root0, reflect.TypeOf(config.Config{}), reflect.ValueOf(config.Default()))
+	schema, err := json.MarshalIndent(root0, "", "  ")
 	if err != nil {
 		return err
 	}
@@ -60,7 +58,10 @@ func generate(root, outDir string) error {
 	if err := os.WriteFile(filepath.Join(outDir, "config.schema.json"), append(schema, '\n'), 0o644); err != nil {
 		return err
 	}
-	md := renderConfig(comments)
+	md, err := renderConfig(comments)
+	if err != nil {
+		return err
+	}
 	if err := os.WriteFile(filepath.Join(outDir, "config.md"), []byte(md), 0o644); err != nil {
 		return err
 	}
@@ -69,9 +70,107 @@ func generate(root, outDir string) error {
 	return doc.GenMarkdownTree(cmd, filepath.Join(outDir, "cli"))
 }
 
+// configComments extracts the doc comments of internal/config keyed by the package
+// import path. The extractor builds its keys from the OS path (backslashes on
+// Windows, a relative root prefix elsewhere), so the keys are rewritten to the
+// import path the reflector looks up.
+func configComments(root string) (map[string]string, error) {
+	dir := filepath.Join(root, "internal", "config")
+	raw := map[string]string{}
+	r := &jsonschema.Reflector{CommentMap: raw}
+	if err := r.AddGoComments(modulePath, dir); err != nil {
+		return nil, err
+	}
+	extractorPrefix := gopath.Join(modulePath, filepath.Dir(filepath.Join(dir, "x.go")))
+	want := modulePath + "/internal/config"
+	out := make(map[string]string, len(raw))
+	for k, v := range raw {
+		if rest, ok := strings.CutPrefix(k, extractorPrefix); ok {
+			k = want + rest
+		}
+		out[k] = v
+	}
+	return out, nil
+}
+
+var durationType = reflect.TypeOf(time.Duration(0))
+
+// schemaMapper maps time.Duration to what the decoder accepts: a Go duration
+// string or an integer count of nanoseconds.
+func schemaMapper(t reflect.Type) *jsonschema.Schema {
+	if t != durationType {
+		return nil
+	}
+	return &jsonschema.Schema{OneOf: []*jsonschema.Schema{
+		{Type: "string", Pattern: `^([0-9]+(\.[0-9]+)?(ns|us|ms|s|m|h))+$`},
+		{Type: "integer"},
+	}}
+}
+
+// enums lists the closed value sets Validate enforces, by schema definition and key.
+var enums = map[string][]any{
+	"Database.driver": {"sqlite", "postgres"},
+	"Embedder.kind":   {"openai", "local"},
+	"Log.level":       {"debug", "info", "warn", "error"},
+	"Log.format":      {"text", "json"},
+}
+
+// applyDefaultsAndEnums sets the default of every non-zero scalar from config.Default
+// and the enums on the definitions of struct type t.
+func applyDefaultsAndEnums(root *jsonschema.Schema, t reflect.Type, v reflect.Value) {
+	for i := range t.NumField() {
+		f := t.Field(i)
+		switch ft := f.Type; {
+		case ft.Kind() == reflect.Struct && ft != durationType:
+			applyDefaultsAndEnums(root, ft, v.Field(i))
+		case ft.Kind() == reflect.Map && ft.Elem().Kind() == reflect.Struct,
+			ft.Kind() == reflect.Slice && ft.Elem().Kind() == reflect.Struct:
+			applyDefaultsAndEnums(root, ft.Elem(), reflect.Zero(ft.Elem()))
+		}
+	}
+	def := root.Definitions[t.Name()]
+	if def == nil {
+		return
+	}
+	for i := range t.NumField() {
+		f := t.Field(i)
+		prop, ok := def.Properties.Get(f.Tag.Get("koanf"))
+		if !ok {
+			continue
+		}
+		if e, ok := enums[t.Name()+"."+f.Tag.Get("koanf")]; ok {
+			prop.Enum = e
+		}
+		fv := v.Field(i)
+		if fv.IsZero() || f.Type.Kind() == reflect.Struct && f.Type != durationType || f.Type.Kind() == reflect.Map {
+			continue
+		}
+		prop.Default = defaultValue(fv)
+	}
+}
+
+func defaultValue(v reflect.Value) any {
+	if v.Type() == durationType {
+		return v.Interface().(time.Duration).String()
+	}
+	if v.Kind() == reflect.String {
+		return portable(v.String())
+	}
+	return v.Interface()
+}
+
+// portable keeps generated text machine independent: the home directory becomes
+// $HOME and path separators become slashes.
+func portable(s string) string {
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		s = strings.ReplaceAll(s, home, "$HOME")
+	}
+	return strings.ReplaceAll(s, "\\", "/")
+}
+
 type row struct{ key, env, typ, def, desc string }
 
-func renderConfig(comments map[string]string) string {
+func renderConfig(comments map[string]string) (string, error) {
 	var rows []row
 	walk(reflect.TypeOf(config.Config{}), reflect.ValueOf(config.Default()), "", true, comments, &rows)
 	var b bytes.Buffer
@@ -95,28 +194,123 @@ func renderConfig(comments map[string]string) string {
 	}
 	b.WriteString("\n## Redaction in `config show`\n\n")
 	b.WriteString("`config show` prints the effective configuration with these fields masked:\n\n")
+	redactedFields, err := redactedFields()
+	if err != nil {
+		return "", err
+	}
 	for _, f := range redactedFields {
 		fmt.Fprintf(&b, "- `%s`: %s\n", f.key, f.how)
 	}
 	b.WriteString("\nURLs keep only scheme and host (IPv6 zone and port included, verbatim); anything that is not ")
 	b.WriteString("`scheme://host` is shown as `***`. Secrets embedded in a URL path are not detectable, ")
 	b.WriteString("so pass them through `${VAR}` fields instead.\n")
-	return b.String()
+	return b.String(), nil
 }
 
 const yamlOnly = "YAML only"
 
-// redactedFields mirrors config.Config.Redacted; keep them in step.
-var redactedFields = []struct{ key, how string }{
-	{"database.url", "URL rebuilt from scheme and host"},
-	{"remote.url", "URL rebuilt from scheme and host"},
-	{"embedders.<name>.base_url", "URL rebuilt from scheme and host"},
-	{"embedders.<name>.api_key", "`***` when set"},
-	{"embedders.<name>.extra_body", "every leaf value `***`, keys kept"},
-	{"ui.session_key", "`***` when set"},
+type redactedField struct{ key, how string }
+
+const (
+	probeLeaf  = "leaf"
+	probePlain = "m"
+	probeURL   = "https://example.com/p"
+)
+
+// redactedFields derives the masked fields from Config.Redacted: every string
+// field (and map leaf) is set to a probe value and the fields that come back
+// changed are the masked ones. A plain probe tells masked fields from unchanged
+// ones, a URL probe tells URL rebuilding from full masking.
+func redactedFields() ([]redactedField, error) {
+	plain, err := probe(probePlain)
+	if err != nil {
+		return nil, err
+	}
+	urls, err := probe(probeURL)
+	if err != nil {
+		return nil, err
+	}
+	var keys []string
+	for k, v := range plain {
+		if v == "***" {
+			keys = append(keys, k)
+		}
+	}
+	slices.Sort(keys)
+	var out []redactedField
+	for _, k := range keys {
+		how := "`***` when set"
+		switch {
+		case strings.HasPrefix(urls[k], "https://example.com") && urls[k] != probeURL:
+			how = "URL rebuilt from scheme and host"
+		case strings.HasSuffix(k, "."+probeLeaf):
+			k = strings.TrimSuffix(k, "."+probeLeaf)
+			how = "every leaf value `***`, keys kept"
+		}
+		out = append(out, redactedField{strings.ReplaceAll(k, ".x.", ".<name>."), how})
+	}
+	return out, nil
 }
 
-var durationType = reflect.TypeOf(time.Duration(0))
+// probe returns the flattened redacted configuration of a Config whose every
+// string is value.
+func probe(value string) (map[string]string, error) {
+	var c config.Config
+	fillStrings(reflect.ValueOf(&c).Elem(), value)
+	var tree map[string]any
+	if err := yaml.Unmarshal([]byte(c.Redacted().String()), &tree); err != nil {
+		return nil, err
+	}
+	flat := map[string]string{}
+	flatten("", tree, flat)
+	return flat, nil
+}
+
+func fillStrings(v reflect.Value, value string) {
+	switch v.Kind() {
+	case reflect.String:
+		v.SetString(value)
+	case reflect.Struct:
+		for i := range v.NumField() {
+			fillStrings(v.Field(i), value)
+		}
+	case reflect.Map:
+		m := reflect.MakeMap(v.Type())
+		if v.Type().Elem().Kind() == reflect.Interface {
+			m.SetMapIndex(reflect.ValueOf(probeLeaf), reflect.ValueOf(value))
+		} else {
+			e := reflect.New(v.Type().Elem()).Elem()
+			fillStrings(e, value)
+			m.SetMapIndex(reflect.ValueOf("x"), e)
+		}
+		v.Set(m)
+	case reflect.Slice:
+		if v.Type().Elem().Kind() == reflect.Struct {
+			e := reflect.New(v.Type().Elem()).Elem()
+			fillStrings(e, value)
+			v.Set(reflect.Append(v, e))
+		}
+	}
+}
+
+func flatten(prefix string, node any, out map[string]string) {
+	switch n := node.(type) {
+	case map[string]any:
+		for k, v := range n {
+			p := k
+			if prefix != "" {
+				p = prefix + "." + k
+			}
+			flatten(p, v, out)
+		}
+	case []any:
+		for _, v := range n {
+			flatten(prefix+"[]", v, out)
+		}
+	case string:
+		out[prefix] = n
+	}
+}
 
 // walk appends one row per leaf key; structs recurse, maps and lists of structs
 // recurse with a placeholder segment.
@@ -186,9 +380,5 @@ func describe(t reflect.Type, v reflect.Value) (typ, def string) {
 		}
 		return typ, strings.Join(parts, ",")
 	}
-	out := fmt.Sprint(v.Interface())
-	if home, err := os.UserHomeDir(); err == nil && home != "" {
-		out = strings.ReplaceAll(out, home, "$HOME") // keep the output machine independent
-	}
-	return typ, out
+	return typ, portable(fmt.Sprint(v.Interface()))
 }

@@ -18,6 +18,7 @@ All packages are under `internal/` except `cmd/` and `tools/`.
 - `internal/auth`, `internal/api`, `internal/client`, `internal/mcpserver`, `internal/web`
 - `internal/version`: build info injected via ldflags
 - `tools/gendocs`: generates config schema and CLI reference docs
+- `docs/reference`: the generated references; `embed.go` embeds `config.schema.json` for `config schema`
 
 Dependency direction: `cli`, `api`, `mcpserver`, `web` depend on `rag` only (plus `config`, `auth`);
 `engine` and `client` implement `rag.Service`. Nothing outside `engine` imports `store`.

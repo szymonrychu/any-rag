@@ -22,10 +22,6 @@
       },
       "additionalProperties": false,
       "type": "object",
-      "required": [
-        "admins",
-        "rules"
-      ],
       "description": "Access holds the admin groups and the path rules."
     },
     "AccessRule": {
@@ -55,12 +51,6 @@
       },
       "additionalProperties": false,
       "type": "object",
-      "required": [
-        "collection",
-        "path",
-        "read",
-        "write"
-      ],
       "description": "AccessRule grants read and write groups on a collection and path glob."
     },
     "Auth": {
@@ -76,17 +66,14 @@
       },
       "additionalProperties": false,
       "type": "object",
-      "required": [
-        "oidc",
-        "claims"
-      ],
       "description": "Auth configures OIDC and claim mapping."
     },
     "Claims": {
       "properties": {
         "groups": {
           "type": "string",
-          "description": "Token claim that carries the group names."
+          "description": "Token claim that carries the group names.",
+          "default": "groups"
         },
         "tenant": {
           "type": "string",
@@ -95,10 +82,6 @@
       },
       "additionalProperties": false,
       "type": "object",
-      "required": [
-        "groups",
-        "tenant"
-      ],
       "description": "Claims names the token claims that carry groups and tenant."
     },
     "Collection": {
@@ -118,11 +101,6 @@
       },
       "additionalProperties": false,
       "type": "object",
-      "required": [
-        "name",
-        "embedder",
-        "fts_language"
-      ],
       "description": "Collection declares a named collection bound to an embedder."
     },
     "Config": {
@@ -192,47 +170,37 @@
       },
       "additionalProperties": false,
       "type": "object",
-      "required": [
-        "database",
-        "embedders",
-        "collections",
-        "access",
-        "auth",
-        "tenancy",
-        "local",
-        "remote",
-        "server",
-        "ui",
-        "queue",
-        "sync",
-        "models",
-        "log"
-      ],
       "description": "Config is the single source of truth for every setting."
     },
     "Database": {
       "properties": {
         "driver": {
           "type": "string",
-          "description": "Store backend: sqlite or postgres."
+          "enum": [
+            "sqlite",
+            "postgres"
+          ],
+          "description": "Store backend: sqlite or postgres.",
+          "default": "sqlite"
         },
         "url": {
           "type": "string",
-          "description": "Database URL; a sqlite file: URL or a postgres:// URL."
+          "description": "Database URL; a sqlite file: URL or a postgres:// URL.",
+          "default": "file:$HOME/.local/share/any-rag/any-rag.db"
         }
       },
       "additionalProperties": false,
       "type": "object",
-      "required": [
-        "driver",
-        "url"
-      ],
       "description": "Database selects the store: sqlite or postgres."
     },
     "Embedder": {
       "properties": {
         "kind": {
           "type": "string",
+          "enum": [
+            "openai",
+            "local"
+          ],
           "description": "Embedder kind: openai (HTTP API) or local (in-process model)."
         },
         "base_url": {
@@ -266,16 +234,6 @@
       },
       "additionalProperties": false,
       "type": "object",
-      "required": [
-        "kind",
-        "base_url",
-        "model",
-        "dimensions",
-        "api_key",
-        "batch_size",
-        "max_tokens",
-        "extra_body"
-      ],
       "description": "Embedder describes one embedding model: kind openai or local."
     },
     "Local": {
@@ -287,28 +245,33 @@
       },
       "additionalProperties": false,
       "type": "object",
-      "required": [
-        "principal"
-      ],
       "description": "Local is the identity used by local, unauthenticated commands."
     },
     "Log": {
       "properties": {
         "level": {
           "type": "string",
-          "description": "Log level: debug, info, warn or error."
+          "enum": [
+            "debug",
+            "info",
+            "warn",
+            "error"
+          ],
+          "description": "Log level: debug, info, warn or error.",
+          "default": "info"
         },
         "format": {
           "type": "string",
-          "description": "Log format: text or json."
+          "enum": [
+            "text",
+            "json"
+          ],
+          "description": "Log format: text or json.",
+          "default": "text"
         }
       },
       "additionalProperties": false,
       "type": "object",
-      "required": [
-        "level",
-        "format"
-      ],
       "description": "Log configures the stderr logger."
     },
     "Models": {
@@ -320,9 +283,6 @@
       },
       "additionalProperties": false,
       "type": "object",
-      "required": [
-        "cache_dir"
-      ],
       "description": "Models configures the local model cache."
     },
     "OIDC": {
@@ -342,57 +302,58 @@
       },
       "additionalProperties": false,
       "type": "object",
-      "required": [
-        "issuer",
-        "audience",
-        "client_id"
-      ],
       "description": "OIDC identifies the identity provider."
     },
     "Principal": {
       "properties": {
         "subject": {
           "type": "string",
-          "description": "Subject name."
+          "description": "Subject name.",
+          "default": "local"
         },
         "groups": {
           "items": {
             "type": "string"
           },
           "type": "array",
-          "description": "Group memberships; * matches every group."
+          "description": "Group memberships; * matches every group.",
+          "default": [
+            "*"
+          ]
         }
       },
       "additionalProperties": false,
       "type": "object",
-      "required": [
-        "subject",
-        "groups"
-      ],
       "description": "Principal is a subject with group memberships."
     },
     "Queue": {
       "properties": {
         "workers": {
           "type": "integer",
-          "description": "Concurrent job workers."
+          "description": "Concurrent job workers.",
+          "default": 2
         },
         "lease": {
-          "type": "integer",
-          "description": "Job lease duration before another worker may retry it."
+          "oneOf": [
+            {
+              "type": "string",
+              "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|ms|s|m|h))+$"
+            },
+            {
+              "type": "integer"
+            }
+          ],
+          "description": "Job lease duration before another worker may retry it.",
+          "default": "1m0s"
         },
         "max_attempts": {
           "type": "integer",
-          "description": "Attempts before a job is marked failed."
+          "description": "Attempts before a job is marked failed.",
+          "default": 8
         }
       },
       "additionalProperties": false,
       "type": "object",
-      "required": [
-        "workers",
-        "lease",
-        "max_attempts"
-      ],
       "description": "Queue configures the job workers."
     },
     "Remote": {
@@ -404,23 +365,27 @@
       },
       "additionalProperties": false,
       "type": "object",
-      "required": [
-        "url"
-      ],
       "description": "Remote points the CLI at a remote instance when URL is set."
     },
     "Server": {
       "properties": {
         "listen": {
           "type": "string",
-          "description": "HTTP listen address."
+          "description": "HTTP listen address.",
+          "default": "127.0.0.1:7878"
         },
         "roles": {
           "items": {
             "type": "string"
           },
           "type": "array",
-          "description": "Roles the server runs: api, mcp, ui, worker."
+          "description": "Roles the server runs: api, mcp, ui, worker.",
+          "default": [
+            "api",
+            "mcp",
+            "ui",
+            "worker"
+          ]
         },
         "public_url": {
           "type": "string",
@@ -429,32 +394,34 @@
       },
       "additionalProperties": false,
       "type": "object",
-      "required": [
-        "listen",
-        "roles",
-        "public_url"
-      ],
       "description": "Server configures the HTTP listener and the roles it serves."
     },
     "Sync": {
       "properties": {
         "tombstone_retention": {
-          "type": "integer",
-          "description": "How long deletion tombstones stay in the change feed."
+          "oneOf": [
+            {
+              "type": "string",
+              "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|ms|s|m|h))+$"
+            },
+            {
+              "type": "integer"
+            }
+          ],
+          "description": "How long deletion tombstones stay in the change feed.",
+          "default": "2160h0m0s"
         }
       },
       "additionalProperties": false,
       "type": "object",
-      "required": [
-        "tombstone_retention"
-      ],
       "description": "Sync configures change-feed retention."
     },
     "Tenancy": {
       "properties": {
         "default_tenant": {
           "type": "string",
-          "description": "Tenant used when no tenant claim is mapped."
+          "description": "Tenant used when no tenant claim is mapped.",
+          "default": "default"
         },
         "require_claim": {
           "type": "boolean",
@@ -463,24 +430,18 @@
       },
       "additionalProperties": false,
       "type": "object",
-      "required": [
-        "default_tenant",
-        "require_claim"
-      ],
       "description": "Tenancy configures tenant derivation."
     },
     "UI": {
       "properties": {
         "session_key": {
           "type": "string",
-          "description": "Secret that signs UI session cookies."
+          "description": "Secret that signs UI session cookies.",
+          "default": "${ANY_RAG_UI_SESSION_KEY}"
         }
       },
       "additionalProperties": false,
       "type": "object",
-      "required": [
-        "session_key"
-      ],
       "description": "UI configures the web UI."
     }
   }

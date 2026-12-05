@@ -51,10 +51,10 @@ Load order: defaults, YAML file (`--config`, `ANY_RAG_CONFIG`, `./any-rag.yaml`,
 `config show` prints the effective configuration with these fields masked:
 
 - `database.url`: URL rebuilt from scheme and host
-- `remote.url`: URL rebuilt from scheme and host
-- `embedders.<name>.base_url`: URL rebuilt from scheme and host
 - `embedders.<name>.api_key`: `***` when set
+- `embedders.<name>.base_url`: URL rebuilt from scheme and host
 - `embedders.<name>.extra_body`: every leaf value `***`, keys kept
+- `remote.url`: URL rebuilt from scheme and host
 - `ui.session_key`: `***` when set
 
 URLs keep only scheme and host (IPv6 zone and port included, verbatim); anything that is not `scheme://host` is shown as `***`. Secrets embedded in a URL path are not detectable, so pass them through `${VAR}` fields instead.

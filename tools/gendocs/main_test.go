@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -84,12 +85,43 @@ func TestCommittedReferencesAreFresh(t *testing.T) {
 		rel, _ := filepath.Rel(out, p)
 		want := readFile(t, p)
 		got, rerr := os.ReadFile(filepath.Join(repoRoot, "docs", "reference", rel))
-		if rerr != nil || string(got) != want {
+		// A Windows checkout may convert line endings; content is what counts.
+		if rerr != nil || lf(string(got)) != lf(want) {
 			t.Errorf("docs/reference/%s is stale; run mise run docs:gen", rel)
 		}
 		return nil
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+func lf(s string) string { return strings.ReplaceAll(s, "\r\n", "\n") }
+
+func TestConfigSchemaHasNoRequiredKeysAndDescribesDurationsEnumsAndDefaults(t *testing.T) {
+	var schema struct {
+		Defs map[string]struct {
+			Required   []string                  `json:"required"`
+			Properties map[string]map[string]any `json:"properties"`
+		} `json:"$defs"`
+	}
+	if err := json.Unmarshal([]byte(readFile(t, filepath.Join(generated(t), "config.schema.json"))), &schema); err != nil {
+		t.Fatal(err)
+	}
+	for name, d := range schema.Defs {
+		if len(d.Required) != 0 {
+			t.Errorf("%s requires %v; partial YAML is valid", name, d.Required)
+		}
+	}
+	lease := schema.Defs["Queue"].Properties["lease"]
+	if _, ok := lease["oneOf"]; !ok || lease["default"] != "1m0s" {
+		t.Errorf("queue.lease schema = %v, want a duration oneOf with default 1m0s", lease)
+	}
+	driver := schema.Defs["Database"].Properties["driver"]
+	if enum, _ := driver["enum"].([]any); len(enum) != 2 || driver["default"] != "sqlite" {
+		t.Errorf("database.driver schema = %v", driver)
+	}
+	if _, ok := schema.Defs["Embedder"].Properties["kind"]["enum"]; !ok {
+		t.Error("embedders.kind has no enum")
 	}
 }
