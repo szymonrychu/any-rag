@@ -92,6 +92,28 @@ ui:
 	}
 }
 
+func TestLoadSessionKeyDefaultsToEnvVariable(t *testing.T) {
+	t.Setenv("ANY_RAG_UI_SESSION_KEY", "from-env")
+	cfg, _, err := config.Load(config.Options{Path: writeYAML(t, "log:\n  level: warn\n")})
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if cfg.UI.SessionKey != "from-env" {
+		t.Errorf("session_key = %q, want the ANY_RAG_UI_SESSION_KEY value", cfg.UI.SessionKey)
+	}
+}
+
+func TestLoadDecodeErrorDoesNotEchoValue(t *testing.T) {
+	t.Setenv("ANY_RAG_QUEUE__WORKERS", "SECRET")
+	_, _, err := config.Load(config.Options{Path: writeYAML(t, "log:\n  level: warn\n")})
+	if err == nil {
+		t.Fatal("want a decode error")
+	}
+	if strings.Contains(err.Error(), "SECRET") {
+		t.Errorf("error echoes the raw value: %v", err)
+	}
+}
+
 func TestLoadRejectsMissingExplicitFile(t *testing.T) {
 	if _, _, err := config.Load(config.Options{Path: filepath.Join(t.TempDir(), "nope.yaml")}); err == nil {
 		t.Fatal("want error for missing explicit config file")
@@ -221,16 +243,26 @@ func TestRedactURLMasksSecrets(t *testing.T) {
 		{"opaque userinfo and query", "postgres:u:p@h/db?x=s", "postgres:***@h/db?x=***"},
 		{"ipv6 host", "postgres://u:p@[::1]:5432/db?x=s", "postgres://***@[::1]:5432/db?x=***"},
 		{"empty password userinfo", "postgres://u:@h.example.com/db", "postgres://***@h.example.com/db"},
-		{"keyword dsn", "host=h.example.com user=u password=hunter2 dbname=d", "host=h.example.com user=u password=*** dbname=d"},
-		{"keyword dsn quoted", "host=h password='a b' sslpassword=x", "host=h password=*** sslpassword=***"},
-		{"keyword dsn passfile and sslkey", "host=h passfile=/p sslkey=/k user=u", "host=h passfile=*** sslkey=*** user=u"},
-		{"keyword dsn other keys kept", "host=h apikey=k1 user=u", "host=h apikey=k1 user=u"},
+		{"keyword dsn", "host=h.example.com user=u password=hunter2 dbname=d", "host=*** user=*** password=*** dbname=***"},
+		{"keyword dsn quoted", "host=h password='a b' sslpassword=x", "host=*** password=*** sslpassword=***"},
+		{"keyword dsn quoted first", "password='a b' host=h", "password=*** host=***"},
+		{"keyword dsn unterminated quote", "host=h password='a SECRET", "host=*** password=***"},
+		{"keyword dsn other keys masked", "host=h apikey=k1 user=u", "host=*** apikey=*** user=***"},
+		{"keyword dsn secret first", "host=h password=SECRET dbname=d", "host=*** password=*** dbname=***"},
+		{"schemeless relative query", "a.db?_key=SECRET", "a.db?_key=***"},
+		{"schemeless absolute query", "/data/a.db?_pragma_key=SECRET", "/data/a.db?_pragma_key=***"},
+		{"schemeless two params", "x.db?mode=rw&_key=SECRET", "x.db?mode=***&_key=***"},
+		{"scheme-relative userinfo", "//u:SECRET@h/db?x=y", "//***@h/db?x=***"},
+		{"schemeless host query", "postgres.example/db?password=SECRET", "postgres.example/db?password=***"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := config.Default()
 			cfg.Database.URL = tc.in
 			out := cfg.Redacted().String()
+			if strings.Contains(out, "SECRET") || strings.Contains(out, "hunter2") {
+				t.Errorf("leaks a secret:\n%s", out)
+			}
 			if !strings.Contains(out, "url: "+tc.want+"\n") && !strings.Contains(out, "url: '"+tc.want+"'") && !strings.Contains(out, "url: \""+tc.want+"\"") {
 				t.Errorf("want url %q in:\n%s", tc.want, out)
 			}

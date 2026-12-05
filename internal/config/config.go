@@ -157,6 +157,7 @@ func Default() Config {
 		Sync:     Sync{TombstoneRetention: 2160 * time.Hour},
 		Log:      Log{Level: "info", Format: "text"},
 		Auth:     Auth{Claims: Claims{Groups: "groups"}},
+		UI:       UI{SessionKey: "${" + envSessionKey + "}"},
 	}
 }
 
@@ -207,34 +208,32 @@ func maskValues(m map[string]any) map[string]any {
 	return out
 }
 
-// dsnSecretRe matches the secret-valued keys of a libpq keyword DSN; the list is
-// libpq's fixed vocabulary (password, passfile, sslpassword, sslkey).
-var dsnSecretRe = regexp.MustCompile(`(?i)((?:^|\s)(?:password|passfile|sslpassword|sslkey)\s*=\s*)('(?:[^'\\]|\\.)*'|\S+)`)
+// dsnPairRe matches one key=value pair of a libpq keyword DSN; a quoted value may
+// run unterminated to the end, so nothing after an opening quote survives.
+var dsnPairRe = regexp.MustCompile(`([A-Za-z_][A-Za-z0-9_]*\s*=\s*)('(?:[^'\\]|\\.)*(?:'|$)|\S*)`)
+
+// dsnStartRe recognises a keyword DSN: the value starts with key=value.
+var dsnStartRe = regexp.MustCompile(`^\s*[A-Za-z_][A-Za-z0-9_]*\s*=`)
 
 // queryTokenRe splits a query into pairs and their "&" or ";" separators.
 var queryTokenRe = regexp.MustCompile(`[^&;]+|[&;]`)
 
-// schemeRe matches a URL scheme prefix.
-var schemeRe = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.-]*:`)
-
-// redactURL masks structurally, not by key name: the whole userinfo (also inside
-// an opaque URL), every query value (keys kept) and the fragment. The path is
-// kept, so secrets must not be embedded in paths. A value without a scheme that
-// holds "=" is a keyword DSN and has its libpq secret keys masked. An
-// unparseable value is fully masked.
+// redactURL masks structurally, not by key name. A value starting with key=value
+// is a libpq keyword DSN and every value is masked. Anything else is parsed as a
+// URL (scheme-less, scheme-relative and opaque forms included): the whole
+// userinfo, every query value (keys kept) and the fragment are masked. The path
+// is kept, so secrets must not be embedded in paths. An unparseable value is
+// fully masked.
 func redactURL(raw string) string {
-	if !schemeRe.MatchString(raw) && strings.Contains(raw, "=") {
-		return dsnSecretRe.ReplaceAllString(raw, "${1}"+redacted)
+	if dsnStartRe.MatchString(raw) {
+		return dsnPairRe.ReplaceAllString(raw, "${1}"+redacted)
 	}
 	u, err := url.Parse(raw)
 	if err != nil {
 		return redacted
 	}
-	userinfo := ""
-	if u.User != nil {
-		u.User = url.User(redacted)
-		userinfo = u.User.String() + "@" // url escapes "*"; restore the plain mask below
-	}
+	hadUser := u.User != nil
+	u.User = nil
 	if i := strings.LastIndex(strings.SplitN(u.Opaque, "/", 2)[0], "@"); i >= 0 {
 		u.Opaque = redacted + u.Opaque[i:]
 	}
@@ -248,8 +247,12 @@ func redactURL(raw string) string {
 		return p
 	})
 	out := u.String()
-	if userinfo != "" {
-		out = strings.Replace(out, userinfo, redacted+"@", 1)
+	if hadUser {
+		i := strings.Index(out, "//")
+		if i < 0 {
+			return redacted
+		}
+		out = out[:i+2] + redacted + "@" + out[i+2:]
 	}
 	return out
 }

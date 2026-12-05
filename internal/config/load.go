@@ -47,7 +47,12 @@ var FlagKeys = map[string]string{
 // ignored because they are not config keys (never their values); the caller reports them.
 func Load(opts Options) (*Config, []string, error) {
 	k := koanf.New(".")
-	if err := k.Load(structs.Provider(Default(), "koanf"), nil); err != nil {
+	defaults, err := structs.Provider(Default(), "koanf").Read()
+	if err != nil {
+		return nil, nil, err
+	}
+	expandAll(defaults)
+	if err := k.Load(confmap.Provider(defaults, "."), nil); err != nil {
 		return nil, nil, err
 	}
 	sources, err := loadFile(k, opts.Path)
@@ -176,20 +181,20 @@ func strictScalars(_, to reflect.Type, data any) (any, error) {
 		case string:
 			n, err := strconv.ParseInt(v, 10, 64)
 			if err != nil {
-				return nil, fmt.Errorf("%q is not an integer", v)
+				return nil, errors.New("not an integer")
 			}
 			return n, nil
 		case float32, float64:
 			f := reflect.ValueOf(v).Float()
 			if f != math.Trunc(f) {
-				return nil, fmt.Errorf("%v is not an integer", v)
+				return nil, errors.New("not an integer")
 			}
 		}
 	case reflect.Bool:
 		if v, ok := data.(string); ok {
 			b, err := strconv.ParseBool(v)
 			if err != nil {
-				return nil, fmt.Errorf("%q is not a boolean", v)
+				return nil, errors.New("not a boolean")
 			}
 			return b, nil
 		}
@@ -197,12 +202,15 @@ func strictScalars(_, to reflect.Type, data any) (any, error) {
 	return data, nil
 }
 
+// varOpen opens a ${VAR} reference.
+const varOpen = "${"
+
 var varRe = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}`)
 
 // expand replaces ${VAR} and ${VAR:-default}; the default applies when VAR is unset or empty.
 func expand(s string) string {
 	return varRe.ReplaceAllStringFunc(s, func(m string) string {
-		name, def, _ := strings.Cut(m[2:len(m)-1], ":-")
+		name, def, _ := strings.Cut(m[len(varOpen):len(m)-1], ":-")
 		if v := os.Getenv(name); v != "" {
 			return v
 		}
