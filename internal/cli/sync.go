@@ -130,8 +130,8 @@ copies of documents earlier pulls from that remote (and remote subject) wrote
 that the feed no longer carries; local writes and other remotes' documents
 stay. --full therefore mirrors the remote: it also removes local copies the
 remote principal lost read access to, so run it with --dry-run first. It
-fails when a copy cannot be removed. A full push re-sends every document but cannot send deletes collected
-here. The token is remote.token (ANY_RAG_REMOTE__TOKEN) or the cached
+fails when a copy cannot be removed. A full push re-sends every document but
+cannot send deletes collected here. The token is remote.token (ANY_RAG_REMOTE__TOKEN) or the cached
 login; remote.token is sent only to remote.url when that is set.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) (err error) {

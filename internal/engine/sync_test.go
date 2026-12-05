@@ -325,9 +325,11 @@ func TestPullFullFailsWhenDocumentsCannotBeRemoved(t *testing.T) {
 		name      string
 		deleteErr error
 		wantErr   string
+		forbidden []string
+		kept      bool
 	}{
-		{"forbidden", rag.ErrForbidden, "1 "},
-		{"already gone", rag.ErrNotFound, ""},
+		{"forbidden", rag.ErrForbidden, "1 documents", []string{"cats.md"}, true},
+		{"already gone", rag.ErrNotFound, "", nil, false},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -354,14 +356,23 @@ func TestPullFullFailsWhenDocumentsCannotBeRemoved(t *testing.T) {
 			}
 			hook.deleteErr, req.Full = tc.deleteErr, true
 			rep, err := local.Pull(ctx, local.LocalPrincipal(), localRemote{remote}, req)
-			if tc.wantErr == "" {
-				if err != nil || len(rep.Removed) != 1 {
-					t.Fatalf("pull --full = %+v, %v; want cats.md removed and no error", rep, err)
-				}
-				return
+			switch {
+			case tc.wantErr == "" && err != nil:
+				t.Fatalf("pull --full err = %v, want none", err)
+			case tc.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tc.wantErr)):
+				t.Fatalf("pull --full err = %v, want one containing %q", err, tc.wantErr)
 			}
-			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
-				t.Fatalf("pull --full err = %v, want one naming %q documents that could not be removed", err, tc.wantErr)
+			if !slices.Equal(rep.Forbidden, tc.forbidden) {
+				t.Fatalf("Forbidden = %v, want %v", rep.Forbidden, tc.forbidden)
+			}
+			if !slices.Equal(rep.Removed, []string{"cats.md"}) && !tc.kept {
+				t.Fatalf("Removed = %v, want [cats.md]", rep.Removed)
+			}
+			if tc.kept && len(rep.Removed) != 0 {
+				t.Fatalf("Removed = %v, want none", rep.Removed)
+			}
+			if tc.kept && !strings.Contains(string(exportAll(t, local)), "cats.md") {
+				t.Fatal("the unremovable local cats.md is gone")
 			}
 		})
 	}
