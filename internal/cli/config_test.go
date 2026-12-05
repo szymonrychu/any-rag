@@ -118,9 +118,11 @@ func TestInvalidConfigSentinelExitsConfigCode(t *testing.T) {
 		"usage error wrapping it":  &cli.UsageError{Err: sentinel},
 		"config error of any kind": &cli.ConfigError{Err: errors.New("bad yaml")},
 	} {
-		if got := cli.ExitCode(err); got != cli.ExitConfig {
-			t.Errorf("%s: exit code = %d, want %d", name, got, cli.ExitConfig)
-		}
+		t.Run(name, func(t *testing.T) {
+			if got := cli.ExitCode(err); got != cli.ExitConfig {
+				t.Errorf("exit code = %d, want %d", got, cli.ExitConfig)
+			}
+		})
 	}
 }
 

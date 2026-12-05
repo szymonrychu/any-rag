@@ -136,6 +136,16 @@ type Store interface {
 	// DeleteCollection removes the collection with its documents and chunks;
 	// its change-feed entries are kept.
 	DeleteCollection(ctx context.Context, p rag.Principal, name string) error
+	// SetCollectionSpace rebinds the collection to another registered space
+	// and marks its live documents pending until they are embedded there.
+	SetCollectionSpace(ctx context.Context, p rag.Principal, name string, space rag.SpaceID) error
+	// MissingEmbeddings returns up to limit chunks, one per chunk hash, of the
+	// collection's live documents whose hash has no embedding in the
+	// collection's space (only ChunkHash, HeadingPath and Text are set).
+	MissingEmbeddings(ctx context.Context, p rag.Principal, collection string, limit int) ([]rag.Chunk, error)
+	// DocRefs maps document ids of the tenant to their collection and path.
+	// It does not join read groups: callers pass ids from read-filtered results.
+	DocRefs(ctx context.Context, p rag.Principal, ids []rag.DocumentID) (map[rag.DocumentID]rag.DocRef, error)
 
 	// PutDocument writes a new version with its chunks, groups and a change
 	// row in one transaction. The document starts pending and live again if it
