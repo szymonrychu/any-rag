@@ -49,13 +49,13 @@ type Embedder struct {
 func New(c config.Embedder, mgr *models.Manager, opts ...Option) (*Embedder, error) {
 	m, ok := mgr.Lookup(c.Model)
 	if !ok {
-		return nil, fmt.Errorf("local model %q is not in the catalog", c.Model)
+		return nil, fmt.Errorf("%w: local model %q is not in the catalog", config.ErrInvalid, c.Model)
 	}
 	if c.Revision != "" && c.Revision != m.Revision {
-		return nil, fmt.Errorf("local model %q is pinned to revision %s, config asks for %s", c.Model, m.Revision, c.Revision)
+		return nil, fmt.Errorf("%w: local model %q is pinned to revision %s, config asks for %s", config.ErrInvalid, c.Model, m.Revision, c.Revision)
 	}
 	if c.Dimensions != 0 && c.Dimensions != m.Dims {
-		return nil, fmt.Errorf("local model %q has %d dimensions, config dimensions is %d", c.Model, m.Dims, c.Dimensions)
+		return nil, fmt.Errorf("%w: local model %q has %d dimensions, config dimensions is %d", config.ErrInvalid, c.Model, m.Dims, c.Dimensions)
 	}
 	e := &Embedder{cfg: c, model: m, mgr: mgr, factory: newHugot}
 	for _, o := range opts {

@@ -6,6 +6,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/szymonrychu/any-rag/internal/config"
 	"github.com/szymonrychu/any-rag/internal/models"
 )
 
@@ -35,7 +36,7 @@ func ExitCode(err error) int {
 	switch {
 	case err == nil:
 		return 0
-	case errors.As(err, &ce):
+	case errors.As(err, &ce), errors.Is(err, config.ErrInvalid):
 		return ExitConfig
 	case errors.As(err, &ue):
 		return ExitUsage

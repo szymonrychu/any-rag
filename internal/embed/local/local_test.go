@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -160,8 +161,8 @@ func TestRejectsUnknownModelAndRevisionMismatch(t *testing.T) {
 	for name, mut := range cases {
 		c := config.Embedder{Kind: config.EmbedderKindLocal, Model: repo}
 		mut(&c)
-		if _, err := local.New(c, f.mgr, f.opts...); err == nil {
-			t.Errorf("%s: want error", name)
+		if _, err := local.New(c, f.mgr, f.opts...); !errors.Is(err, config.ErrInvalid) {
+			t.Errorf("%s: err = %v, want config.ErrInvalid", name, err)
 		}
 	}
 }
