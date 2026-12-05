@@ -208,6 +208,37 @@ func TestErrorsMapToStatuses(t *testing.T) {
 	}
 }
 
+func TestErrorBodiesDoNotLeakStoreDetail(t *testing.T) {
+	gate := make(chan struct{})
+	close(gate)
+	e := newEngine(t, gate)
+	u := newTestServer(t, e, api.Local(e.LocalPrincipal())).URL + "/api/v1"
+	code, body := do(t, "GET", u+"/collections/docs/documents/secret-name.md", "", nil)
+	wantStatus(t, code, body, http.StatusNotFound)
+	if strings.Contains(string(body), "secret-name") || strings.Contains(string(body), "docs") {
+		t.Fatalf("404 body leaks request or store detail: %s", body)
+	}
+	code, body = do(t, "GET", u+"/jobs/job-id-123", "", nil)
+	wantStatus(t, code, body, http.StatusNotFound)
+	if strings.Contains(string(body), "job-id-123") {
+		t.Fatalf("404 body leaks the job id: %s", body)
+	}
+}
+
+func TestReadyzFailsWhenStoreIsClosed(t *testing.T) {
+	gate := make(chan struct{})
+	close(gate)
+	e := newEngine(t, gate)
+	ts := newTestServer(t, e, api.Local(e.LocalPrincipal()))
+	code, body := do(t, "GET", ts.URL+"/readyz", "", nil)
+	wantStatus(t, code, body, http.StatusOK)
+	if err := e.Close(); err != nil {
+		t.Fatal(err)
+	}
+	code, body = do(t, "GET", ts.URL+"/readyz", "", nil)
+	wantStatus(t, code, body, http.StatusServiceUnavailable)
+}
+
 func TestUploadOverLimitIs413(t *testing.T) {
 	gate := make(chan struct{})
 	close(gate)
@@ -227,6 +258,7 @@ func TestCheckBind(t *testing.T) {
 	}{
 		{"127.0.0.1:7878", false, false, true},
 		{"[::1]:7878", false, false, true},
+		{"[::]:7878", false, false, false},
 		{"localhost:7878", false, false, true},
 		{"0.0.0.0:7878", false, false, false},
 		{":7878", false, false, false},

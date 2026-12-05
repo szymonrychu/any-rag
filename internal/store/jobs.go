@@ -198,7 +198,7 @@ func (j *Jobs) GetJob(ctx context.Context, p rag.Principal, id rag.JobID) (rag.J
 	err := j.db.QueryRowContext(ctx, j.q[jobGet], p.TenantID, id).Scan(&out.ID, &out.Kind, &out.Status, &out.Attempts,
 		&out.LastError, timeScan{&out.CreatedAt}, timeScan{&out.UpdatedAt})
 	if errors.Is(err, sql.ErrNoRows) {
-		return rag.Job{}, fmt.Errorf("job %s: %w", id, ErrNotFound)
+		return rag.Job{}, fmt.Errorf("job %s: %w", id, rag.ErrNotFound)
 	}
 	return out, err
 }

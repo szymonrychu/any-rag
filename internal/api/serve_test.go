@@ -4,6 +4,8 @@ import (
 	"context"
 	"net"
 	"net/http"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -18,19 +20,35 @@ type blockingService struct {
 	release chan struct{}
 }
 
+func (blockingService) Ready(context.Context) error { return nil }
+
 func (b blockingService) Search(context.Context, rag.Principal, rag.SearchRequest) ([]rag.SearchHit, error) {
 	close(b.started)
 	<-b.release
 	return nil, nil
 }
 
-func TestGracefulShutdownFinishesInFlightRequestsAndFailsReadiness(t *testing.T) {
+// closeSignalListener reports when Close is called: http.Server.Shutdown
+// closes the listener first, so it marks the start of the shutdown.
+type closeSignalListener struct {
+	net.Listener
+	once   sync.Once
+	closed chan struct{}
+}
+
+func (l *closeSignalListener) Close() error {
+	l.once.Do(func() { close(l.closed) })
+	return l.Listener.Close()
+}
+
+func TestGracefulShutdownFinishesInFlightRequests(t *testing.T) {
 	svc := blockingService{started: make(chan struct{}), release: make(chan struct{})}
 	srv := api.New(api.Options{Service: svc, Auth: api.Local(rag.Principal{}), Grace: 10 * time.Second})
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	inner, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
+	ln := &closeSignalListener{Listener: inner, closed: make(chan struct{})}
 	ctx, cancel := context.WithCancel(context.Background())
 	served := make(chan error, 1)
 	go func() { served <- srv.Serve(ctx, ln) }()
@@ -45,15 +63,16 @@ func TestGracefulShutdownFinishesInFlightRequestsAndFailsReadiness(t *testing.T)
 	}
 	inflight := make(chan result, 1)
 	go func() {
-		code, body := do(t, "POST", base+"/api/v1/search", "application/json", stringsReader(`{"query":"q"}`))
+		code, body := do(t, "POST", base+"/api/v1/search", "application/json", strings.NewReader(`{"query":"q"}`))
 		inflight <- result{code, body}
 	}()
 	<-svc.started
 	cancel()
+	<-ln.closed // shutdown has begun; the in-flight request still holds Serve open
 	select {
 	case err := <-served:
 		t.Fatalf("Serve returned %v while a request was in flight", err)
-	case <-time.After(100 * time.Millisecond):
+	default:
 	}
 	close(svc.release)
 	if r := <-inflight; r.code != http.StatusOK {
@@ -61,9 +80,5 @@ func TestGracefulShutdownFinishesInFlightRequestsAndFailsReadiness(t *testing.T)
 	}
 	if err := <-served; err != nil {
 		t.Fatalf("Serve = %v, want nil after a clean shutdown", err)
-	}
-	if c, err := net.DialTimeout("tcp", ln.Addr().String(), time.Second); err == nil {
-		_ = c.Close()
-		t.Fatal("listener still accepting after shutdown")
 	}
 }

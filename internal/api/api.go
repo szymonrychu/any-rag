@@ -64,12 +64,11 @@ func New(o Options) *Server {
 		o.Log = slog.Default()
 	}
 	s := &Server{o: o, mux: http.NewServeMux()}
-	s.mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, http.StatusOK, status{"ok"}) })
-	s.mux.HandleFunc("GET /readyz", s.readyz)
-	if o.Service != nil {
-		for _, rt := range s.routes() {
-			s.mux.HandleFunc(rt.pattern, s.handle(rt.h))
+	for _, rt := range s.routes() {
+		if rt.needsService && o.Service == nil {
+			continue
 		}
+		s.mux.HandleFunc(rt.pattern, rt.h)
 	}
 	return s
 }
@@ -81,10 +80,21 @@ type status struct {
 	Status string `json:"status"`
 }
 
-func (s *Server) readyz(w http.ResponseWriter, _ *http.Request) {
+func (s *Server) healthz(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, status{"ok"})
+}
+
+func (s *Server) readyz(w http.ResponseWriter, r *http.Request) {
 	if s.draining.Load() {
 		writeJSON(w, http.StatusServiceUnavailable, status{"shutting down"})
 		return
+	}
+	if s.o.Service != nil {
+		if err := s.o.Service.Ready(r.Context()); err != nil {
+			s.o.Log.Error("readiness check failed", "error", err)
+			writeJSON(w, http.StatusServiceUnavailable, status{"store unavailable"})
+			return
+		}
 	}
 	writeJSON(w, http.StatusOK, status{"ready"})
 }

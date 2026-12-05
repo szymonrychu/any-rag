@@ -22,5 +22,5 @@ func CheckBind(listen string, authConfigured, insecure bool) error {
 	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
 		return nil
 	}
-	return fmt.Errorf("server.listen %q is not a loopback address and auth.oidc.issuer is not set: configure OIDC or pass --insecure", listen)
+	return fmt.Errorf("server.listen %q is not a loopback address and authentication is not configured: pass --insecure to serve everyone as the local principal", listen)
 }

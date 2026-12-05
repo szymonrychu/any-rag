@@ -131,7 +131,7 @@ func RunQueue(t *testing.T, open Opener) {
 		if x, y := enqueue(t, f.s, f.a, "", 1, 0), enqueue(t, f.s, f.a, "", 1, 0); x == y {
 			t.Fatal("jobs without a dedup key were coalesced")
 		}
-		if _, err := f.s.GetJob(ctx, f.b, first); !errors.Is(err, store.ErrNotFound) {
+		if _, err := f.s.GetJob(ctx, f.b, first); !errors.Is(err, rag.ErrNotFound) {
 			t.Fatalf("other tenant GetJob: %v, want ErrNotFound", err)
 		}
 		js, err := f.s.ClaimJobs(ctx, "w", time.Minute, 10)

@@ -50,9 +50,9 @@ func checkWrite(ctx context.Context, q queryer, p rag.Principal, id rag.Document
 	case w:
 		return nil
 	case r:
-		return fmt.Errorf("document %s: %w", id, store.ErrForbidden)
+		return fmt.Errorf("document %s: %w", id, rag.ErrForbidden)
 	}
-	return fmt.Errorf("document %s: %w", id, store.ErrNotFound)
+	return fmt.Errorf("document %s: %w", id, rag.ErrNotFound)
 }
 
 func insertGroups(ctx context.Context, tx *sql.Tx, p rag.Principal, id rag.DocumentID, read, write []string) error {
@@ -136,7 +136,7 @@ func (s *Store) PutDocument(ctx context.Context, p rag.Principal, w store.Docume
 		found, err := lookupDoc(ctx, tx, p, col, w.Ref)
 		id, version := found.ID, found.Version
 		switch {
-		case errors.Is(err, store.ErrNotFound):
+		case errors.Is(err, rag.ErrNotFound):
 			u, err := uuid.NewV7()
 			if err != nil {
 				return err
@@ -187,14 +187,14 @@ func (s *Store) PutDocument(ctx context.Context, p rag.Principal, w store.Docume
 	return doc, err
 }
 
-// lookupDoc finds the document row by path; store.ErrNotFound when absent.
+// lookupDoc finds the document row by path; rag.ErrNotFound when absent.
 func lookupDoc(ctx context.Context, q queryer, p rag.Principal, col rag.CollectionID, ref rag.DocRef) (store.DocRow, error) {
 	var d store.DocRow
 	err := q.QueryRowContext(ctx,
 		"SELECT id, version, deleted_at IS NOT NULL FROM documents WHERE tenant_id = ? AND collection_id = ? AND path = ?",
 		p.TenantID, col, ref.Path).Scan(&d.ID, &d.Version, &d.Deleted)
 	if errors.Is(err, sql.ErrNoRows) {
-		return store.DocRow{}, fmt.Errorf("document %s/%s: %w", ref.Collection, ref.Path, store.ErrNotFound)
+		return store.DocRow{}, fmt.Errorf("document %s/%s: %w", ref.Collection, ref.Path, rag.ErrNotFound)
 	}
 	return d, err
 }
@@ -233,7 +233,7 @@ func loadDocument(ctx context.Context, q queryer, p rag.Principal, ref rag.DocRe
 		WHERE d.tenant_id = ? AND c.name = ? AND d.path = ? AND `+readACL(4), args...).
 		Scan(&d.ID, &d.ContentHash, &d.ParentHash, &d.Version, &d.OriginInstanceID, &d.SizeBytes, &fm, &d.Status, &d.Deleted, &updated)
 	if errors.Is(err, sql.ErrNoRows) {
-		return rag.Document{}, fmt.Errorf("document %s/%s: %w", ref.Collection, ref.Path, store.ErrNotFound)
+		return rag.Document{}, fmt.Errorf("document %s/%s: %w", ref.Collection, ref.Path, rag.ErrNotFound)
 	}
 	if err != nil {
 		return rag.Document{}, err
@@ -282,7 +282,7 @@ func (s *Store) DeleteDocument(ctx context.Context, p rag.Principal, ref rag.Doc
 			return err
 		}
 		if found.Deleted {
-			return fmt.Errorf("document %s/%s: %w", ref.Collection, ref.Path, store.ErrNotFound)
+			return fmt.Errorf("document %s/%s: %w", ref.Collection, ref.Path, rag.ErrNotFound)
 		}
 		if err := checkWrite(ctx, tx, p, found.ID); err != nil {
 			return err
@@ -319,7 +319,7 @@ func (s *Store) GetChunk(ctx context.Context, p rag.Principal, id rag.ChunkID) (
 		AND EXISTS (SELECT 1 FROM documents d WHERE d.tenant_id = chunks.tenant_id AND d.id = chunks.document_id AND `+readACL(3)+")",
 		args...))
 	if errors.Is(err, sql.ErrNoRows) {
-		return rag.Chunk{}, fmt.Errorf("chunk %s: %w", id, store.ErrNotFound)
+		return rag.Chunk{}, fmt.Errorf("chunk %s: %w", id, rag.ErrNotFound)
 	}
 	return c, err
 }

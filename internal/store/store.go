@@ -15,14 +15,6 @@ import (
 	"github.com/szymonrychu/any-rag/internal/rag"
 )
 
-// Errors every implementation returns, matched with errors.Is.
-var (
-	ErrNotFound = rag.ErrNotFound
-	ErrExists   = rag.ErrExists
-	// ErrForbidden: the principal can read the document but holds none of its write groups.
-	ErrForbidden = rag.ErrForbidden
-)
-
 // GroupsJSON encodes the principal's groups for the SQL read-group join.
 func GroupsJSON(p rag.Principal) (string, error) {
 	b, err := json.Marshal(append([]string{}, p.Groups...))

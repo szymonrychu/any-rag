@@ -3,9 +3,9 @@ package cli_test
 import (
 	"context"
 	"io"
+	"net"
 	"net/http"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -18,9 +18,30 @@ import (
 )
 
 func TestServeRefusesNonLoopbackWithoutAuth(t *testing.T) {
-	_, err := runCLI(t, "serve", "--listen", "0.0.0.0:0", "--config", cfgFile(t, "log:\n  level: info\n"))
-	if got := cli.ExitCode(err); got != cli.ExitConfig {
-		t.Fatalf("exit code = %d (err %v), want %d", got, err, cli.ExitConfig)
+	for _, listen := range []string{"0.0.0.0:0", ":0", "[::]:0"} {
+		t.Run(listen, func(t *testing.T) {
+			_, err := runCLI(t, "serve", "--listen", listen, "--config", cfgFile(t, "log:\n  level: info\n"))
+			if got := cli.ExitCode(err); got != cli.ExitConfig {
+				t.Fatalf("exit code = %d (err %v), want %d", got, err, cli.ExitConfig)
+			}
+		})
+	}
+}
+
+// An issuer must not unlock a public bind while no OIDC verification exists:
+// serve would still authenticate everyone as the local principal.
+func TestServeRefusesIssuerUntilOIDCIsWired(t *testing.T) {
+	for _, listen := range []string{"0.0.0.0:0", "127.0.0.1:0"} {
+		t.Run(listen, func(t *testing.T) {
+			cfg := "auth:\n  oidc:\n    issuer: https://issuer.example.com\n"
+			_, err := runCLI(t, "serve", "--listen", listen, "--config", cfgFile(t, cfg))
+			if got := cli.ExitCode(err); got != cli.ExitConfig {
+				t.Fatalf("exit code = %d (err %v), want %d", got, err, cli.ExitConfig)
+			}
+			if err == nil || !strings.Contains(err.Error(), "not available") {
+				t.Fatalf("error %v does not say OIDC verification is not available", err)
+			}
+		})
 	}
 }
 
@@ -62,7 +83,8 @@ func (constEmbedder) EmbedDocuments(_ context.Context, ts []string) ([][]float32
 // shuts the command down cleanly.
 func TestServeRunsAPIAndWorkerAndStopsOnCancel(t *testing.T) {
 	var logs syncBuf
-	root := cli.NewRootCmd(cli.WithEngineOptions(engine.WithLocalFactory(func(config.Embedder) (embed.Embedder, error) {
+	listening := make(chan net.Addr, 1)
+	root := cli.NewRootCmd(cli.WithOnListen(func(a net.Addr) { listening <- a }), cli.WithEngineOptions(engine.WithLocalFactory(func(config.Embedder) (embed.Embedder, error) {
 		return constEmbedder{}, nil
 	})))
 	root.SetErr(&logs)
@@ -75,14 +97,14 @@ func TestServeRunsAPIAndWorkerAndStopsOnCancel(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- root.ExecuteContext(ctx) }()
 
-	re := regexp.MustCompile(`addr=(\S+)`)
 	var base string
-	for deadline := time.Now().Add(30 * time.Second); base == ""; time.Sleep(10 * time.Millisecond) {
-		if m := re.FindStringSubmatch(logs.String()); m != nil {
-			base = "http://" + m[1]
-		} else if time.Now().After(deadline) {
-			t.Fatalf("serve never logged its address: %s", logs.String())
-		}
+	select {
+	case a := <-listening:
+		base = "http://" + a.String()
+	case err := <-done:
+		t.Fatalf("serve returned %v before listening: %s", err, logs.String())
+	case <-time.After(30 * time.Second):
+		t.Fatalf("serve never listened: %s", logs.String())
 	}
 	resp, err := http.Post(base+"/api/v1/collections/docs/documents?path=a.md", "text/markdown", strings.NewReader("# A\n\nhello world\n"))
 	if err != nil {

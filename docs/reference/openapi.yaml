@@ -4,82 +4,85 @@ info:
   version: v1
   description: >-
     Hand-maintained; internal/api tests check that it documents exactly the routes
-    the server registers. Errors are JSON objects with an "error" string.
+    the server registers and validate real requests and responses against it. Errors are JSON objects with an "error" string.
 paths:
   /healthz:
     get:
       summary: Liveness
-      responses: {"200": {description: Process is up}}
+      responses: {"200": {description: Process is up, content: {application/json: {schema: {$ref: "#/components/schemas/Status"}}}}}
   /readyz:
     get:
-      summary: Readiness; 503 while shutting down
-      responses: {"200": {description: Ready}, "503": {description: Shutting down}}
+      summary: Readiness; 503 while shutting down or when the store is unreachable
+      responses: {"200": {description: Ready, content: {application/json: {schema: {$ref: "#/components/schemas/Status"}}}}, "503": {description: Shutting down or the store is unreachable, content: {application/json: {schema: {$ref: "#/components/schemas/Status"}}}}}
   /api/v1/collections:
     get:
       summary: List collections of the caller's tenant
-      responses: {"200": {description: Array of collections}, "401": {description: Unauthenticated}}
+      responses: {"200": {description: Array of collections, content: {application/json: {schema: {type: array, items: {$ref: "#/components/schemas/Collection"}}}}}, "401": {$ref: "#/components/responses/E401"}}
     post:
       summary: Create a collection (admins)
       requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/CollectionSpec"}}}}
-      responses: {"201": {description: Created}, "400": {description: Invalid body}, "401": {description: Unauthenticated}, "403": {description: Forbidden}, "409": {description: Exists}}
+      responses: {"201": {description: Created, content: {application/json: {schema: {$ref: "#/components/schemas/Collection"}}}}, "400": {$ref: "#/components/responses/E400"}, "401": {$ref: "#/components/responses/E401"}, "403": {$ref: "#/components/responses/E403"}, "409": {$ref: "#/components/responses/E409"}}
   /api/v1/collections/{c}:
     parameters: [{name: c, in: path, required: true, schema: {type: string}}]
     delete:
       summary: Delete a collection (admins)
-      responses: {"204": {description: Deleted}, "401": {description: Unauthenticated}, "403": {description: Forbidden}, "404": {description: Not found}}
+      responses: {"204": {description: Deleted}, "401": {$ref: "#/components/responses/E401"}, "403": {$ref: "#/components/responses/E403"}, "404": {$ref: "#/components/responses/E404"}}
   /api/v1/collections/{c}/documents:
     parameters: [{name: c, in: path, required: true, schema: {type: string}}]
     post:
       summary: Upload Markdown, a single body (path query parameter) or multipart/form-data with one file part per document
       parameters: [{name: path, in: query, schema: {type: string}}]
-      responses: {"202": {description: Accepted; job ids of the queued embedding}, "400": {description: Invalid request}, "401": {description: Unauthenticated}, "403": {description: Forbidden}, "404": {description: Not found}, "413": {description: Too large}}
+      requestBody: {required: true, content: {text/markdown: {schema: {type: string}}, multipart/form-data: {schema: {type: object, properties: {file: {type: string, format: binary}}}}}}
+      responses: {"202": {description: Accepted; job ids of the queued embedding, content: {application/json: {schema: {$ref: "#/components/schemas/IngestResult"}}}}, "400": {$ref: "#/components/responses/E400"}, "401": {$ref: "#/components/responses/E401"}, "403": {$ref: "#/components/responses/E403"}, "404": {$ref: "#/components/responses/E404"}, "413": {$ref: "#/components/responses/E413"}}
   /api/v1/collections/{c}/documents/{path}:
     parameters: [{name: c, in: path, required: true, schema: {type: string}}, {name: path, in: path, required: true, schema: {type: string}}]
     get:
       summary: Document metadata
-      responses: {"200": {description: Document}, "401": {description: Unauthenticated}, "404": {description: Not found}}
+      responses: {"200": {description: Document, content: {application/json: {schema: {$ref: "#/components/schemas/Document"}}}}, "401": {$ref: "#/components/responses/E401"}, "404": {$ref: "#/components/responses/E404"}}
     delete:
       summary: Delete a document
-      responses: {"204": {description: Deleted}, "401": {description: Unauthenticated}, "403": {description: Forbidden}, "404": {description: Not found}}
+      responses: {"204": {description: Deleted}, "401": {$ref: "#/components/responses/E401"}, "403": {$ref: "#/components/responses/E403"}, "404": {$ref: "#/components/responses/E404"}}
   /api/v1/chunks/{id}:
     parameters: [{name: id, in: path, required: true, schema: {type: string}}]
     get:
       summary: One chunk
-      responses: {"200": {description: Chunk}, "401": {description: Unauthenticated}, "404": {description: Not found}}
+      responses: {"200": {description: Chunk, content: {application/json: {schema: {$ref: "#/components/schemas/Chunk"}}}}, "401": {$ref: "#/components/responses/E401"}, "404": {$ref: "#/components/responses/E404"}}
   /api/v1/search:
     post:
       summary: Hybrid, vector or lexical search
       requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/SearchRequest"}}}}
-      responses: {"200": {description: Ranked hits}, "400": {description: Invalid body}, "401": {description: Unauthenticated}, "404": {description: Unknown collection}}
+      responses: {"200": {description: Ranked hits, content: {application/json: {schema: {type: array, items: {$ref: "#/components/schemas/SearchHit"}}}}}, "400": {$ref: "#/components/responses/E400"}, "401": {$ref: "#/components/responses/E401"}, "404": {$ref: "#/components/responses/E404"}}
   /api/v1/jobs:
     get:
       summary: List jobs
       parameters: [{name: status, in: query, schema: {type: string}}, {name: kind, in: query, schema: {type: string}}, {name: limit, in: query, schema: {type: integer, minimum: 1}}]
-      responses: {"200": {description: Array of jobs}, "400": {description: Invalid parameter}, "401": {description: Unauthenticated}, "501": {description: Not implemented}}
+      responses: {"200": {description: Array of jobs, content: {application/json: {schema: {type: array, items: {$ref: "#/components/schemas/Job"}}}}}, "400": {$ref: "#/components/responses/E400"}, "401": {$ref: "#/components/responses/E401"}, "501": {$ref: "#/components/responses/E501"}}
   /api/v1/jobs/{id}:
     parameters: [{name: id, in: path, required: true, schema: {type: string}}]
     get:
       summary: One job
-      responses: {"200": {description: Job}, "401": {description: Unauthenticated}, "404": {description: Not found}}
+      responses: {"200": {description: Job, content: {application/json: {schema: {$ref: "#/components/schemas/Job"}}}}, "401": {$ref: "#/components/responses/E401"}, "404": {$ref: "#/components/responses/E404"}}
   /api/v1/sync/changes:
     get:
       summary: Change feed as NDJSON
-      parameters: [{name: collection, in: query, required: true, schema: {type: string}}, {name: after, in: query, schema: {type: integer}}, {name: limit, in: query, schema: {type: integer}}]
-      responses: {"200": {description: NDJSON records}, "400": {description: Invalid parameter}, "401": {description: Unauthenticated}, "501": {description: Not implemented}}
+      parameters: [{name: collection, in: query, required: true, schema: {type: string}}, {name: after, in: query, schema: {type: integer, minimum: 0}}, {name: limit, in: query, schema: {type: integer, minimum: 1}}]
+      responses: {"200": {description: NDJSON records, content: {application/x-ndjson: {schema: {type: string}}}}, "400": {$ref: "#/components/responses/E400"}, "401": {$ref: "#/components/responses/E401"}, "501": {$ref: "#/components/responses/E501"}}
   /api/v1/sync/apply:
     post:
       summary: Apply NDJSON records
       parameters: [{name: collection, in: query, required: true, schema: {type: string}}, {name: dry_run, in: query, schema: {type: boolean}}]
-      responses: {"200": {description: Apply report}, "400": {description: Invalid parameter}, "401": {description: Unauthenticated}, "501": {description: Not implemented}}
+      requestBody: {required: true, content: {application/x-ndjson: {schema: {type: string}}}}
+      responses: {"200": {description: Apply report, content: {application/json: {schema: {$ref: "#/components/schemas/ApplyReport"}}}}, "400": {$ref: "#/components/responses/E400"}, "401": {$ref: "#/components/responses/E401"}, "501": {$ref: "#/components/responses/E501"}}
   /api/v1/whoami:
     get:
       summary: The caller's principal
-      responses: {"200": {description: Principal}, "401": {description: Unauthenticated}}
+      responses: {"200": {description: Principal, content: {application/json: {schema: {$ref: "#/components/schemas/Principal"}}}}, "401": {$ref: "#/components/responses/E401"}}
 components:
   schemas:
     CollectionSpec:
       type: object
       required: [name, embedder]
+      additionalProperties: false
       properties: {name: {type: string}, embedder: {type: string}, fts_language: {type: string}}
     SearchRequest:
       type: object
@@ -89,3 +92,88 @@ components:
         collections: {type: array, items: {type: string}}
         limit: {type: integer}
         mode: {enum: [hybrid, vector, lexical]}
+      additionalProperties: false
+    Status:
+      type: object
+      required: [status]
+      additionalProperties: false
+      properties: {status: {type: string}}
+    Error:
+      type: object
+      required: [error]
+      additionalProperties: false
+      properties: {error: {type: string}}
+    Collection:
+      type: object
+      required: [id, name, space_id, fts_language, created_at]
+      additionalProperties: false
+      properties: {id: {type: string}, name: {type: string}, space_id: {type: integer}, fts_language: {type: string}, created_at: {type: string, format: date-time}}
+    Document:
+      type: object
+      required: [id, collection, path, content_hash, version, origin_instance_id, size_bytes, status, deleted, updated_at]
+      additionalProperties: false
+      properties:
+        id: {type: string}
+        collection: {type: string}
+        path: {type: string}
+        content_hash: {type: string}
+        parent_hash: {type: string}
+        version: {type: integer}
+        origin_instance_id: {type: string}
+        size_bytes: {type: integer}
+        front_matter: {type: object}
+        read_groups: {type: array, items: {type: string}}
+        write_groups: {type: array, items: {type: string}}
+        status: {type: string}
+        deleted: {type: boolean}
+        updated_at: {type: string, format: date-time}
+    Chunk:
+      type: object
+      required: [id, document_id, ordinal, kind, chunk_hash, heading_path, text, start_line, end_line, start_byte, end_byte]
+      additionalProperties: false
+      properties:
+        id: {type: string}
+        document_id: {type: string}
+        ordinal: {type: integer}
+        kind: {type: string}
+        chunk_hash: {type: string}
+        heading_path: {type: string}
+        text: {type: string}
+        start_line: {type: integer}
+        end_line: {type: integer}
+        start_byte: {type: integer}
+        end_byte: {type: integer}
+        lang: {type: string}
+    SearchHit:
+      type: object
+      required: [chunk, collection, path, score, snippet]
+      additionalProperties: false
+      properties: {chunk: {$ref: "#/components/schemas/Chunk"}, collection: {type: string}, path: {type: string}, score: {type: number}, snippet: {type: string}}
+    IngestResult:
+      type: object
+      required: [job_ids]
+      additionalProperties: false
+      properties: {job_ids: {type: array, items: {type: string}}}
+    Job:
+      type: object
+      required: [id, kind, status, attempts, created_at, updated_at]
+      additionalProperties: false
+      properties: {id: {type: string}, kind: {type: string}, status: {type: string}, attempts: {type: integer}, last_error: {type: string}, created_at: {type: string, format: date-time}, updated_at: {type: string, format: date-time}}
+    ApplyReport:
+      type: object
+      required: [applied, skipped]
+      additionalProperties: false
+      properties: {applied: {type: integer}, skipped: {type: integer}, conflicts: {type: array, items: {type: string}}}
+    Principal:
+      type: object
+      required: [subject, tenant_id, groups, admin]
+      additionalProperties: false
+      properties: {subject: {type: string}, tenant_id: {type: string}, groups: {type: array, items: {type: string}}, admin: {type: boolean}}
+  responses:
+    E400: {description: Invalid request, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+    E401: {description: Unauthenticated, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+    E403: {description: Forbidden, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+    E404: {description: Not found, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+    E409: {description: Already exists, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+    E413: {description: Request body too large, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+    E501: {description: Not implemented, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}

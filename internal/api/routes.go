@@ -15,40 +15,47 @@ import (
 )
 
 type route struct {
-	pattern string // "METHOD /path" as registered on the mux
-	h       func(s *Server, p rag.Principal, w http.ResponseWriter, r *http.Request) error
+	pattern      string // "METHOD /path" as registered on the mux
+	h            http.HandlerFunc
+	needsService bool // registered only when the server has a Service
 }
 
-// Routes lists the registered API routes ("METHOD /path"), health included;
-// the OpenAPI contract test walks it.
+// Routes lists the registered routes ("METHOD /path"), health included; the
+// OpenAPI contract test walks it.
 func Routes() []string {
-	out := []string{"GET /healthz", "GET /readyz"}
+	var out []string
 	for _, rt := range (&Server{}).routes() {
 		out = append(out, rt.pattern)
 	}
 	return out
 }
 
+type apiHandler func(s *Server, p rag.Principal, w http.ResponseWriter, r *http.Request) error
+
+// routes is the single list of routes: health, readiness and the /api/v1 set.
 func (s *Server) routes() []route {
+	api := func(pattern string, h apiHandler) route { return route{pattern, s.handle(h), true} }
 	return []route{
-		{"GET /api/v1/collections", (*Server).listCollections},
-		{"POST /api/v1/collections", (*Server).createCollection},
-		{"DELETE /api/v1/collections/{c}", (*Server).deleteCollection},
-		{"POST /api/v1/collections/{c}/documents", (*Server).upload},
-		{"GET /api/v1/collections/{c}/documents/{path...}", (*Server).getDocument},
-		{"DELETE /api/v1/collections/{c}/documents/{path...}", (*Server).deleteDocument},
-		{"GET /api/v1/chunks/{id}", (*Server).getChunk},
-		{"POST /api/v1/search", (*Server).search},
-		{"GET /api/v1/jobs", (*Server).listJobs},
-		{"GET /api/v1/jobs/{id}", (*Server).getJob},
-		{"GET /api/v1/sync/changes", (*Server).changes},
-		{"POST /api/v1/sync/apply", (*Server).apply},
-		{"GET /api/v1/whoami", (*Server).whoami},
+		{"GET /healthz", s.healthz, false},
+		{"GET /readyz", s.readyz, false},
+		api("GET /api/v1/collections", (*Server).listCollections),
+		api("POST /api/v1/collections", (*Server).createCollection),
+		api("DELETE /api/v1/collections/{c}", (*Server).deleteCollection),
+		api("POST /api/v1/collections/{c}/documents", (*Server).upload),
+		api("GET /api/v1/collections/{c}/documents/{path...}", (*Server).getDocument),
+		api("DELETE /api/v1/collections/{c}/documents/{path...}", (*Server).deleteDocument),
+		api("GET /api/v1/chunks/{id}", (*Server).getChunk),
+		api("POST /api/v1/search", (*Server).search),
+		api("GET /api/v1/jobs", (*Server).listJobs),
+		api("GET /api/v1/jobs/{id}", (*Server).getJob),
+		api("GET /api/v1/sync/changes", (*Server).changes),
+		api("POST /api/v1/sync/apply", (*Server).apply),
+		api("GET /api/v1/whoami", (*Server).whoami),
 	}
 }
 
 // handle authenticates, runs h and maps its error to a status.
-func (s *Server) handle(h func(*Server, rag.Principal, http.ResponseWriter, *http.Request) error) http.HandlerFunc {
+func (s *Server) handle(h apiHandler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		p, err := s.o.Auth(r)
 		if err == nil {
@@ -65,32 +72,47 @@ type badRequest struct{ msg string }
 
 func (e badRequest) Error() string { return e.msg }
 
+// fail maps err to a status and a JSON error body. Statuses other than 400
+// carry a fixed message: store and engine errors wrap ids, paths and SQL text
+// that must not reach clients, so the detail is only logged. A 400 echoes the
+// message of our own input validation (badRequest).
 func (s *Server) fail(w http.ResponseWriter, err error) {
 	var br badRequest
 	var tooBig *http.MaxBytesError
-	code := http.StatusInternalServerError
+	var code int
+	var msg string
 	switch {
 	case errors.Is(err, ErrUnauthenticated):
-		code = http.StatusUnauthorized
+		code, msg = http.StatusUnauthorized, "unauthenticated"
 	case errors.Is(err, rag.ErrForbidden):
-		code = http.StatusForbidden
+		code, msg = http.StatusForbidden, "forbidden"
 	case errors.Is(err, rag.ErrNotFound):
-		code = http.StatusNotFound
+		code, msg = http.StatusNotFound, "not found"
 	case errors.Is(err, rag.ErrExists):
-		code = http.StatusConflict
+		code, msg = http.StatusConflict, "already exists"
 	case errors.Is(err, rag.ErrNotImplemented):
-		code = http.StatusNotImplemented
+		code, msg = http.StatusNotImplemented, "not implemented"
 	case errors.As(err, &tooBig):
-		code = http.StatusRequestEntityTooLarge
+		code, msg = http.StatusRequestEntityTooLarge, "request body too large"
 	case errors.As(err, &br):
-		code = http.StatusBadRequest
+		code, msg = http.StatusBadRequest, br.msg
+	default:
+		code, msg = http.StatusInternalServerError, "internal error"
 	}
-	msg := err.Error()
 	if code == http.StatusInternalServerError {
 		s.o.Log.Error("request failed", "error", err)
-		msg = "internal error"
+	} else {
+		s.o.Log.Info("request rejected", "status", code, "error", err)
 	}
 	writeJSON(w, code, map[string]string{"error": msg})
+}
+
+// nonNil turns a nil slice into an empty one so it encodes as [] not null.
+func nonNil[T any](s []T) []T {
+	if s == nil {
+		return []T{}
+	}
+	return s
 }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {
@@ -117,10 +139,7 @@ func (s *Server) listCollections(p rag.Principal, w http.ResponseWriter, r *http
 	if err != nil {
 		return err
 	}
-	if cols == nil {
-		cols = []rag.Collection{}
-	}
-	writeJSON(w, http.StatusOK, cols)
+	writeJSON(w, http.StatusOK, nonNil(cols))
 	return nil
 }
 
@@ -194,9 +213,7 @@ func (s *Server) upload(p rag.Principal, w http.ResponseWriter, r *http.Request)
 	if err != nil {
 		return err
 	}
-	if res.JobIDs == nil {
-		res.JobIDs = []rag.JobID{}
-	}
+	res.JobIDs = nonNil(res.JobIDs)
 	writeJSON(w, http.StatusAccepted, res)
 	return nil
 }
@@ -246,10 +263,7 @@ func (s *Server) search(p rag.Principal, w http.ResponseWriter, r *http.Request)
 	if err != nil {
 		return err
 	}
-	if hits == nil {
-		hits = []rag.SearchHit{}
-	}
-	writeJSON(w, http.StatusOK, hits)
+	writeJSON(w, http.StatusOK, nonNil(hits))
 	return nil
 }
 
@@ -264,10 +278,7 @@ func (s *Server) listJobs(p rag.Principal, w http.ResponseWriter, r *http.Reques
 	if err != nil {
 		return err
 	}
-	if jobs == nil {
-		jobs = []rag.Job{}
-	}
-	writeJSON(w, http.StatusOK, jobs)
+	writeJSON(w, http.StatusOK, nonNil(jobs))
 	return nil
 }
 
@@ -299,7 +310,10 @@ func (s *Server) changes(p rag.Principal, w http.ResponseWriter, r *http.Request
 	}
 	defer func() { _ = rc.Close() }()
 	w.Header().Set("Content-Type", "application/x-ndjson")
-	_, _ = io.Copy(w, rc)
+	if _, err := io.Copy(w, rc); err != nil {
+		// Headers are sent already: the status cannot change, only be logged.
+		s.o.Log.Error("streaming change feed failed", "error", err)
+	}
 	return nil
 }
 

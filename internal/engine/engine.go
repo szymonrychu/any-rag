@@ -232,8 +232,6 @@ func (e *Engine) LocalPrincipal() rag.Principal { return e.principal }
 // Close releases the store.
 func (e *Engine) Close() error { return e.st.Close() }
 
-var errNotImplemented = rag.ErrNotImplemented
-
 // Drain runs every due job inline with the service-mode worker code: local
 // blocking mode calls it so queued work (a re-embed after a model change, a
 // restamp) finishes before the command returns.

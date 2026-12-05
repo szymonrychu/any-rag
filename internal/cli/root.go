@@ -3,6 +3,7 @@ package cli
 
 import (
 	"errors"
+	"net"
 
 	"github.com/spf13/cobra"
 
@@ -52,6 +53,13 @@ type RootOption func(*rootDeps)
 type rootDeps struct {
 	modelManager func(cacheDir string) *models.Manager
 	engineOpts   []engine.Option
+	onListen     func(net.Addr)
+}
+
+// WithOnListen registers a callback that serve calls with the bound address
+// once it listens (tests use it to learn the port of ":0").
+func WithOnListen(f func(net.Addr)) RootOption {
+	return func(d *rootDeps) { d.onListen = f }
 }
 
 // WithEngineOptions passes options to the engine serve builds (tests inject a stub embedder).

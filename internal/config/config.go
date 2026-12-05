@@ -115,6 +115,9 @@ type Remote struct {
 	URL string `koanf:"url" yaml:"url"` // Base URL of a remote any-rag instance; when set, commands run against it.
 }
 
+// Has reports whether the server runs role r.
+func (s Server) Has(r Role) bool { return slices.Contains(s.Roles, string(r)) }
+
 // Server configures the HTTP listener and the roles it serves.
 type Server struct {
 	Listen    string   `koanf:"listen" yaml:"listen"`         // HTTP listen address.
