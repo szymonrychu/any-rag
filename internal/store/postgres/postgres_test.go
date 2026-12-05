@@ -282,6 +282,20 @@ func TestLexicalPlansAnIndexScanOnTheTsvGIN(t *testing.T) {
 	}
 }
 
+// listening signals ready once JobWakeups has returned (LISTEN established).
+type listening struct {
+	store.Store
+	ready chan struct{}
+}
+
+func (l *listening) JobWakeups(ctx context.Context) (<-chan struct{}, error) {
+	ch, err := l.Store.JobWakeups(ctx)
+	if err == nil {
+		close(l.ready)
+	}
+	return ch, err
+}
+
 // A job enqueued through another connection pool (another replica) wakes a
 // worker sleeping on an hour-long poll: only LISTEN/NOTIFY can cross stores.
 func TestNotifyWakesAWorkerOfAnotherStore(t *testing.T) {
@@ -293,13 +307,14 @@ func TestNotifyWakesAWorkerOfAnotherStore(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = b.Close() })
 	got := make(chan rag.JobID, 1)
-	w := &queue.Worker{Backend: a, Name: "w", Lease: time.Minute, Poll: time.Hour,
+	ready := make(chan struct{})
+	w := &queue.Worker{Backend: &listening{Store: a, ready: ready}, Name: "w", Lease: time.Minute, Poll: time.Hour,
 		Handlers: map[rag.JobKind]queue.Handler{rag.JobEmbedDocument: func(_ context.Context, j queue.Claimed) error { got <- j.ID; return nil }}}
 	rctx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	go func() { _ = w.Run(rctx, 1); close(done) }()
 	defer func() { cancel(); <-done }()
-	time.Sleep(500 * time.Millisecond) // let the loop drain once and sleep
+	<-ready // LISTEN is established, a later NOTIFY cannot be missed
 	id, err := b.EnqueueJob(ctx, rag.Principal{TenantID: "default"}, queue.Enqueue{Kind: rag.JobEmbedDocument, Payload: json.RawMessage(`{}`)})
 	if err != nil {
 		t.Fatal(err)
@@ -311,5 +326,110 @@ func TestNotifyWakesAWorkerOfAnotherStore(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("NOTIFY from another store did not wake the worker")
+	}
+}
+
+// Change writes serialise per collection: a transaction holding the
+// collection's changes lock stalls writes to that collection only, and once it
+// commits the cursor feed lists every change in order with none skipped.
+func TestChangeWritesSerialisePerCollection(t *testing.T) {
+	ctx := context.Background()
+	s, dbURL := openURL(t)
+	space, err := s.RegisterSpace(ctx, embed.Space{Provider: "stub", Model: "lock", Dims: 16}, 256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin := rag.Principal{TenantID: "default", Admin: true}
+	ids := map[string]rag.CollectionID{}
+	for _, name := range []string{"c1", "c2"} {
+		col, err := s.CreateCollection(ctx, admin, rag.CollectionSpec{Name: name}, space)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids[name] = col.ID
+	}
+	put := func(col, path, hash string) error {
+		_, err := s.PutDocument(ctx, admin, store.DocumentWrite{Ref: rag.DocRef{Collection: col, Path: path},
+			ContentHash: hash, OriginInstanceID: "origin", SizeBytes: 1})
+		return err
+	}
+	if err := put("c1", "before.md", "h0"); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("pgx", dbURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	txA, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = txA.Rollback() })
+	// The key addChange takes for c1.
+	if _, err := txA.ExecContext(ctx, "SELECT pg_advisory_xact_lock(hashtext($1 || '/' || $2))",
+		"any-rag changes", "default/"+string(ids["c1"])); err != nil {
+		t.Fatal(err)
+	}
+	// A write to another collection commits while A is open.
+	if err := put("c2", "other.md", "h1"); err != nil {
+		t.Fatalf("write to c2 while c1 is locked: %v", err)
+	}
+	// A write to c1 blocks on the lock.
+	c1Done := make(chan error, 1)
+	go func() { c1Done <- put("c1", "after.md", "h2") }()
+	waitFor(t, func() bool {
+		var n int
+		err := db.QueryRowContext(ctx,
+			"SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND wait_event = 'advisory'").Scan(&n)
+		return err == nil && n > 0
+	}, "the c1 write to wait on the advisory lock")
+	select {
+	case err := <-c1Done:
+		t.Fatalf("c1 write finished while the lock was held: %v", err)
+	default:
+	}
+	if err := txA.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-c1Done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("c1 write did not proceed after the lock was released")
+	}
+	all, err := s.Changes(ctx, admin, "c1", 0, 0)
+	if err != nil || len(all) != 2 {
+		t.Fatalf("c1 changes = %+v (%v), want 2", all, err)
+	}
+	var paged []int64
+	var cursor int64
+	for {
+		page, err := s.Changes(ctx, admin, "c1", cursor, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(page) == 0 {
+			break
+		}
+		paged = append(paged, page[0].Seq)
+		cursor = page[0].Seq
+	}
+	if len(paged) != len(all) || paged[0] != all[0].Seq || paged[1] != all[1].Seq || paged[0] >= paged[1] {
+		t.Fatalf("cursor paging saw %v, full feed %+v", paged, all)
+	}
+}
+
+// waitFor polls cond until it holds or a bounded deadline passes.
+func waitFor(t *testing.T, cond func() bool, what string) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }

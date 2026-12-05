@@ -66,6 +66,22 @@ func worker(s store.Store, lease time.Duration, h queue.Handler) *queue.Worker {
 		Handlers: map[rag.JobKind]queue.Handler{kind: h}, Backoff: func(int) time.Duration { return 0 }}
 }
 
+// listening wraps a store and signals ready once JobWakeups has returned, so a
+// test can enqueue knowing a hint can no longer be missed (the hint channel is
+// buffered), without sleeping.
+type listening struct {
+	store.Store
+	ready chan struct{}
+}
+
+func (l *listening) JobWakeups(ctx context.Context) (<-chan struct{}, error) {
+	ch, err := l.Store.JobWakeups(ctx)
+	if err == nil {
+		close(l.ready)
+	}
+	return ch, err
+}
+
 // RunQueue is conformance part 3: the jobs queue.
 func RunQueue(t *testing.T, open Opener) {
 	ctx := context.Background()
@@ -285,12 +301,13 @@ func RunQueue(t *testing.T, open Opener) {
 	t.Run("WakeupHintBeatsThePollInterval", func(t *testing.T) {
 		f := setup(t, open)
 		got := make(chan rag.JobID, 1)
-		w := worker(f.s, time.Minute, func(_ context.Context, j queue.Claimed) error { got <- j.ID; return nil })
+		lb := &listening{Store: f.s, ready: make(chan struct{})}
+		w := worker(lb, time.Minute, func(_ context.Context, j queue.Claimed) error { got <- j.ID; return nil })
 		rctx, cancel := context.WithCancel(ctx)
 		done := make(chan struct{})
 		go func() { _ = w.Run(rctx, 1); close(done) }()
 		defer func() { cancel(); <-done }()
-		time.Sleep(200 * time.Millisecond) // let the loop drain once and sleep on the hour-long poll
+		<-lb.ready
 		id := enqueue(t, f.s, f.a, "", 1, 0)
 		select {
 		case j := <-got:
@@ -316,17 +333,40 @@ func RunQueue(t *testing.T, open Opener) {
 		}
 	})
 
-	t.Run("HandlerPanicIsAFailureNotACrash", func(t *testing.T) {
-		f := setup(t, open)
-		id := enqueue(t, f.s, f.a, "", 1, 1)
-		w := worker(f.s, time.Minute, func(context.Context, queue.Claimed) error { panic("boom") })
-		if err := w.Drain(ctx); err != nil {
-			t.Fatal(err)
-		}
-		if got := wantStatus(t, f.s, f.a, id, rag.JobDead); !strings.Contains(got.LastError, "boom") {
-			t.Fatalf("last error %q does not name the panic", got.LastError)
-		}
-	})
+	for _, via := range []string{"Drain", "Run"} {
+		t.Run("HandlerPanicIsAFailureNotACrashVia"+via, func(t *testing.T) {
+			f := setup(t, open)
+			id := enqueue(t, f.s, f.a, "", 1, 1)
+			w := worker(f.s, time.Minute, func(context.Context, queue.Claimed) error { panic("boom") })
+			if via == "Drain" {
+				if err := w.Drain(ctx); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				rctx, cancel := context.WithCancel(ctx)
+				done := make(chan struct{})
+				go func() { _ = w.Run(rctx, 1); close(done) }()
+				defer func() { cancel(); <-done }()
+				deadline := time.Now().Add(10 * time.Second)
+				for {
+					j, err := f.s.GetJob(ctx, f.a, id)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if j.Status == rag.JobDead {
+						break
+					}
+					if time.Now().After(deadline) {
+						t.Fatalf("job still %s after Run", j.Status)
+					}
+					time.Sleep(10 * time.Millisecond)
+				}
+			}
+			if got := wantStatus(t, f.s, f.a, id, rag.JobDead); !strings.Contains(got.LastError, "boom") {
+				t.Fatalf("last error %q does not name the panic", got.LastError)
+			}
+		})
+	}
 
 	t.Run("ZeroLeaseAndPollUseDefaults", func(t *testing.T) {
 		f := setup(t, open)
@@ -343,9 +383,9 @@ func RunQueue(t *testing.T, open Opener) {
 		f := setup(t, open)
 		id := enqueue(t, f.s, f.a, "", 1, 0)
 		claimOne(t, f.s, 50*time.Millisecond) // a holder that died
-		time.Sleep(200 * time.Millisecond)
 		got := make(chan rag.JobID, 1)
 		w := worker(f.s, time.Minute, func(_ context.Context, j queue.Claimed) error { got <- j.ID; return nil })
+		w.Poll = 20 * time.Millisecond // Run reaps on every poll until the lease has expired
 		rctx, cancel := context.WithCancel(ctx)
 		done := make(chan struct{})
 		go func() { _ = w.Run(rctx, 1); close(done) }()

@@ -31,9 +31,6 @@ import (
 
 const busyTimeout = 30 * time.Second
 
-// timeLayout is the format of every timestamp column (see the migration defaults).
-const timeLayout = store.TimeLayout
-
 // Store is the SQLite-backed store.Store.
 type Store struct {
 	*store.Jobs
@@ -212,7 +209,7 @@ func scanCollection(sc scanner) (rag.Collection, error) {
 		return rag.Collection{}, err
 	}
 	var err error
-	c.CreatedAt, err = time.Parse(timeLayout, at)
+	c.CreatedAt, err = time.Parse(store.TimeLayout, at)
 	return c, err
 }
 

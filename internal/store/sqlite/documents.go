@@ -116,7 +116,7 @@ func (s *Store) RestampACL(ctx context.Context, p rag.Principal, hash string, st
 	return n, err
 }
 
-func now() string { return time.Now().UTC().Format(timeLayout) }
+func now() string { return time.Now().UTC().Format(store.TimeLayout) }
 
 // PutDocument writes a new document version, its chunks, groups and change row.
 func (s *Store) PutDocument(ctx context.Context, p rag.Principal, w store.DocumentWrite) (rag.Document, error) {
@@ -244,7 +244,7 @@ func loadDocument(ctx context.Context, q queryer, p rag.Principal, ref rag.DocRe
 	if len(d.FrontMatter) == 0 {
 		d.FrontMatter = nil
 	}
-	if d.UpdatedAt, err = time.Parse(timeLayout, updated); err != nil {
+	if d.UpdatedAt, err = time.Parse(store.TimeLayout, updated); err != nil {
 		return rag.Document{}, err
 	}
 	rows, err := q.QueryContext(ctx,
@@ -377,7 +377,7 @@ func (s *Store) Changes(ctx context.Context, p rag.Principal, collection string,
 		if err := rows.Scan(&c.Seq, &c.DocumentID, &c.Version, &c.Op, &at); err != nil {
 			return nil, err
 		}
-		if c.At, err = time.Parse(timeLayout, at); err != nil {
+		if c.At, err = time.Parse(store.TimeLayout, at); err != nil {
 			return nil, err
 		}
 		out = append(out, c)
