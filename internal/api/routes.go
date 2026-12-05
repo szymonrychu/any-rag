@@ -103,6 +103,8 @@ func (s *Server) fail(w http.ResponseWriter, err error) {
 		code, msg = http.StatusConflict, "already exists"
 	case errors.Is(err, rag.ErrInvalid):
 		code, msg = http.StatusBadRequest, "invalid input"
+	case errors.Is(err, rag.ErrCursorExpired):
+		code, msg = http.StatusGone, "sync cursor expired: resync in full"
 	case errors.Is(err, rag.ErrNotImplemented):
 		code, msg = http.StatusNotImplemented, "not implemented"
 	case errors.As(err, &tooBig):
@@ -333,6 +335,7 @@ func (s *Server) changes(p rag.Principal, w http.ResponseWriter, r *http.Request
 	if req.Limit, err = intParam(q, "limit", 1); err != nil {
 		return err
 	}
+	req.Full = q.Get("full") == "true"
 	rc, err := s.o.Service.Changes(r.Context(), p, req)
 	if err != nil {
 		return err
@@ -348,7 +351,7 @@ func (s *Server) changes(p rag.Principal, w http.ResponseWriter, r *http.Request
 
 func (s *Server) apply(p rag.Principal, w http.ResponseWriter, r *http.Request) error {
 	q := r.URL.Query()
-	opt := rag.ApplyOptions{Collection: q.Get("collection"), DryRun: q.Get("dry_run") == "true"}
+	opt := rag.ApplyOptions{Collection: q.Get("collection"), DryRun: q.Get("dry_run") == "true", Force: q.Get("force") == "true"}
 	if opt.Collection == "" {
 		return badRequest{"collection is required"}
 	}

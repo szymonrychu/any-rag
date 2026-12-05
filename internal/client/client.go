@@ -191,6 +191,8 @@ func statusErr(code int, msg string) error {
 		return fmt.Errorf("%w: %s", rag.ErrExists, msg)
 	case http.StatusBadRequest:
 		return fmt.Errorf("%w: %s", rag.ErrInvalid, msg)
+	case http.StatusGone:
+		return fmt.Errorf("%w: %s", rag.ErrCursorExpired, msg)
 	case http.StatusNotImplemented:
 		return fmt.Errorf("%w: %s", rag.ErrNotImplemented, msg)
 	}
@@ -366,6 +368,9 @@ func (s *Service) Changes(ctx context.Context, _ rag.Principal, req rag.ChangesR
 	if req.Limit > 0 {
 		q.Set("limit", strconv.Itoa(req.Limit))
 	}
+	if req.Full {
+		q.Set("full", "true")
+	}
 	resp, err := s.request(ctx, http.MethodGet, "/sync/changes", q, nil, "")
 	if err != nil {
 		return nil, err
@@ -380,6 +385,9 @@ func (s *Service) Apply(ctx context.Context, _ rag.Principal, recs io.ReadCloser
 	q := url.Values{"collection": {opt.Collection}}
 	if opt.DryRun {
 		q.Set("dry_run", "true")
+	}
+	if opt.Force {
+		q.Set("force", "true")
 	}
 	resp, err := s.request(ctx, http.MethodPost, "/sync/apply", q, recs, "application/x-ndjson")
 	if err != nil {

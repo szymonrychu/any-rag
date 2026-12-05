@@ -56,7 +56,7 @@ func (e *Engine) Ingest(ctx context.Context, p rag.Principal, req rag.IngestRequ
 	var changed []rag.DocRef
 	for _, f := range req.Files {
 		ref := rag.DocRef{Collection: req.Collection, Path: f.Path}
-		ok, err := e.ingestFile(ctx, p, ref, f.Content)
+		ok, err := e.ingestFile(ctx, p, ref, f.Content, "")
 		if err != nil {
 			// Files already written still need their embedding.
 			if len(changed) > 0 {
@@ -116,15 +116,14 @@ func (e *Engine) waitEmbedded(ctx context.Context, p rag.Principal, id rag.JobID
 	}
 }
 
-// ingestFile writes one file and reports whether its content changed.
-func (e *Engine) ingestFile(ctx context.Context, p rag.Principal, ref rag.DocRef, content []byte) (bool, error) {
+// ingestFile writes one file and reports whether its content changed; source
+// names the pull that wrote it (” for a local write).
+func (e *Engine) ingestFile(ctx context.Context, p rag.Principal, ref rag.DocRef, content []byte, source string) (bool, error) {
 	stamp, err := e.rules.AuthorizeWrite(p, ref)
 	if err != nil {
 		return false, err
 	}
-	src := markdown.Normalize(content)
-	sum := sha256.Sum256(src)
-	hash := hex.EncodeToString(sum[:])
+	src, hash := normalized(content)
 	// Read as the system identity: the write is authorized, and the no-op
 	// check must not depend on the caller's read groups.
 	prev, err := e.st.GetDocument(ctx, system(p.TenantID), ref)
@@ -153,9 +152,16 @@ func (e *Engine) ingestFile(ctx context.Context, p rag.Principal, ref rag.DocRef
 		return false, err
 	}
 	_, err = e.st.PutDocument(ctx, p, store.DocumentWrite{Ref: ref, ContentHash: hash, ParentHash: prev.ContentHash,
-		OriginInstanceID: origin, SizeBytes: int64(len(src)), Content: string(src), FrontMatter: doc.FrontMatter,
+		OriginInstanceID: origin, SizeBytes: int64(len(src)), Content: string(src), SyncSource: source, FrontMatter: doc.FrontMatter,
 		ACLRuleID: stamp.RuleID, ACLConfigHash: e.rules.Hash(), ReadGroups: stamp.Read, WriteGroups: stamp.Write, Chunks: chunks})
 	return err == nil, err
+}
+
+// normalized returns the normalised Markdown and its content hash.
+func normalized(content []byte) ([]byte, string) {
+	src := markdown.Normalize(content)
+	sum := sha256.Sum256(src)
+	return src, hex.EncodeToString(sum[:])
 }
 
 // maxSettleRounds bounds how often one embed job finds new work after it

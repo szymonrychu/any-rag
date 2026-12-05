@@ -6,10 +6,12 @@ import (
 	"errors"
 	"io"
 	"maps"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/szymonrychu/any-rag/internal/config"
 	"github.com/szymonrychu/any-rag/internal/embed"
@@ -116,6 +118,40 @@ func TestApplyTombstoneDeletesAndRerunIsIdempotent(t *testing.T) {
 	}
 	if d, err := b.GetDocument(ctx, bp, rag.DocRef{Collection: "docs", Path: "cats.md"}); err != nil || !d.Deleted {
 		t.Fatalf("cats.md after delete = %+v, %v; want a tombstone", d, err)
+	}
+}
+
+// TestApplyAuthorizesTheDocumentBeforeComparingIt: a principal the rules let
+// write but the document's own stamped write groups do not (rules changed, the
+// restamp not run yet) gets forbidden for both an identical and a diverged
+// record, so skipped and conflict counts never reveal the stored content hash.
+func TestApplyAuthorizesTheDocumentBeforeComparingIt(t *testing.T) {
+	ctx := context.Background()
+	var n atomic.Int64
+	cfg := stubConfig(databases(t)["sqlite"](t), "a")
+	cfg.Access.Rules[0].Write = []string{"old"}
+	first := open(t, cfg, &n)
+	if _, err := first.Ingest(ctx, first.LocalPrincipal(), rag.IngestRequest{Collection: "docs", Files: corpus[:1], Wait: true}); err != nil {
+		t.Fatal(err)
+	}
+	_ = first.Close()
+	cfg.Access.Rules[0].Write = []string{"w"}
+	e := open(t, cfg, &n) // no Drain: the documents keep the "old" write group
+	writer := rag.Principal{Subject: "w", TenantID: "default", Groups: []string{"w"}}
+	for name, content := range map[string]string{"identical": string(corpus[0].Content), "diverged": "# Cats\n\nSomething else.\n"} {
+		t.Run(name, func(t *testing.T) {
+			var feed bytes.Buffer
+			for _, r := range []sync.Record{{Type: sync.TypeManifest, Format: sync.Format, Collection: "docs"},
+				{Type: sync.TypeDocument, Path: "cats.md", ParentHash: "unrelated", Content: content}} {
+				if err := sync.Encode(&feed, r); err != nil {
+					t.Fatal(err)
+				}
+			}
+			rep, err := e.Apply(ctx, writer, io.NopCloser(&feed), rag.ApplyOptions{Collection: "docs"})
+			if err != nil || rep.Applied != 0 || rep.Skipped != 0 || len(rep.Conflicts) != 0 || !slices.Equal(rep.Forbidden, []string{"cats.md"}) {
+				t.Fatalf("Apply = %+v, %v; want only cats.md forbidden", rep, err)
+			}
+		})
 	}
 }
 
@@ -231,4 +267,113 @@ func writeBundle(w io.Writer, files map[string][]byte) error {
 		}
 	}
 	return bw.Close()
+}
+
+// TestTombstoneGCExpiresOlderCursors: the gc_tombstones job (queued at start)
+// removes tombstones past sync.tombstone_retention with their feed entries; a
+// cursor from before them is then refused (410 over HTTP) while a full read
+// from 0 works and no longer carries the tombstone.
+func TestTombstoneGCExpiresOlderCursors(t *testing.T) {
+	for name, db := range databases(t) {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			var n atomic.Int64
+			cfg := stubConfig(db(t), "a")
+			cfg.Sync.TombstoneRetention = time.Nanosecond
+			e := open(t, cfg, &n)
+			p := e.LocalPrincipal()
+			if _, err := e.Ingest(ctx, p, rag.IngestRequest{Collection: "docs", Files: corpus, Wait: true}); err != nil {
+				t.Fatal(err)
+			}
+			if err := e.DeleteDocument(ctx, p, rag.DocRef{Collection: "docs", Path: "cats.md"}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := e.Changes(ctx, p, rag.ChangesRequest{Collection: "docs", After: 1}); err != nil {
+				t.Fatalf("cursor before the GC: %v", err)
+			}
+			again := open(t, cfg, &n) // starting queues the GC job; Drain runs it
+			if err := again.Drain(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := again.Changes(ctx, p, rag.ChangesRequest{Collection: "docs", After: 1}); !errors.Is(err, rag.ErrCursorExpired) {
+				t.Fatalf("cursor older than the removed tombstone: err = %v, want ErrCursorExpired", err)
+			}
+			feed := string(exportAll(t, again))
+			if strings.Contains(feed, "cats.md") || !strings.Contains(feed, "dogs.md") {
+				t.Fatalf("full feed after GC = %s; want dogs.md and no cats.md tombstone", feed)
+			}
+		})
+	}
+}
+
+// localRemote serves an engine as a pull source under its local principal.
+type localRemote struct{ *engine.Engine }
+
+func (r localRemote) Whoami(ctx context.Context, _ rag.Principal) (rag.Principal, error) {
+	return r.Engine.Whoami(ctx, r.LocalPrincipal())
+}
+
+func (r localRemote) Changes(ctx context.Context, _ rag.Principal, req rag.ChangesRequest) (io.ReadCloser, error) {
+	return r.Engine.Changes(ctx, r.LocalPrincipal(), req)
+}
+
+// TestPullFullFailsWhenDocumentsCannotBeRemoved: a full pull that leaves
+// local copies it could not delete (forbidden) returns an error naming the
+// count; a copy that is already gone (not found) counts as removed.
+func TestPullFullFailsWhenDocumentsCannotBeRemoved(t *testing.T) {
+	tests := []struct {
+		name      string
+		deleteErr error
+		wantErr   string
+		forbidden []string
+		kept      bool
+	}{
+		{"forbidden", rag.ErrForbidden, "1 documents", []string{"cats.md"}, true},
+		{"already gone", rag.ErrNotFound, "", nil, false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			var n atomic.Int64
+			cfg := stubConfig(config.Database{Driver: "sqlite", URL: "file:" + filepath.Join(t.TempDir(), "remote.db")}, "a")
+			cfg.Sync.TombstoneRetention = time.Nanosecond
+			remote := open(t, cfg, &n)
+			rp := remote.LocalPrincipal()
+			if _, err := remote.Ingest(ctx, rp, rag.IngestRequest{Collection: "docs", Files: corpus, Wait: true}); err != nil {
+				t.Fatal(err)
+			}
+			hook := &hookStore{}
+			local := openHooked(t, stubConfig(config.Database{Driver: "sqlite", URL: "file:" + filepath.Join(t.TempDir(), "local.db")}, "a"), &n, hook)
+			req := engine.SyncRequest{Peer: "http://remote.example.com", Collection: "docs"}
+			if _, err := local.Pull(ctx, local.LocalPrincipal(), localRemote{remote}, req); err != nil {
+				t.Fatal(err)
+			}
+			if err := remote.DeleteDocument(ctx, rp, rag.DocRef{Collection: "docs", Path: "cats.md"}); err != nil {
+				t.Fatal(err)
+			}
+			if err := open(t, cfg, &n).Drain(ctx); err != nil { // the GC drops the tombstone
+				t.Fatal(err)
+			}
+			hook.deleteErr, req.Full = tc.deleteErr, true
+			rep, err := local.Pull(ctx, local.LocalPrincipal(), localRemote{remote}, req)
+			switch {
+			case tc.wantErr == "" && err != nil:
+				t.Fatalf("pull --full err = %v, want none", err)
+			case tc.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tc.wantErr)):
+				t.Fatalf("pull --full err = %v, want one containing %q", err, tc.wantErr)
+			}
+			if !slices.Equal(rep.Forbidden, tc.forbidden) {
+				t.Fatalf("Forbidden = %v, want %v", rep.Forbidden, tc.forbidden)
+			}
+			if !slices.Equal(rep.Removed, []string{"cats.md"}) && !tc.kept {
+				t.Fatalf("Removed = %v, want [cats.md]", rep.Removed)
+			}
+			if tc.kept && len(rep.Removed) != 0 {
+				t.Fatalf("Removed = %v, want none", rep.Removed)
+			}
+			if tc.kept && !strings.Contains(string(exportAll(t, local)), "cats.md") {
+				t.Fatal("the unremovable local cats.md is gone")
+			}
+		})
+	}
 }

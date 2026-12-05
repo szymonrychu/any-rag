@@ -387,14 +387,14 @@ func TestChangeWritesSerialisePerCollection(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("c1 write did not proceed after the lock was released")
 	}
-	all, err := s.Changes(ctx, admin, "c1", 0, 0)
+	all, err := s.Changes(ctx, admin, "c1", 0, 0, false)
 	if err != nil || len(all) != 2 {
 		t.Fatalf("c1 changes = %+v (%v), want 2", all, err)
 	}
 	var paged []int64
 	var cursor int64
 	for {
-		page, err := s.Changes(ctx, admin, "c1", cursor, 1)
+		page, err := s.Changes(ctx, admin, "c1", cursor, 1, false)
 		if err != nil {
 			t.Fatal(err)
 		}

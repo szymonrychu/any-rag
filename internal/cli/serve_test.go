@@ -78,6 +78,12 @@ func (constEmbedder) EmbedDocuments(_ context.Context, ts []string) ([][]float32
 // base URL (on 127.0.0.1), the result channel and the cancel of its context.
 func startServe(t *testing.T, cfg, listen string) (string, <-chan error, context.CancelFunc) {
 	t.Helper()
+	return startServeDB(t, cfg, listen, filepath.Join(t.TempDir(), "a.db"))
+}
+
+// startServeDB is startServe on the SQLite database file db.
+func startServeDB(t *testing.T, cfg, listen, db string) (string, <-chan error, context.CancelFunc) {
+	t.Helper()
 	var logs syncBuf
 	listening := make(chan net.Addr, 1)
 	root := cli.NewRootCmd(cli.WithOnListen(func(a net.Addr) { listening <- a }), cli.WithEngineOptions(engine.WithLocalFactory(func(config.Embedder) (embed.Embedder, error) {
@@ -85,7 +91,7 @@ func startServe(t *testing.T, cfg, listen string) (string, <-chan error, context
 	})))
 	root.SetErr(&logs)
 	root.SetArgs([]string{"serve", "--listen", listen, "--config", cfgFile(t, cfg),
-		"--database-url", "file:" + filepath.Join(t.TempDir(), "a.db")})
+		"--database-url", "file:" + db})
 	ctx, cancel := context.WithCancel(context.Background())
 	done, finished := make(chan error, 1), make(chan struct{})
 	go func() { done <- root.ExecuteContext(ctx); close(finished) }()

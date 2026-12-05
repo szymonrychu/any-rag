@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"os"
 	"strings"
 	"time"
@@ -31,6 +32,7 @@ type Engine struct {
 	byName    map[string]rag.SpaceID
 	principal rag.Principal
 	worker    *queue.Worker
+	retention time.Duration
 }
 
 var _ rag.Service = (*Engine)(nil)
@@ -79,11 +81,13 @@ func New(ctx context.Context, cfg *config.Config, opts ...Option) (*Engine, erro
 		st = o.wrapStore(st)
 	}
 	e := &Engine{st: st, rules: rules, embedders: reg, spaces: map[rag.SpaceID]embed.Embedder{}, byName: map[string]rag.SpaceID{},
-		principal: rules.Resolve(access.LocalPrincipal(cfg.Local.Principal, rag.TenantID(cfg.Tenancy.DefaultTenant)))}
+		principal: rules.Resolve(access.LocalPrincipal(cfg.Local.Principal, rag.TenantID(cfg.Tenancy.DefaultTenant))),
+		retention: cfg.Sync.TombstoneRetention}
 	e.worker = &queue.Worker{Backend: st, Name: "engine", Lease: cfg.Queue.Lease, Handlers: map[rag.JobKind]queue.Handler{
 		rag.JobEmbedDocument:     e.embedHandler,
 		rag.JobReembedCollection: e.embedHandler,
 		rag.JobRestampACL:        RestampHandler(st, rules),
+		rag.JobGCTombstones:      e.gcHandler,
 	}}
 	if err := e.start(ctx, cfg); err != nil {
 		_ = st.Close()
@@ -140,6 +144,9 @@ func (e *Engine) start(ctx context.Context, cfg *config.Config) error {
 		}
 	}
 	if _, _, err = EnqueueRestamp(ctx, e.st, e.rules, sys); err != nil {
+		return err
+	}
+	if err := e.enqueueGC(ctx); err != nil {
 		return err
 	}
 	return e.sweepPending(ctx)
@@ -243,4 +250,21 @@ func (e *Engine) Drain(ctx context.Context) error { return e.worker.Drain(ctx) }
 
 // Run is the service-mode worker: n loops that reap, drain and wait for a
 // wake-up until ctx is done.
-func (e *Engine) Run(ctx context.Context, n int) error { return e.worker.Run(ctx, n) }
+// It also queues the tombstone GC every gcEvery.
+func (e *Engine) Run(ctx context.Context, n int) error {
+	go func() {
+		t := time.NewTicker(gcEvery)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				if err := e.enqueueGC(ctx); err != nil && ctx.Err() == nil {
+					slog.Warn("queue tombstone gc", "error", err)
+				}
+			}
+		}
+	}()
+	return e.worker.Run(ctx, n)
+}

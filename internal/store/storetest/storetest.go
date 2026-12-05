@@ -213,7 +213,7 @@ func Run(t *testing.T, open Opener) {
 		if err := f.s.DeleteDocument(ctx, f.a, ref); err != nil {
 			t.Fatal(err)
 		}
-		all, err := f.s.Changes(ctx, f.a, "docs", 0, 0)
+		all, err := f.s.Changes(ctx, f.a, "docs", 0, 0, false)
 		if err != nil || len(all) != 3 {
 			t.Fatalf("changes = %+v, %v", all, err)
 		}
@@ -222,11 +222,11 @@ func Run(t *testing.T, open Opener) {
 				t.Errorf("change %d = %+v", i, all[i])
 			}
 		}
-		page, _ := f.s.Changes(ctx, f.a, "docs", all[0].Seq, 1)
+		page, _ := f.s.Changes(ctx, f.a, "docs", all[0].Seq, 1, false)
 		if len(page) != 1 || page[0].Seq != all[1].Seq {
 			t.Errorf("page after first with limit 1 = %+v", page)
 		}
-		if _, err := f.s.Changes(ctx, f.a, "missing", 0, 0); !errors.Is(err, rag.ErrNotFound) {
+		if _, err := f.s.Changes(ctx, f.a, "missing", 0, 0, false); !errors.Is(err, rag.ErrNotFound) {
 			t.Errorf("feed of missing collection error = %v", err)
 		}
 	})
@@ -248,7 +248,7 @@ func Run(t *testing.T, open Opener) {
 			}
 		}
 		chunks, _ := f.s.ListChunks(ctx, f.b, ref)
-		feed, _ := f.s.Changes(ctx, f.b, "docs", 0, 0)
+		feed, _ := f.s.Changes(ctx, f.b, "docs", 0, 0, false)
 		if len(chunks) != 0 || len(feed) != 0 {
 			t.Errorf("other tenant sees chunks %d, changes %d", len(chunks), len(feed))
 		}
@@ -280,7 +280,7 @@ func Run(t *testing.T, open Opener) {
 		if err := f.s.DeleteDocument(ctx, other, ref); !errors.Is(err, rag.ErrNotFound) {
 			t.Errorf("DeleteDocument with matching groups in another tenant: %v", err)
 		}
-		if feed, _ := f.s.Changes(ctx, other, "docs", 0, 0); len(feed) != 0 {
+		if feed, _ := f.s.Changes(ctx, other, "docs", 0, 0, false); len(feed) != 0 {
 			t.Errorf("feed leaked %d entries", len(feed))
 		}
 	})
@@ -315,7 +315,7 @@ func Run(t *testing.T, open Opener) {
 		if _, err := f.s.GetDocument(ctx, f.a, ref); !errors.Is(err, rag.ErrNotFound) {
 			t.Errorf("document after failed write: %v, want ErrNotFound", err)
 		}
-		if feed, err := f.s.Changes(ctx, f.a, "docs", 0, 0); err != nil || len(feed) != 0 {
+		if feed, err := f.s.Changes(ctx, f.a, "docs", 0, 0, false); err != nil || len(feed) != 0 {
 			t.Errorf("change rows after failed write = %d, %v; want 0", len(feed), err)
 		}
 	})
@@ -336,7 +336,7 @@ func Run(t *testing.T, open Opener) {
 			}()
 		}
 		wg.Wait()
-		feed, err := f.s.Changes(ctx, f.a, "docs", 0, 0)
+		feed, err := f.s.Changes(ctx, f.a, "docs", 0, 0, false)
 		if err != nil || len(feed) != writers {
 			t.Fatalf("changes = %d, %v, want %d", len(feed), err, writers)
 		}
@@ -381,12 +381,12 @@ func Run(t *testing.T, open Opener) {
 		if err := f.s.DeleteDocument(ctx, f.a, refB); err != nil {
 			t.Fatal(err)
 		}
-		feed, _ := f.s.Changes(ctx, r1, "docs", 0, 0)
-		all, _ := f.s.Changes(ctx, f.a, "docs", 0, 0)
+		feed, _ := f.s.Changes(ctx, r1, "docs", 0, 0, false)
+		all, _ := f.s.Changes(ctx, f.a, "docs", 0, 0, false)
 		if len(feed) != 1 || len(all) != 3 {
 			t.Errorf("feed for r1 = %d (want 1), admin = %d (want 3)", len(feed), len(all))
 		}
-		if got, _ := f.s.Changes(ctx, none, "docs", 0, 0); len(got) != 0 {
+		if got, _ := f.s.Changes(ctx, none, "docs", 0, 0, false); len(got) != 0 {
 			t.Errorf("feed without groups = %+v", got)
 		}
 		if _, err := f.s.GetDocument(ctx, reader("other", "r1"), ref); !errors.Is(err, rag.ErrNotFound) {
@@ -411,7 +411,7 @@ func Run(t *testing.T, open Opener) {
 		if got, _ := f.s.ListChunks(ctx, star, ref); len(got) != 1 {
 			t.Errorf("wildcard ListChunks = %+v", got)
 		}
-		if got, _ := f.s.Changes(ctx, star, "docs", 0, 0); len(got) != 1 {
+		if got, _ := f.s.Changes(ctx, star, "docs", 0, 0, false); len(got) != 1 {
 			t.Errorf("wildcard Changes = %+v", got)
 		}
 		literal := reader("default", rag.WildcardGroup)
@@ -424,7 +424,7 @@ func Run(t *testing.T, open Opener) {
 		if got, _ := f.s.ListChunks(ctx, literal, ref); len(got) != 0 {
 			t.Errorf("a literal * group without AllGroups lists chunks %+v", got)
 		}
-		if got, _ := f.s.Changes(ctx, literal, "docs", 0, 0); len(got) != 0 {
+		if got, _ := f.s.Changes(ctx, literal, "docs", 0, 0, false); len(got) != 0 {
 			t.Errorf("a literal * group without AllGroups sees changes %+v", got)
 		}
 		if _, err := f.s.PutDocument(ctx, literal, write(ref, "h3")); !errors.Is(err, rag.ErrNotFound) {

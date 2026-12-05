@@ -69,14 +69,14 @@ paths:
   /api/v1/sync/changes:
     get:
       summary: Change feed as NDJSON
-      parameters: [{name: collection, in: query, required: true, schema: {type: string}}, {name: after, in: query, schema: {type: integer, minimum: 0}}, {name: limit, in: query, schema: {type: integer, minimum: 1}}]
-      responses: {"200": {description: NDJSON records, content: {application/x-ndjson: {schema: {type: string}}}}, "400": {$ref: "#/components/responses/E400"}, "401": {$ref: "#/components/responses/E401"}, "403": {$ref: "#/components/responses/E403"}, "501": {$ref: "#/components/responses/E501"}}
+      parameters: [{name: collection, in: query, required: true, schema: {type: string}}, {name: after, in: query, schema: {type: integer, minimum: 0}}, {name: limit, in: query, schema: {type: integer, minimum: 1}}, {name: full, in: query, description: "true continues a read that started at after=0 (no 410)", schema: {type: boolean}}]
+      responses: {"200": {description: NDJSON records, content: {application/x-ndjson: {schema: {type: string}}}}, "400": {$ref: "#/components/responses/E400"}, "401": {$ref: "#/components/responses/E401"}, "403": {$ref: "#/components/responses/E403"}, "404": {$ref: "#/components/responses/E404"}, "410": {$ref: "#/components/responses/E410"}}
   /api/v1/sync/apply:
     post:
       summary: Apply NDJSON records
-      parameters: [{name: collection, in: query, required: true, schema: {type: string}}, {name: dry_run, in: query, schema: {type: boolean}}]
+      parameters: [{name: collection, in: query, required: true, schema: {type: string}}, {name: dry_run, in: query, schema: {type: boolean}}, {name: force, in: query, schema: {type: boolean}}]
       requestBody: {required: true, content: {application/x-ndjson: {schema: {type: string}}}}
-      responses: {"200": {description: Apply report, content: {application/json: {schema: {$ref: "#/components/schemas/ApplyReport"}}}}, "400": {$ref: "#/components/responses/E400"}, "401": {$ref: "#/components/responses/E401"}, "403": {$ref: "#/components/responses/E403"}, "501": {$ref: "#/components/responses/E501"}}
+      responses: {"200": {description: Apply report, content: {application/json: {schema: {$ref: "#/components/schemas/ApplyReport"}}}}, "400": {$ref: "#/components/responses/E400"}, "401": {$ref: "#/components/responses/E401"}, "403": {$ref: "#/components/responses/E403"}, "404": {$ref: "#/components/responses/E404"}, "413": {$ref: "#/components/responses/E413"}}
   /api/v1/whoami:
     get:
       summary: The caller's principal
@@ -167,7 +167,7 @@ components:
       type: object
       required: [applied, skipped]
       additionalProperties: false
-      properties: {applied: {type: integer}, skipped: {type: integer}, conflicts: {type: array, items: {type: string}}, forbidden: {type: array, items: {type: string}}}
+      properties: {applied: {type: integer}, skipped: {type: integer}, conflicts: {type: array, items: {type: string}}, forbidden: {type: array, items: {type: string}}, reembed_queued: {type: integer}, cursor: {type: integer}}
     ProtectedResource:
       type: object
       required: [resource, authorization_servers, bearer_methods_supported]
@@ -185,4 +185,5 @@ components:
     E404: {description: Not found, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
     E409: {description: Already exists, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
     E413: {description: Request body too large, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+    E410: {description: "Sync cursor older than the kept tombstones: read the feed again from after=0, paging on with full=true", content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
     E501: {description: Not implemented, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}

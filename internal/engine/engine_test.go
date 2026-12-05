@@ -183,6 +183,14 @@ type hookStore struct {
 	store.Store
 	onSettled   func()
 	failEnqueue bool
+	deleteErr   error // returned by DeleteDocument when set
+}
+
+func (h *hookStore) DeleteDocument(ctx context.Context, p rag.Principal, ref rag.DocRef) error {
+	if h.deleteErr != nil {
+		return h.deleteErr
+	}
+	return h.Store.DeleteDocument(ctx, p, ref)
 }
 
 func (h *hookStore) MissingEmbeddings(ctx context.Context, p rag.Principal, col string, limit int) ([]rag.Chunk, error) {
