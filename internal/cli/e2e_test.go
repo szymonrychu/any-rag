@@ -159,12 +159,11 @@ func TestE2ELocalCLI(t *testing.T) {
 	}
 	// Re-ingesting the same glob reports every document it holds as unchanged,
 	// so that list is exactly what the first glob ingest stored.
-	var glRe struct {
-		Files     int      `json:"files"`
+	var reingest struct {
 		Unchanged []string `json:"unchanged"`
 	}
-	if err := json.Unmarshal([]byte(run("", "ingest", filepath.Join(docs, "sub", "*.md"), "--collection", "globbed", "-o", "json")), &glRe); err != nil || !slices.Equal(glRe.Unchanged, []string{"beta.md"}) {
-		t.Fatalf("glob documents = %+v, %v; want exactly beta.md", glRe, err)
+	if err := json.Unmarshal([]byte(run("", "ingest", filepath.Join(docs, "sub", "*.md"), "--collection", "globbed", "-o", "json")), &reingest); err != nil || !slices.Equal(reingest.Unchanged, []string{"beta.md"}) {
+		t.Fatalf("glob re-ingest reports unchanged list = %+v, %v; want exactly beta.md", reingest, err)
 	}
 	run("", "delete", "notes/alpha.md")
 	if out := run("", "search", "giraffe acacia", "--collection", "notes", "-o", "json"); strings.Contains(out, "alpha.md") {
