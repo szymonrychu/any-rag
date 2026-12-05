@@ -52,3 +52,10 @@ func (s *Store) SetSyncCursors(ctx context.Context, p rag.Principal, peer, colle
 		p.TenantID, peer, collection, pull, push, now())
 	return err
 }
+
+// SyncedPaths returns the paths of the collection's live documents whose last
+// version a pull from source wrote.
+func (s *Store) SyncedPaths(ctx context.Context, p rag.Principal, collection, source string) ([]string, error) {
+	return store.Strings(s.ro.QueryContext(ctx, `SELECT d.path FROM documents d JOIN collections c ON c.tenant_id = d.tenant_id AND c.id = d.collection_id
+		WHERE d.tenant_id = ? AND c.name = ? AND d.sync_source = ? AND d.deleted_at IS NULL ORDER BY d.path`, p.TenantID, collection, source))
+}

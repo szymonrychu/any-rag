@@ -5,3 +5,6 @@ ALTER TABLE changes ADD COLUMN content_hash TEXT NOT NULL DEFAULT '';
 ALTER TABLE changes ADD COLUMN parent_hash TEXT NOT NULL DEFAULT '';
 -- The highest feed seq the tombstone GC removed: an older cursor gets 410.
 ALTER TABLE collections ADD COLUMN gc_seq BIGINT NOT NULL DEFAULT 0;
+-- The pull that last wrote a document ('' for local writes and pushes): pull
+-- --full removes only documents of that source the remote no longer sends.
+ALTER TABLE documents ADD COLUMN sync_source TEXT NOT NULL DEFAULT '';

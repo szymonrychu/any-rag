@@ -54,20 +54,28 @@ func (e *Engine) syncPeer(ctx context.Context, p rag.Principal, remote rag.Servi
 	if err != nil {
 		return total, err
 	}
-	cursor, from, to, fromP, toP := &pull, rag.Service(remote), rag.Service(e), rag.Principal{}, p
+	// Pulled documents record their source: the peer and the remote subject,
+	// whose read access decided what the feed carried.
+	source, seen := peer+"#"+who.Subject, map[string]bool{}
+	cursor, from, fromP := &pull, rag.Service(remote), rag.Principal{}
 	opt := rag.ApplyOptions{Collection: req.Collection, DryRun: req.DryRun, Force: true, Wait: true}
+	apply := func(rc io.ReadCloser) (rag.ApplyReport, error) { return e.apply(ctx, p, rc, opt, source, seen) }
 	if push {
-		cursor, from, to, fromP, toP = &pushed, e, remote, p, rag.Principal{}
+		cursor, from, fromP = &pushed, e, p
 		opt.Force, opt.Wait = req.Force, false
+		apply = func(rc io.ReadCloser) (rag.ApplyReport, error) { return remote.Apply(ctx, rag.Principal{}, rc, opt) }
 	}
 	after := *cursor
 	if req.Full {
 		after = 0
 	}
 	for {
-		rc, err := from.Changes(ctx, fromP, rag.ChangesRequest{Collection: req.Collection, After: after, Limit: syncPage})
+		rc, err := from.Changes(ctx, fromP, rag.ChangesRequest{Collection: req.Collection, After: after, Limit: syncPage, Full: req.Full})
 		if errors.Is(err, rag.ErrCursorExpired) {
-			return total, fmt.Errorf("%w: deletes may have been missed, run again with --full", err)
+			if push {
+				return total, fmt.Errorf("%w: deletes collected here cannot be sent; push --full re-sends every document, delete the removed ones on the remote by hand", err)
+			}
+			return total, fmt.Errorf("%w: deletes may have been missed; pull --full re-reads the feed and removes the local copies of documents pulled from this remote that it no longer sends", err)
 		}
 		if err != nil {
 			return total, err
@@ -76,7 +84,7 @@ func (e *Engine) syncPeer(ctx context.Context, p rag.Principal, remote rag.Servi
 			io.Reader
 			io.Closer
 		}{sync.Capped(rc, sync.MaxTotalBytes), rc}
-		rep, err := to.Apply(ctx, toP, capped, opt)
+		rep, err := apply(capped)
 		total.Applied, total.Skipped, total.Reembed = total.Applied+rep.Applied, total.Skipped+rep.Skipped, total.Reembed+rep.Reembed
 		total.Conflicts, total.Forbidden = append(total.Conflicts, rep.Conflicts...), append(total.Forbidden, rep.Forbidden...)
 		if err != nil {
@@ -87,7 +95,10 @@ func (e *Engine) syncPeer(ctx context.Context, p rag.Principal, remote rag.Servi
 		}
 		if rep.Cursor <= after {
 			total.Cursor = after
-			return total, nil
+			if req.Full && !push {
+				err = e.removeUnsent(ctx, p, req, source, seen, &total)
+			}
+			return total, err
 		}
 		after = rep.Cursor
 		if !req.DryRun {
@@ -97,6 +108,34 @@ func (e *Engine) syncPeer(ctx context.Context, p rag.Principal, remote rag.Servi
 			}
 		}
 	}
+}
+
+// removeUnsent deletes, after a full pull, the live documents an earlier pull
+// from source wrote that the full feed no longer carries: their tombstones
+// were collected on the remote. Local writes and other peers' documents have
+// another source and stay.
+func (e *Engine) removeUnsent(ctx context.Context, p rag.Principal, req SyncRequest, source string, seen map[string]bool, total *rag.ApplyReport) error {
+	paths, err := e.st.SyncedPaths(ctx, p, req.Collection, source)
+	if err != nil {
+		return err
+	}
+	for _, path := range paths {
+		if seen[path] {
+			continue
+		}
+		if !req.DryRun {
+			err := e.DeleteDocument(ctx, p, rag.DocRef{Collection: req.Collection, Path: path})
+			if errors.Is(err, rag.ErrForbidden) || isNotFound(err) {
+				total.Forbidden = append(total.Forbidden, path)
+				continue
+			}
+			if err != nil {
+				return err
+			}
+		}
+		total.Removed = append(total.Removed, path)
+	}
+	return nil
 }
 
 // gcEvery is how often service mode queues the tombstone GC.

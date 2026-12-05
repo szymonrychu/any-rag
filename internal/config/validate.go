@@ -91,6 +91,9 @@ func (c Config) Validate() error {
 	if c.Queue.MaxAttempts < 1 {
 		bad("queue.max_attempts: must be at least 1")
 	}
+	if c.Sync.TombstoneRetention <= 0 {
+		bad("sync.tombstone_retention: must be > 0 (tombstones expire after it)")
+	}
 	if iss := c.Auth.OIDC.Issuer; iss != "" {
 		if u, err := url.Parse(iss); err != nil || u.Host == "" || u.Scheme != "https" && (u.Scheme != "http" || !loopback(u.Hostname())) {
 			bad("auth.oidc.issuer: %q must be an https URL (http only on a loopback host)", iss)

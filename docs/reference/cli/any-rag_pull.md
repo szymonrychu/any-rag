@@ -12,8 +12,12 @@ moves only past applied and skipped documents. A push reports a conflict for
 a document changed on the remote since this instance last had it: --force
 overwrites it, --skip leaves it and moves on. A pull receives only the
 documents the remote lets the credentials read. --dry-run reports what would
-change. After a 410 (tombstones older than the cursor were removed), run again
-with --full. The token is remote.token (ANY_RAG_REMOTE__TOKEN) or the cached
+change. After a 410 (tombstones newer than the cursor were collected), run
+again with --full: a full pull re-reads the remote's feed and deletes the local
+copies of documents earlier pulls from that remote (and remote subject) wrote
+that the feed no longer carries; local writes and other remotes' documents
+stay. A full push re-sends every document but cannot send deletes collected
+here. The token is remote.token (ANY_RAG_REMOTE__TOKEN) or the cached
 login; remote.token is sent only to remote.url when that is set.
 
 ```
@@ -25,7 +29,7 @@ any-rag pull --collection <name> [--remote <url>] [flags]
 ```
       --collection string   collection to sync (required)
       --dry-run             report what would change, write nothing, keep the cursor
-      --full                read the feed from its start (needed after a 410)
+      --full                read the feed from its start (after a 410); a pull also removes documents the remote no longer has
   -h, --help                help for pull
   -o, --output string       output format: text or json (default "text")
       --remote string       remote any-rag URL (default remote.url)

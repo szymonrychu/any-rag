@@ -335,6 +335,7 @@ func (s *Server) changes(p rag.Principal, w http.ResponseWriter, r *http.Request
 	if req.Limit, err = intParam(q, "limit", 1); err != nil {
 		return err
 	}
+	req.Full = q.Get("full") == "true"
 	rc, err := s.o.Service.Changes(r.Context(), p, req)
 	if err != nil {
 		return err

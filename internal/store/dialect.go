@@ -54,17 +54,38 @@ func EachGroup(read, write []string, fn func(mode, group string) error) error {
 	return nil
 }
 
+// Strings reads the one text column of every row of a query.
+func Strings(rows *sql.Rows, err error) ([]string, error) {
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []string
+	for rows.Next() {
+		var s string
+		if err := rows.Scan(&s); err != nil {
+			return nil, err
+		}
+		out = append(out, s)
+	}
+	return out, rows.Err()
+}
+
 // CheckCursor returns rag.ErrCursorExpired when 0 < after < the collection's
 // gc_seq, read by query (tenant and collection id arguments): tombstones after
-// that cursor were removed, so the reader could miss deletes.
+// that cursor were removed, so the reader could miss deletes. A full read
+// (from 0, paging on) is never refused.
 func CheckCursor(ctx context.Context, q interface {
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
-}, after int64, query string, args ...any) error {
+}, after int64, full bool, query string, args ...any) error {
+	if full || after == 0 {
+		return nil
+	}
 	var gc int64
 	if err := q.QueryRowContext(ctx, query, args...).Scan(&gc); err != nil {
 		return err
 	}
-	if after > 0 && after < gc {
+	if after < gc {
 		return fmt.Errorf("cursor %d is older than the kept tombstones (%d): %w", after, gc, rag.ErrCursorExpired)
 	}
 	return nil

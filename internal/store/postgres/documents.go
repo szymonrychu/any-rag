@@ -140,9 +140,9 @@ func (s *Store) PutDocument(ctx context.Context, p rag.Principal, w store.Docume
 			}
 			id, version = rag.DocumentID(u.String()), 1
 			_, err = tx.ExecContext(ctx, `INSERT INTO documents
-				(id, tenant_id, collection_id, path, content_hash, parent_hash, version, origin_instance_id, size_bytes, content, front_matter, acl_rule_id, acl_config_hash, updated_at)
-				VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12, $13, $14)`,
-				id, p.TenantID, col, w.Ref.Path, w.ContentHash, w.ParentHash, version, w.OriginInstanceID, w.SizeBytes, w.Content, string(fm), w.ACLRuleID, w.ACLConfigHash, now())
+				(id, tenant_id, collection_id, path, content_hash, parent_hash, version, origin_instance_id, size_bytes, content, front_matter, acl_rule_id, acl_config_hash, sync_source, updated_at)
+				VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12, $13, $14, $15)`,
+				id, p.TenantID, col, w.Ref.Path, w.ContentHash, w.ParentHash, version, w.OriginInstanceID, w.SizeBytes, w.Content, string(fm), w.ACLRuleID, w.ACLConfigHash, w.SyncSource, now())
 			if err != nil {
 				return err
 			}
@@ -155,10 +155,10 @@ func (s *Store) PutDocument(ctx context.Context, p rag.Principal, w store.Docume
 			version++
 			if _, err := tx.ExecContext(ctx, `UPDATE documents SET content_hash = $1, parent_hash = $2, version = $3,
 				origin_instance_id = $4, size_bytes = $5, content = $6, front_matter = $7::jsonb, acl_rule_id = $8, acl_config_hash = $9,
-				status = $10, deleted_at = NULL, updated_at = $11
-				WHERE tenant_id = $12 AND id = $13`,
+				sync_source = $10, status = $11, deleted_at = NULL, updated_at = $12
+				WHERE tenant_id = $13 AND id = $14`,
 				w.ContentHash, w.ParentHash, version, w.OriginInstanceID, w.SizeBytes, w.Content, string(fm), w.ACLRuleID, w.ACLConfigHash,
-				store.StatusPending, now(), p.TenantID, id); err != nil {
+				w.SyncSource, store.StatusPending, now(), p.TenantID, id); err != nil {
 				return err
 			}
 		}
@@ -362,7 +362,7 @@ func (s *Store) ListChunks(ctx context.Context, p rag.Principal, ref rag.DocRef)
 }
 
 // Changes returns the collection's feed entries after the cursor.
-func (s *Store) Changes(ctx context.Context, p rag.Principal, collection string, after int64, limit int) ([]rag.Change, error) {
+func (s *Store) Changes(ctx context.Context, p rag.Principal, collection string, after int64, limit int, full bool) ([]rag.Change, error) {
 	if limit <= 0 {
 		limit = store.DefaultChangeLimit
 	}
@@ -370,7 +370,7 @@ func (s *Store) Changes(ctx context.Context, p rag.Principal, collection string,
 	if err != nil {
 		return nil, err
 	}
-	if err := store.CheckCursor(ctx, s.db, after, "SELECT gc_seq FROM collections WHERE tenant_id = $1 AND id = $2", p.TenantID, col); err != nil {
+	if err := store.CheckCursor(ctx, s.db, after, full, "SELECT gc_seq FROM collections WHERE tenant_id = $1 AND id = $2", p.TenantID, col); err != nil {
 		return nil, err
 	}
 	args, err := withACL(p, p.TenantID, col, after)

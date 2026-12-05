@@ -73,7 +73,8 @@ func (e *Engine) spoolChanges(ctx context.Context, p rag.Principal, req rag.Chan
 	hist := map[rag.DocumentID][]string{} // content hashes of each document since the cursor
 	cursor := req.After
 	for {
-		page, err := e.st.Changes(ctx, p, col.Name, cursor, limit)
+		// Pages after the first continue a read already checked.
+		page, err := e.st.Changes(ctx, p, col.Name, cursor, limit, req.Full || cursor != req.After)
 		if err != nil {
 			return nil, err
 		}
@@ -214,7 +215,13 @@ func (e *Engine) writeDocument(ctx context.Context, p rag.Principal, w io.Writer
 // locally. Unless opt.Force, a record whose document here is live with a
 // content hash the sender never had (not its parent nor an ancestor) is a
 // conflict and left alone. A dry run classifies the records and writes nothing.
-func (e *Engine) Apply(ctx context.Context, p rag.Principal, recs io.ReadCloser, opt rag.ApplyOptions) (rep rag.ApplyReport, err error) {
+func (e *Engine) Apply(ctx context.Context, p rag.Principal, recs io.ReadCloser, opt rag.ApplyOptions) (rag.ApplyReport, error) {
+	return e.apply(ctx, p, recs, opt, "", nil)
+}
+
+// apply is Apply recording source on the documents it writes and the path of
+// every document and tombstone record in seen (when not nil).
+func (e *Engine) apply(ctx context.Context, p rag.Principal, recs io.ReadCloser, opt rag.ApplyOptions, source string, seen map[string]bool) (rep rag.ApplyReport, err error) {
 	defer func() { err = errors.Join(err, recs.Close()) }()
 	dec := sync.NewDecoder(recs)
 	first, err := dec.Next()
@@ -259,8 +266,13 @@ func (e *Engine) Apply(ctx context.Context, p rag.Principal, recs io.ReadCloser,
 			accept = nil
 		}
 		ref := rag.DocRef{Collection: name, Path: r.Path}
-		if r.Path == "" && (r.Type == sync.TypeDocument || r.Type == sync.TypeTombstone) {
-			return rep, invalidf("%s record without a path", r.Type)
+		if r.Type == sync.TypeDocument || r.Type == sync.TypeTombstone {
+			if r.Path == "" {
+				return rep, invalidf("%s record without a path", r.Type)
+			}
+			if seen != nil {
+				seen[r.Path] = true
+			}
 		}
 		switch r.Type {
 		case sync.TypeManifest:
@@ -270,7 +282,7 @@ func (e *Engine) Apply(ctx context.Context, p rag.Principal, recs io.ReadCloser,
 				return rep, invalidf("document record %q has empty content", r.Path)
 			}
 			_, hash := normalized([]byte(r.Content))
-			ok, err := e.applyRecord(ctx, p, &rep, ref, r, hash, opt, func() (bool, error) { return e.ingestFile(ctx, p, ref, []byte(r.Content)) })
+			ok, err := e.applyRecord(ctx, p, &rep, ref, r, hash, opt, func() (bool, error) { return e.ingestFile(ctx, p, ref, []byte(r.Content), source) })
 			switch {
 			case err != nil:
 				return rep, err
@@ -313,7 +325,7 @@ func (e *Engine) Apply(ctx context.Context, p rag.Principal, recs io.ReadCloser,
 }
 
 // applyRecord counts one record into rep: forbidden when the rules or the
-// document's own write groups refuse the principal, skipped when the target
+// document's own write groups refuse the principal (checked first), skipped when the target
 // state (hash, "" for deleted) is already here, a conflict when the live
 // version here is not one the sender descends from (unless opt.Force), else
 // applied with write (not on a dry run). It reports whether it was applied.
@@ -333,6 +345,10 @@ func (e *Engine) applyRecord(ctx context.Context, p rag.Principal, rep *rag.Appl
 	switch {
 	case err != nil && !isNotFound(err):
 		return false, err
+	case err == nil && !p.BypassACL() && !slices.ContainsFunc(cur.WriteGroups, func(g string) bool { return slices.Contains(p.Groups, g) }):
+		// The document's own write groups refuse the principal: decided before
+		// comparing hashes, so skipped and conflict counts reveal nothing.
+		return forbidden()
 	case live && cur.ContentHash == hash || !live && hash == "":
 		rep.Skipped++
 		return false, nil

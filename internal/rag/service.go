@@ -12,6 +12,9 @@ type ChangesRequest struct {
 	Collection string `json:"collection"`
 	After      int64  `json:"after"`
 	Limit      int    `json:"limit,omitempty"`
+	// Full marks a read that started at 0 and pages on: its cursor is not
+	// checked against the collected tombstones (no 410).
+	Full bool `json:"full,omitempty"`
 }
 
 // ApplyOptions tunes the sync push side.
@@ -35,6 +38,9 @@ type ApplyReport struct {
 	// Reembed counts applied documents the receiver embeds itself (no
 	// vectors in its embedding space came with them).
 	Reembed int `json:"reembed_queued,omitempty"`
+	// Removed lists the documents a full pull deleted because the remote no
+	// longer sends them (their tombstones were collected).
+	Removed []string `json:"removed,omitempty"`
 	// Cursor is the feed position of the applied records (their manifest's).
 	Cursor int64 `json:"cursor,omitempty"`
 }

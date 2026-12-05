@@ -368,6 +368,9 @@ func (s *Service) Changes(ctx context.Context, _ rag.Principal, req rag.ChangesR
 	if req.Limit > 0 {
 		q.Set("limit", strconv.Itoa(req.Limit))
 	}
+	if req.Full {
+		q.Set("full", "true")
+	}
 	resp, err := s.request(ctx, http.MethodGet, "/sync/changes", q, nil, "")
 	if err != nil {
 		return nil, err

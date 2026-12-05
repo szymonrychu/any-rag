@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/szymonrychu/any-rag/internal/rag"
+	"github.com/szymonrychu/any-rag/internal/store"
 )
 
 // GCTombstones removes documents deleted before the cutoff, in every tenant,
@@ -44,4 +45,11 @@ func (s *Store) SetSyncCursors(ctx context.Context, p rag.Principal, peer, colle
 		ON CONFLICT (tenant_id, remote_url, collection) DO UPDATE SET pull_cursor = excluded.pull_cursor, push_cursor = excluded.push_cursor, updated_at = now()`,
 		p.TenantID, peer, collection, pull, push)
 	return err
+}
+
+// SyncedPaths returns the paths of the collection's live documents whose last
+// version a pull from source wrote.
+func (s *Store) SyncedPaths(ctx context.Context, p rag.Principal, collection, source string) ([]string, error) {
+	return store.Strings(s.db.QueryContext(ctx, `SELECT d.path FROM documents d JOIN collections c ON c.tenant_id = d.tenant_id AND c.id = d.collection_id
+		WHERE d.tenant_id = $1 AND c.name = $2 AND d.sync_source = $3 AND d.deleted_at IS NULL ORDER BY d.path`, p.TenantID, collection, source))
 }

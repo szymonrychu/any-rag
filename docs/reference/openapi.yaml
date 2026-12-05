@@ -69,7 +69,7 @@ paths:
   /api/v1/sync/changes:
     get:
       summary: Change feed as NDJSON
-      parameters: [{name: collection, in: query, required: true, schema: {type: string}}, {name: after, in: query, schema: {type: integer, minimum: 0}}, {name: limit, in: query, schema: {type: integer, minimum: 1}}]
+      parameters: [{name: collection, in: query, required: true, schema: {type: string}}, {name: after, in: query, schema: {type: integer, minimum: 0}}, {name: limit, in: query, schema: {type: integer, minimum: 1}}, {name: full, in: query, description: "true continues a read that started at after=0 (no 410)", schema: {type: boolean}}]
       responses: {"200": {description: NDJSON records, content: {application/x-ndjson: {schema: {type: string}}}}, "400": {$ref: "#/components/responses/E400"}, "401": {$ref: "#/components/responses/E401"}, "403": {$ref: "#/components/responses/E403"}, "404": {$ref: "#/components/responses/E404"}, "410": {$ref: "#/components/responses/E410"}}
   /api/v1/sync/apply:
     post:
@@ -185,5 +185,5 @@ components:
     E404: {description: Not found, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
     E409: {description: Already exists, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
     E413: {description: Request body too large, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
-    E410: {description: "Sync cursor older than the kept tombstones: read the feed again from after=0", content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+    E410: {description: "Sync cursor older than the kept tombstones: read the feed again from after=0, paging on with full=true", content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
     E501: {description: Not implemented, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}

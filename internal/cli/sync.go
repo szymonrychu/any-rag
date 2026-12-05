@@ -124,8 +124,12 @@ moves only past applied and skipped documents. A push reports a conflict for
 a document changed on the remote since this instance last had it: --force
 overwrites it, --skip leaves it and moves on. A pull receives only the
 documents the remote lets the credentials read. --dry-run reports what would
-change. After a 410 (tombstones older than the cursor were removed), run again
-with --full. The token is remote.token (ANY_RAG_REMOTE__TOKEN) or the cached
+change. After a 410 (tombstones newer than the cursor were collected), run
+again with --full: a full pull re-reads the remote's feed and deletes the local
+copies of documents earlier pulls from that remote (and remote subject) wrote
+that the feed no longer carries; local writes and other remotes' documents
+stay. A full push re-sends every document but cannot send deletes collected
+here. The token is remote.token (ANY_RAG_REMOTE__TOKEN) or the cached
 login; remote.token is sent only to remote.url when that is set.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) (err error) {
@@ -180,9 +184,14 @@ login; remote.token is sent only to remote.url when that is set.`,
 			}
 			// The report is printed also on failure: it says what conflicted.
 			return errors.Join(err, printResult(cmd, rep, func(w io.Writer) error {
-				if _, err := fmt.Fprintf(w, "%s %s: applied %d, skipped %d, conflicts %d, forbidden %d, reembed %d\n", prefix, req.Collection,
-					rep.Applied, rep.Skipped, len(rep.Conflicts), len(rep.Forbidden), rep.Reembed); err != nil {
+				if _, err := fmt.Fprintf(w, "%s %s: applied %d, skipped %d, conflicts %d, forbidden %d, reembed %d, removed %d\n", prefix, req.Collection,
+					rep.Applied, rep.Skipped, len(rep.Conflicts), len(rep.Forbidden), rep.Reembed, len(rep.Removed)); err != nil {
 					return err
+				}
+				for _, path := range rep.Removed {
+					if _, err := fmt.Fprintf(w, "removed %s\n", path); err != nil {
+						return err
+					}
 				}
 				for _, path := range rep.Conflicts {
 					if _, err := fmt.Fprintf(w, "conflict %s\n", path); err != nil {
@@ -202,7 +211,7 @@ login; remote.token is sent only to remote.url when that is set.`,
 	cmd.Flags().String("remote", "", "remote any-rag URL (default remote.url)")
 	cmd.Flags().Bool("skip", false, "leave conflicting and forbidden documents and move the cursor past them")
 	cmd.Flags().Bool("dry-run", false, "report what would change, write nothing, keep the cursor")
-	cmd.Flags().Bool("full", false, "read the feed from its start (needed after a 410)")
+	cmd.Flags().Bool("full", false, "read the feed from its start (after a 410); a pull also removes documents the remote no longer has")
 	if push {
 		cmd.Flags().Bool("force", false, "overwrite documents that changed on the remote")
 	}

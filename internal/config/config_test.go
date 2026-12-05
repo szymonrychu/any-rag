@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/szymonrychu/any-rag/internal/config"
 )
@@ -460,7 +461,7 @@ func TestValidateRejectsMalformedAccessGlob(t *testing.T) {
 	}
 }
 
-func TestValidateRequiresTokenAuthSettings(t *testing.T) {
+func TestValidateRejectsInvalidSettings(t *testing.T) {
 	for name, tc := range map[string]struct {
 		mut  func(*config.Config)
 		want string
@@ -471,6 +472,8 @@ func TestValidateRequiresTokenAuthSettings(t *testing.T) {
 		}, "auth.oidc.issuer"},
 		"groups_map to the wildcard":   {func(c *config.Config) { c.Auth.Claims.GroupsMap = map[string]string{"idp-all": "*"} }, "auth.claims.groups_map"},
 		"groups_map to an empty group": {func(c *config.Config) { c.Auth.Claims.GroupsMap = map[string]string{"idp-x": ""} }, "auth.claims.groups_map"},
+		"zero tombstone retention":     {func(c *config.Config) { c.Sync.TombstoneRetention = 0 }, "sync.tombstone_retention"},
+		"negative tombstone retention": {func(c *config.Config) { c.Sync.TombstoneRetention = -time.Hour }, "sync.tombstone_retention"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			cfg := config.Default()

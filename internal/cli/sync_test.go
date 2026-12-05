@@ -4,9 +4,12 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"net"
+	"net/http"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/szymonrychu/any-rag/internal/auth/authtest"
 	"github.com/szymonrychu/any-rag/internal/cli"
@@ -125,7 +128,11 @@ func TestPushPullBetweenTwoInstancesThroughServe(t *testing.T) {
 	// b changes c.md on the server after a last had it: a's edit conflicts.
 	a.put("c.md", "# C\n\none\n")
 	sync(a, "push")
-	sync(b, "pull")
+	wantReport(t, sync(b, "pull", "--dry-run"), "pull dry run docs: applied 1")
+	if h := b.hash("c.md"); h != "" {
+		t.Fatalf("c.md on b after pull --dry-run = %q, want nothing written", h)
+	}
+	wantReport(t, sync(b, "pull"), "pulled docs: applied 1") // the dry run kept the cursor
 	b.put("c.md", "# C\n\ntwo from b\n")
 	b.put("c.md", "# C\n\nthree from b\n") // two local edits between syncs still fast-forward
 	wantReport(t, sync(b, "push"), "pushed docs: applied 1")
@@ -145,6 +152,75 @@ func TestPushPullBetweenTwoInstancesThroughServe(t *testing.T) {
 	a.put("c.md", "# C\n\nsix from a\n")
 	wantReport(t, sync(a, "push", "--skip"), "conflict c.md")
 	wantReport(t, sync(a, "push"), "pushed docs: applied 0, skipped 0, conflicts 0")
+
+	// A local delete of a document edited on the remote since is a conflict.
+	sync(b, "pull")
+	b.put("c.md", "# C\n\nseven from b\n")
+	sync(b, "push")
+	a.must("delete", "docs/c.md")
+	out, err = a.run("", "push", "--remote", base, "--collection", "docs")
+	if err == nil || !strings.Contains(out, "conflict c.md") {
+		t.Fatalf("push of a delete of a remotely edited document = %q, %v; want an error naming c.md", out, err)
+	}
+	sync(a, "pull")
+	if b.hash("c.md") == "" || a.hash("c.md") != b.hash("c.md") {
+		t.Fatal("the conflicting delete reached the remote")
+	}
+}
+
+// TestPullFullRemovesDocumentsWhoseTombstonesWereCollected: once the remote's
+// GC removed a tombstone, a laggard's pull gets 410; pull --full then removes
+// the local copy of the remotely deleted document and keeps a local-only one.
+func TestPullFullRemovesDocumentsWhoseTombstonesWereCollected(t *testing.T) {
+	isolateUserConfig(t)
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	listen := l.Addr().String() // the same address after the restart: the peer key stays
+	_ = l.Close()
+	db, cfg := filepath.Join(t.TempDir(), "remote.db"), serveCfg+"sync: {tombstone_retention: 1ns}\n"
+	base, done, stop := startServeDB(t, cfg, listen, db)
+	stub := embedStub(t)
+	a, lag := newPeer(t, stub), newPeer(t, stub)
+	sync := func(p *peer, verb string, flags ...string) string {
+		t.Helper()
+		return p.must(append([]string{verb, "--remote", base, "--collection", "docs"}, flags...)...)
+	}
+	a.put("gone.md", "# Gone\n\nconfidential\n")
+	a.put("kept.md", "# Kept\n\nstays\n")
+	sync(a, "push")
+	lag.put("local.md", "# Local\n\nnever synced\n")
+	wantReport(t, sync(lag, "pull"), "pulled docs: applied 2")
+	a.must("delete", "docs/gone.md")
+	sync(a, "push")
+
+	stop()
+	if err := <-done; err != nil {
+		t.Fatalf("serve stopped with %v", err)
+	}
+	base, _, _ = startServeDB(t, cfg, listen, db) // startup queues the tombstone GC
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		resp, err := http.Get(base + "/api/v1/sync/changes?collection=docs&after=1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode == http.StatusGone {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("changes after an old cursor = %d, want 410 once the GC ran", resp.StatusCode)
+		}
+	}
+	if out, err := lag.run("", "pull", "--remote", base, "--collection", "docs"); err == nil || !strings.Contains(err.Error(), "pull --full") {
+		t.Fatalf("laggard pull = %q, %v; want an error pointing at pull --full", out, err)
+	}
+	wantReport(t, sync(lag, "pull", "--full"), "removed 1")
+	if lag.hash("gone.md") != "" || lag.hash("kept.md") == "" || lag.hash("local.md") == "" {
+		t.Fatalf("after pull --full: gone.md %q, kept.md %q, local.md %q; want gone.md removed, the others kept",
+			lag.hash("gone.md"), lag.hash("kept.md"), lag.hash("local.md"))
+	}
 }
 
 // TestSyncStaysInTheTokensTenant: the server applies and serves records only

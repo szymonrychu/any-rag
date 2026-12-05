@@ -56,7 +56,7 @@ func (e *Engine) Ingest(ctx context.Context, p rag.Principal, req rag.IngestRequ
 	var changed []rag.DocRef
 	for _, f := range req.Files {
 		ref := rag.DocRef{Collection: req.Collection, Path: f.Path}
-		ok, err := e.ingestFile(ctx, p, ref, f.Content)
+		ok, err := e.ingestFile(ctx, p, ref, f.Content, "")
 		if err != nil {
 			// Files already written still need their embedding.
 			if len(changed) > 0 {
@@ -116,8 +116,9 @@ func (e *Engine) waitEmbedded(ctx context.Context, p rag.Principal, id rag.JobID
 	}
 }
 
-// ingestFile writes one file and reports whether its content changed.
-func (e *Engine) ingestFile(ctx context.Context, p rag.Principal, ref rag.DocRef, content []byte) (bool, error) {
+// ingestFile writes one file and reports whether its content changed; source
+// names the pull that wrote it (” for a local write).
+func (e *Engine) ingestFile(ctx context.Context, p rag.Principal, ref rag.DocRef, content []byte, source string) (bool, error) {
 	stamp, err := e.rules.AuthorizeWrite(p, ref)
 	if err != nil {
 		return false, err
@@ -151,7 +152,7 @@ func (e *Engine) ingestFile(ctx context.Context, p rag.Principal, ref rag.DocRef
 		return false, err
 	}
 	_, err = e.st.PutDocument(ctx, p, store.DocumentWrite{Ref: ref, ContentHash: hash, ParentHash: prev.ContentHash,
-		OriginInstanceID: origin, SizeBytes: int64(len(src)), Content: string(src), FrontMatter: doc.FrontMatter,
+		OriginInstanceID: origin, SizeBytes: int64(len(src)), Content: string(src), SyncSource: source, FrontMatter: doc.FrontMatter,
 		ACLRuleID: stamp.RuleID, ACLConfigHash: e.rules.Hash(), ReadGroups: stamp.Read, WriteGroups: stamp.Write, Chunks: chunks})
 	return err == nil, err
 }

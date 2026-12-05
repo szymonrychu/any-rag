@@ -120,6 +120,40 @@ func TestApplyTombstoneDeletesAndRerunIsIdempotent(t *testing.T) {
 	}
 }
 
+// TestApplyAuthorizesTheDocumentBeforeComparingIt: a principal the rules let
+// write but the document's own stamped write groups do not (rules changed, the
+// restamp not run yet) gets forbidden for both an identical and a diverged
+// record, so skipped and conflict counts never reveal the stored content hash.
+func TestApplyAuthorizesTheDocumentBeforeComparingIt(t *testing.T) {
+	ctx := context.Background()
+	var n atomic.Int64
+	cfg := stubConfig(databases(t)["sqlite"](t), "a")
+	cfg.Access.Rules[0].Write = []string{"old"}
+	first := open(t, cfg, &n)
+	if _, err := first.Ingest(ctx, first.LocalPrincipal(), rag.IngestRequest{Collection: "docs", Files: corpus[:1], Wait: true}); err != nil {
+		t.Fatal(err)
+	}
+	_ = first.Close()
+	cfg.Access.Rules[0].Write = []string{"w"}
+	e := open(t, cfg, &n) // no Drain: the documents keep the "old" write group
+	writer := rag.Principal{Subject: "w", TenantID: "default", Groups: []string{"w"}}
+	for name, content := range map[string]string{"identical": string(corpus[0].Content), "diverged": "# Cats\n\nSomething else.\n"} {
+		t.Run(name, func(t *testing.T) {
+			var feed bytes.Buffer
+			for _, r := range []sync.Record{{Type: sync.TypeManifest, Format: sync.Format, Collection: "docs"},
+				{Type: sync.TypeDocument, Path: "cats.md", ParentHash: "unrelated", Content: content}} {
+				if err := sync.Encode(&feed, r); err != nil {
+					t.Fatal(err)
+				}
+			}
+			rep, err := e.Apply(ctx, writer, io.NopCloser(&feed), rag.ApplyOptions{Collection: "docs"})
+			if err != nil || rep.Applied != 0 || rep.Skipped != 0 || len(rep.Conflicts) != 0 || !slices.Equal(rep.Forbidden, []string{"cats.md"}) {
+				t.Fatalf("Apply = %+v, %v; want only cats.md forbidden", rep, err)
+			}
+		})
+	}
+}
+
 func TestApplyRejectsRecordsWithoutManifest(t *testing.T) {
 	var n atomic.Int64
 	e := open(t, stubConfig(databases(t)["sqlite"](t), "a"), &n)
