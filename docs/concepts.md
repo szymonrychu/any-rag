@@ -8,7 +8,7 @@
 
 **Space.** The embedding space: provider, model, revision, dimensions, prefixes and normalisation, hashed to a key. Vectors from different spaces are never compared, so changing a collection's embedder re-embeds it instead of mixing vectors.
 
-**Job.** Background work in a status-guarded queue (`queued`, `running`, `done`, `failed`, `dead`). Ingesting stores the document as `pending` and queues an `embed_document` job for its collection; the document becomes searchable when it is `ready`. Locally, CLI commands run the due jobs inline and `ingest` waits for them (`--wait=false` only queues); `any-rag mcp` and `any-rag ui` also run workers beside them while they are up; `serve` runs workers per `server.roles`. Inspect with `any-rag jobs list`.
+**Job.** Background work in a status-guarded queue (`queued`, `running`, `done`, `failed`, `dead`). Ingesting stores the document as `pending` and queues an `embed_document` job for its collection; the document becomes searchable when it is `ready`. Locally, only the commands that wait (`ingest` and `sync import`, `--wait` on by default) run the due jobs inline, and `--wait=false` only queues; `any-rag mcp` and `any-rag ui` also run workers beside them while they are up; `serve` runs workers per `server.roles`. Inspect with `any-rag jobs list`.
 
 **Tenant.** The isolation boundary taken from the token (or `tenancy.default_tenant` locally). Every table row and query is tenant-scoped.
 
