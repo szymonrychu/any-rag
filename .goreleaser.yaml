@@ -1,0 +1,63 @@
+version: 2
+project_name: any-rag
+
+snapshot:
+  version_template: "{{ incpatch .Version }}-snapshot"
+
+before:
+  hooks:
+    - go mod download
+
+builds:
+  - id: any-rag
+    main: ./cmd/any-rag
+    binary: any-rag
+    env:
+      - CGO_ENABLED=0
+    goos: [linux, darwin, windows]
+    goarch: [amd64, arm64]
+    flags: [-trimpath]
+    ldflags:
+      - -s -w
+      - -X github.com/szymonrychu/any-rag/internal/version.Version={{ .Version }}
+      - -X github.com/szymonrychu/any-rag/internal/version.Commit={{ .FullCommit }}
+      - -X github.com/szymonrychu/any-rag/internal/version.Date={{ .CommitDate }}
+
+archives:
+  - id: any-rag
+    formats: [zip]
+    name_template: "any-rag_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    files: [LICENSE, README.md]
+
+checksum:
+  name_template: checksums.txt
+  algorithm: sha256
+
+sboms:
+  - id: archives
+    artifacts: archive
+
+dockers_v2:
+  - id: image
+    ids: [any-rag]
+    dockerfile: Dockerfile
+    platforms: [linux/amd64, linux/arm64]
+    images:
+      - ghcr.io/szymonrychu/any-rag
+      # Empty (and dropped) when the Docker Hub namespace is not provided.
+      - '{{ if .Env.DOCKERHUB_NAMESPACE }}docker.io/{{ .Env.DOCKERHUB_NAMESPACE }}/any-rag{{ end }}'
+    tags:
+      - "{{ .Version }}"
+      - "{{ .Major }}.{{ .Minor }}"
+      - latest
+    labels:
+      org.opencontainers.image.source: "https://github.com/szymonrychu/any-rag"
+      org.opencontainers.image.licenses: Apache-2.0
+      org.opencontainers.image.revision: "{{ .FullCommit }}"
+      org.opencontainers.image.version: "{{ .Version }}"
+
+release:
+  github:
+    owner: szymonrychu
+    name: any-rag
+  prerelease: auto

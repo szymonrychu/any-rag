@@ -2,6 +2,9 @@
 go = "1.27.4"
 golangci-lint = "2.15.0"
 gitleaks = "8.30.1"
+goreleaser = "2.20.4"
+"go:github.com/google/go-licenses/v2" = "2.0.1"
+"aqua:anchore/syft" = "1.57.2"
 
 [env]
 CGO_ENABLED = "0"
@@ -34,3 +37,16 @@ run = "golangci-lint fmt ./..."
 [tasks."docs:gen"]
 description = "Regenerate docs/reference (config schema, config table, CLI reference)"
 run = "go run ./tools/gendocs"
+
+[tasks.licenses]
+description = "Fail when a dependency has a license outside the allowlist"
+# segmentio/asm is MIT-0 (license file not detected by go-licenses).
+run = "go-licenses check ./cmd/... --ignore github.com/segmentio/asm --allowed_licenses=Apache-2.0,BSD-2-Clause,BSD-3-Clause,MIT,ISC,MPL-2.0"
+
+[tasks."release:snapshot"]
+description = "Dry-run release: binaries, zips, checksums, SBOMs and images, nothing published (needs Docker for images)"
+run = "goreleaser release --snapshot --clean --skip=publish"
+
+[tasks."smoke:image"]
+description = "Run an image and check /readyz plus one ingest and search: mise run smoke:image IMAGE"
+run = "scripts/smoke-image.sh"
