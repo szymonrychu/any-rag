@@ -15,7 +15,6 @@ Manage the local embedding model cache
       --database-url string   database URL
       --log-format string     log format: text or json
       --log-level string      log level: debug, info, warn, error
-  -o, --output string         output format: text or json (default "text")
 ```
 
 ### SEE ALSO

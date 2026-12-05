@@ -19,6 +19,7 @@ any-rag ingest <path|glob|-> ... [flags]
 ```
       --collection string   target collection (required)
   -h, --help                help for ingest
+  -o, --output string       output format: text or json (default "text")
       --path string         document path used for stdin (-) (default "stdin.md")
       --wait                wait until the documents are embedded (--wait=false only queues them) (default true)
 ```
@@ -30,7 +31,6 @@ any-rag ingest <path|glob|-> ... [flags]
       --database-url string   database URL
       --log-format string     log format: text or json
       --log-level string      log level: debug, info, warn, error
-  -o, --output string         output format: text or json (default "text")
 ```
 
 ### SEE ALSO
