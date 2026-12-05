@@ -7,6 +7,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/szymonrychu/any-rag/internal/rag"
 )
 
 // ErrInvalid marks an error caused by invalid configuration; the CLI maps it to
@@ -75,7 +77,7 @@ func (c Config) Validate() error {
 	if c.Queue.MaxAttempts < 1 {
 		bad("queue.max_attempts: must be at least 1")
 	}
-	if err := c.Access.ValidateGlobs(); err != nil {
+	if err := c.Access.Validate(); err != nil {
 		errs = append(errs, err)
 	}
 	oneOf("log.level", c.Log.Level, "debug", "info", "warn", "error")
@@ -83,14 +85,15 @@ func (c Config) Validate() error {
 	return errors.Join(errs...)
 }
 
-// ValidateGlobs reports the first malformed collection or path glob.
-func (a Access) ValidateGlobs() error {
-	if slices.Contains(a.Admins, "*") {
-		return errors.New(`access.admins: group "*" is reserved for local.principal.groups`)
+// Validate reports the first problem in the access section: the reserved
+// wildcard group in admins or rule groups, or a malformed collection or path glob.
+func (a Access) Validate() error {
+	if slices.Contains(a.Admins, rag.WildcardGroup) {
+		return fmt.Errorf("access.admins: group %q is reserved for local.principal.groups", rag.WildcardGroup)
 	}
 	for i, r := range a.Rules {
-		if slices.Contains(r.Read, "*") || slices.Contains(r.Write, "*") {
-			return fmt.Errorf(`access.rules[%d]: group "*" is reserved for local.principal.groups`, i)
+		if slices.Contains(r.Read, rag.WildcardGroup) || slices.Contains(r.Write, rag.WildcardGroup) {
+			return fmt.Errorf("access.rules[%d]: group %q is reserved for local.principal.groups", i, rag.WildcardGroup)
 		}
 		for _, g := range []string{r.Collection, r.Path} {
 			for seg := range strings.SplitSeq(g, "/") {

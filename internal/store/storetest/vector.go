@@ -198,7 +198,7 @@ func RunVector(t *testing.T, open Opener, exact bool) {
 		if got, _ := f.s.KNN(ctx, admin, query); len(got) != 34 {
 			t.Errorf("admin sees %d hits, want 34 (30 secret, shared, 3 open): %v", len(got), hitIDs(got))
 		}
-		wild := rag.Principal{Subject: "w", TenantID: f.a.TenantID, Groups: []string{"*"}}
+		wild := rag.Principal{Subject: "w", TenantID: f.a.TenantID, Groups: []string{rag.WildcardGroup}}
 		if got, _ := f.s.KNN(ctx, wild, query); len(got) != 0 {
 			t.Errorf("literal * group without AllGroups sees %v", hitIDs(got))
 		}

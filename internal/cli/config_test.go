@@ -3,6 +3,7 @@ package cli_test
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -111,9 +112,15 @@ func TestConfigErrorsExitConfigCode(t *testing.T) {
 }
 
 func TestInvalidConfigSentinelExitsConfigCode(t *testing.T) {
-	err := fmt.Errorf("embedder %q: %w: dimensions mismatch", "mini", config.ErrInvalid)
-	if got := cli.ExitCode(err); got != cli.ExitConfig {
-		t.Errorf("exit code = %d, want %d", got, cli.ExitConfig)
+	sentinel := fmt.Errorf("embedder %q: %w: dimensions mismatch", "mini", config.ErrInvalid)
+	for name, err := range map[string]error{
+		"wrapped sentinel":         sentinel,
+		"usage error wrapping it":  &cli.UsageError{Err: sentinel},
+		"config error of any kind": &cli.ConfigError{Err: errors.New("bad yaml")},
+	} {
+		if got := cli.ExitCode(err); got != cli.ExitConfig {
+			t.Errorf("%s: exit code = %d, want %d", name, got, cli.ExitConfig)
+		}
 	}
 }
 

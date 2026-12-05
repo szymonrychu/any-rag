@@ -17,11 +17,12 @@ const (
 	ExitConfig  = 78
 )
 
-// ConfigError marks an error caused by invalid configuration (exit 78).
+// ConfigError marks an error caused by invalid configuration (exit 78). It
+// unwraps to config.ErrInvalid, the one sentinel ExitCode maps to 78.
 type ConfigError struct{ Err error }
 
-func (e *ConfigError) Error() string { return e.Err.Error() }
-func (e *ConfigError) Unwrap() error { return e.Err }
+func (e *ConfigError) Error() string   { return e.Err.Error() }
+func (e *ConfigError) Unwrap() []error { return []error{e.Err, config.ErrInvalid} }
 
 // UsageError marks an error caused by bad command-line usage (exit 2).
 type UsageError struct{ Err error }
@@ -31,12 +32,11 @@ func (e *UsageError) Unwrap() error { return e.Err }
 
 // ExitCode maps an error to a process exit code; nil maps to 0.
 func ExitCode(err error) int {
-	var ce *ConfigError
 	var ue *UsageError
 	switch {
 	case err == nil:
 		return 0
-	case errors.As(err, &ce), errors.Is(err, config.ErrInvalid):
+	case errors.Is(err, config.ErrInvalid):
 		return ExitConfig
 	case errors.As(err, &ue):
 		return ExitUsage

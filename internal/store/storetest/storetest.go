@@ -400,7 +400,7 @@ func Run(t *testing.T, open Opener) {
 		if _, err := f.s.PutDocument(ctx, f.a, write(ref, "h1", chunk("c1", 0, "x"))); err != nil { // read r1,r2 write w1
 			t.Fatal(err)
 		}
-		star, other := reader("default", "*"), reader("default", "zz")
+		star, other := reader("default", rag.WildcardGroup), reader("default", "zz")
 		star.AllGroups = true // trusted flag, as the local loader sets it
 		if _, err := f.s.GetDocument(ctx, star, ref); err != nil {
 			t.Errorf("wildcard GetDocument: %v", err)
@@ -414,13 +414,23 @@ func Run(t *testing.T, open Opener) {
 		if got, _ := f.s.Changes(ctx, star, "docs", 0, 0); len(got) != 1 {
 			t.Errorf("wildcard Changes = %+v", got)
 		}
-		if _, err := f.s.GetDocument(ctx, reader("default", "*"), ref); !errors.Is(err, store.ErrNotFound) {
+		literal := reader("default", rag.WildcardGroup)
+		if _, err := f.s.GetDocument(ctx, literal, ref); !errors.Is(err, store.ErrNotFound) {
 			t.Errorf("a literal * group without AllGroups reads: %v", err)
 		}
-		if _, err := f.s.PutDocument(ctx, reader("default", "*"), write(ref, "h3")); !errors.Is(err, store.ErrNotFound) {
+		if _, err := f.s.GetChunk(ctx, literal, "c1"); !errors.Is(err, store.ErrNotFound) {
+			t.Errorf("a literal * group without AllGroups reads a chunk: %v", err)
+		}
+		if got, _ := f.s.ListChunks(ctx, literal, ref); len(got) != 0 {
+			t.Errorf("a literal * group without AllGroups lists chunks %+v", got)
+		}
+		if got, _ := f.s.Changes(ctx, literal, "docs", 0, 0); len(got) != 0 {
+			t.Errorf("a literal * group without AllGroups sees changes %+v", got)
+		}
+		if _, err := f.s.PutDocument(ctx, reader("default", rag.WildcardGroup), write(ref, "h3")); !errors.Is(err, store.ErrNotFound) {
 			t.Errorf("a literal * group without AllGroups writes: %v", err)
 		}
-		if _, err := f.s.GetDocument(ctx, rag.Principal{TenantID: "other", Groups: []string{"*"}, AllGroups: true}, ref); !errors.Is(err, store.ErrNotFound) {
+		if _, err := f.s.GetDocument(ctx, rag.Principal{TenantID: "other", Groups: []string{rag.WildcardGroup}, AllGroups: true}, ref); !errors.Is(err, store.ErrNotFound) {
 			t.Errorf("wildcard in another tenant: %v", err)
 		}
 		if _, err := f.s.PutDocument(ctx, star, write(ref, "h2")); err != nil {
