@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"log/slog"
 
 	"github.com/spf13/cobra"
 
@@ -26,7 +27,13 @@ func loadConfig(cmd *cobra.Command) (*config.Config, error) {
 			flags[name] = f.Value.String()
 		}
 	}
-	cfg, err := config.Load(config.Options{Path: path, Flags: flags})
+	cfg, err := config.Load(config.Options{
+		Path:  path,
+		Flags: flags,
+		NewLogger: func(l config.Log) *slog.Logger {
+			return NewLogger(cmd.ErrOrStderr(), l.Level, l.Format)
+		},
+	})
 	if err != nil {
 		return nil, &ConfigError{Err: err}
 	}

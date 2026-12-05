@@ -170,7 +170,8 @@ func dataDir() string {
 
 const redacted = "***"
 
-// Redacted returns a deep copy with secret values masked.
+// Redacted returns a copy with secret values masked; the maps it masks are copied,
+// other shared slices are not modified.
 func (c Config) Redacted() Redacted {
 	out := c
 	out.Embedders = make(map[string]Embedder, len(c.Embedders))
@@ -206,11 +207,17 @@ func maskValues(m map[string]any) map[string]any {
 	return out
 }
 
-// secretKeyRe matches keys whose values must never be shown.
-var secretKeyRe = regexp.MustCompile(`(?i)password|secret|token`)
+// secretWords is the one list of key-name fragments whose values must never be shown.
+const secretWords = `password|secret|token|api_?key|key|sig|auth`
 
-// dsnSecretRe matches password-like key=value pairs of a libpq keyword DSN.
-var dsnSecretRe = regexp.MustCompile(`(?i)(\b[\w.-]*(?:password|secret|token)[\w.-]*\s*=\s*)('(?:[^'\\]|\\.)*'|\S+)`)
+// secretKeyRe matches URL query keys whose values must never be shown.
+var secretKeyRe = regexp.MustCompile(`(?i)` + secretWords)
+
+// dsnSecretRe matches secret-like key=value pairs of a libpq keyword DSN.
+var dsnSecretRe = regexp.MustCompile(`(?i)(\b[\w.-]*(?:` + secretWords + `)[\w.-]*\s*=\s*)('(?:[^'\\]|\\.)*'|\S+)`)
+
+// queryTokenRe splits a query into pairs and their "&" or ";" separators.
+var queryTokenRe = regexp.MustCompile(`[^&;]+|[&;]`)
 
 // redactURL masks the userinfo password and password-like query values of a URL,
 // and password-like values of a keyword DSN. An unparseable value is fully masked.
@@ -224,23 +231,23 @@ func redactURL(raw string) string {
 	}
 	userinfo := ""
 	if u.User != nil {
-		userinfo = url.User(u.User.Username()).String()
 		if _, has := u.User.Password(); has {
-			userinfo += ":" + redacted
+			userinfo = url.User(u.User.Username()).String() + ":" + redacted + "@"
+		} else {
+			userinfo = redacted + "@"
 		}
-		userinfo += "@"
 	}
-	pairs := strings.Split(u.RawQuery, "&")
-	for i, p := range pairs {
-		key, _, hasVal := strings.Cut(p, "=")
-		if k, err := url.QueryUnescape(key); err == nil {
+	u.RawQuery = queryTokenRe.ReplaceAllStringFunc(u.RawQuery, func(p string) string {
+		rawKey, _, hasVal := strings.Cut(p, "=")
+		key := rawKey
+		if k, err := url.QueryUnescape(rawKey); err == nil {
 			key = k
 		}
 		if hasVal && secretKeyRe.MatchString(key) {
-			pairs[i] = p[:strings.Index(p, "=")+1] + redacted
+			return rawKey + "=" + redacted
 		}
-	}
-	u.RawQuery = strings.Join(pairs, "&")
+		return p
+	})
 	u.User = nil
 	out := u.String()
 	if userinfo != "" {

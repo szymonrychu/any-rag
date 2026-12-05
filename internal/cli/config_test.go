@@ -76,3 +76,45 @@ func TestLoggerWritesToStderrAtConfiguredLevel(t *testing.T) {
 		t.Errorf("logger output: %q", buf.String())
 	}
 }
+
+func TestConfigErrorsExitConfigCode(t *testing.T) {
+	cases := []struct {
+		name string
+		args []string
+	}{
+		{"unknown key", []string{"config", "validate", "--config", cfgFile(t, "queue:\n  wrokers: 3\n")}},
+		{"missing config file", []string{"config", "validate", "--config", filepath.Join(t.TempDir(), "nope.yaml")}},
+	}
+	for _, tc := range cases {
+		_, err := runCLI(t, tc.args...)
+		if got := cli.ExitCode(err); got != 78 {
+			t.Errorf("%s: exit code = %d (err %v), want 78", tc.name, got, err)
+		}
+	}
+}
+
+func TestIgnoredEnvWarningFollowsLogFlags(t *testing.T) {
+	t.Setenv("ANY_RAG_LOG_LEVEL", "x")
+	path := cfgFile(t, "log:\n  level: debug\n")
+	cases := []struct {
+		name     string
+		args     []string
+		contains string
+		silent   bool
+	}{
+		{"json format", []string{"--log-format", "json"}, `"msg":"ignoring ENV variable`, false},
+		{"level error hides warning", []string{"--log-level", "error"}, "", true},
+	}
+	for _, tc := range cases {
+		out, err := runCLI(t, append([]string{"config", "validate", "--config", path}, tc.args...)...)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if tc.silent && strings.Contains(out, "ignoring ENV") {
+			t.Errorf("%s: warning should be hidden: %s", tc.name, out)
+		}
+		if !tc.silent && !strings.Contains(out, tc.contains) {
+			t.Errorf("%s: want %q in %s", tc.name, tc.contains, out)
+		}
+	}
+}

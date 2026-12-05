@@ -155,9 +155,9 @@ func TestLoadWarnsOnIgnoredEnvNamesWithoutValue(t *testing.T) {
 	t.Setenv("ANY_RAG_UI_SESSION_KEY", "also-secret")
 	t.Setenv("ANY_RAG_KEY_SRC", "src-secret")
 	var buf bytes.Buffer
-	logger := slog.New(slog.NewTextHandler(&buf, nil))
+	newLogger := func(config.Log) *slog.Logger { return slog.New(slog.NewTextHandler(&buf, nil)) }
 
-	if _, err := config.Load(config.Options{Path: path, Logger: logger}); err != nil {
+	if _, err := config.Load(config.Options{Path: path, NewLogger: newLogger}); err != nil {
 		t.Fatalf("load: %v", err)
 	}
 	out := buf.String()
@@ -226,6 +226,12 @@ func TestRedactURLMasksSecrets(t *testing.T) {
 		{"keyword dsn", "host=h.example.com user=u password=hunter2 dbname=d", "host=h.example.com user=u password=*** dbname=d"},
 		{"keyword dsn quoted", "host=h password='a b' sslpassword=x", "host=h password=*** sslpassword=***"},
 		{"plain url", "https://h.example.com/db", "https://h.example.com/db"},
+		{"semicolon separator", "https://h.example.com/x?a=b;token=abc;c=d", "https://h.example.com/x?a=b;token=***;c=d"},
+		{"mixed separators", "https://h.example.com/x?sig=1&a=b;auth=2", "https://h.example.com/x?sig=***&a=b;auth=***"},
+		{"api_key query", "https://h.example.com/x?api_key=k1&apikey=k2&key=k3", "https://h.example.com/x?api_key=***&apikey=***&key=***"},
+		{"escaped key name", "https://h.example.com/x?pass%77ord=zz", "https://h.example.com/x?pass%77ord=***"},
+		{"username only userinfo", "https://TOKEN@h.example.com/x", "https://***@h.example.com/x"},
+		{"dsn api key and auth", "host=h apikey=k1 auth=a1 sig=s1 user=u", "host=h apikey=*** auth=*** sig=*** user=u"},
 	}
 	for _, tc := range cases {
 		cfg := config.Default()
@@ -233,6 +239,50 @@ func TestRedactURLMasksSecrets(t *testing.T) {
 		out := cfg.Redacted().String()
 		if !strings.Contains(out, "url: "+tc.want) && !strings.Contains(out, "url: '"+tc.want+"'") && !strings.Contains(out, "url: \""+tc.want+"\"") {
 			t.Errorf("%s: want url %q in:\n%s", tc.name, tc.want, out)
+		}
+	}
+}
+
+func TestLoadEnvBeatsFileAndFlagBeatsEnvForSameKey(t *testing.T) {
+	path := writeYAML(t, "log:\n  level: warn\n")
+	t.Setenv("ANY_RAG_LOG__LEVEL", "error")
+	cases := []struct {
+		name  string
+		flags map[string]string
+		want  string
+	}{
+		{"env only", nil, "error"},
+		{"flag beats env", map[string]string{"log-level": "debug"}, "debug"},
+	}
+	for _, tc := range cases {
+		cfg, err := config.Load(config.Options{Path: path, Flags: tc.flags})
+		if err != nil {
+			t.Fatalf("%s: load: %v", tc.name, err)
+		}
+		if cfg.Log.Level != tc.want {
+			t.Errorf("%s: level = %q, want %q", tc.name, cfg.Log.Level, tc.want)
+		}
+	}
+}
+
+func TestLoadUnknownKeyErrorNamesFullPath(t *testing.T) {
+	path := writeYAML(t, "queue:\n  wrokers: 3\n")
+	_, err := config.Load(config.Options{Path: path})
+	if err == nil || !strings.Contains(err.Error(), "queue.wrokers") {
+		t.Fatalf("want error naming queue.wrokers, got %v", err)
+	}
+}
+
+func TestValidateEmbedderErrorsAreDeterministic(t *testing.T) {
+	cfg := config.Default()
+	cfg.Embedders = map[string]config.Embedder{}
+	for _, n := range []string{"d", "b", "e", "a", "c"} {
+		cfg.Embedders[n] = config.Embedder{Kind: "bad"}
+	}
+	first := cfg.Validate().Error()
+	for i := 0; i < 20; i++ {
+		if got := cfg.Validate().Error(); got != first {
+			t.Fatalf("validate output varies:\n%s\nvs\n%s", first, got)
 		}
 	}
 }

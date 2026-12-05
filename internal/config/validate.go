@@ -31,7 +31,13 @@ func (c Config) Validate() error {
 	if c.Database.URL == "" {
 		bad("database.url: required")
 	}
-	for name, e := range c.Embedders {
+	names := make([]string, 0, len(c.Embedders))
+	for name := range c.Embedders {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	for _, name := range names {
+		e := c.Embedders[name]
 		checkName("embedders."+name, name)
 		oneOf("embedders."+name+".kind", e.Kind, "openai", "local")
 		if e.Model == "" {

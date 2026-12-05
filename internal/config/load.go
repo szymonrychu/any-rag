@@ -31,8 +31,9 @@ type Options struct {
 	Path string
 	// Flags holds the command-line overrides keyed by flag name, see FlagKeys.
 	Flags map[string]string
-	// Logger receives warnings (ignored ENV names); nil means a text logger on stderr.
-	Logger *slog.Logger
+	// NewLogger builds the logger for warnings (ignored ENV names) from the
+	// effective log settings; nil drops the warnings.
+	NewLogger func(Log) *slog.Logger
 }
 
 // FlagKeys maps override flag names to config key paths.
@@ -53,15 +54,6 @@ func Load(opts Options) (*Config, error) {
 		return nil, err
 	}
 	env, ignored := envOverrides(os.Environ(), sources)
-	if len(ignored) > 0 {
-		logger := opts.Logger
-		if logger == nil {
-			logger = slog.New(slog.NewTextHandler(os.Stderr, nil))
-		}
-		for _, name := range ignored {
-			logger.Warn("ignoring ENV variable: config keys need a __ nesting separator, e.g. ANY_RAG_LOG__LEVEL", "name", name)
-		}
-	}
 	if err := k.Load(confmap.Provider(env, "."), nil); err != nil {
 		return nil, err
 	}
@@ -90,7 +82,13 @@ func Load(opts Options) (*Config, error) {
 		},
 	})
 	if err != nil {
-		return nil, fmt.Errorf("decode config: %w", err)
+		return nil, fmt.Errorf("decode config: %w", fullKeyPaths(err))
+	}
+	if opts.NewLogger != nil && len(ignored) > 0 {
+		logger := opts.NewLogger(cfg.Log)
+		for _, name := range ignored {
+			logger.Warn("ignoring ENV variable: config keys need a __ nesting separator, e.g. ANY_RAG_LOG__LEVEL", "name", name)
+		}
 	}
 	if err := cfg.Validate(); err != nil {
 		return nil, err
@@ -174,11 +172,11 @@ var varRe = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}`)
 // expand replaces ${VAR} and ${VAR:-default}; the default applies when VAR is unset or empty.
 func expand(s string) string {
 	return varRe.ReplaceAllStringFunc(s, func(m string) string {
-		sub := varRe.FindStringSubmatch(m)
-		if v := os.Getenv(sub[1]); v != "" {
+		name, def, _ := strings.Cut(m[2:len(m)-1], ":-")
+		if v := os.Getenv(name); v != "" {
 			return v
 		}
-		return sub[2]
+		return def
 	})
 }
 
@@ -198,4 +196,22 @@ func expandAll(v any) any {
 		}
 	}
 	return v
+}
+
+var invalidKeysRe = regexp.MustCompile(`'([^']*)' has invalid keys: ([^\n]+)`)
+
+// fullKeyPaths rewrites mapstructure's "'queue' has invalid keys: wrokers" to name
+// the full key path ("unknown key queue.wrokers"); other errors pass through.
+func fullKeyPaths(err error) error {
+	msg := err.Error()
+	if !invalidKeysRe.MatchString(msg) {
+		return err
+	}
+	var paths []string
+	for _, m := range invalidKeysRe.FindAllStringSubmatch(msg, -1) {
+		for _, key := range strings.Split(m[2], ", ") {
+			paths = append(paths, strings.TrimPrefix(m[1]+"."+key, "."))
+		}
+	}
+	return fmt.Errorf("unknown config key(s): %s", strings.Join(paths, ", "))
 }
