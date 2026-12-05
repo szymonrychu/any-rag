@@ -112,3 +112,15 @@ func TestServeMountsUIByRole(t *testing.T) {
 		})
 	}
 }
+
+func TestUIAllowsNonLoopbackWithInsecure(t *testing.T) {
+	base := runUntilListening(t,
+		[]string{"ui", "--listen", "0.0.0.0:0", "--insecure", "--config", cfgFile(t, "remote:\n  url: https://rag.example.com\n")},
+		cli.WithRemote(func(*config.Config) (rag.Service, rag.Principal, error) {
+			return remoteStub{}, rag.Principal{Subject: "u"}, nil
+		}))
+	_, port, _ := net.SplitHostPort(strings.TrimPrefix(base, "http://"))
+	if code, _ := fetch(t, "http://127.0.0.1:"+port+"/collections"); code != http.StatusOK {
+		t.Fatalf("ui --insecure on 0.0.0.0 = %d, want 200", code)
+	}
+}

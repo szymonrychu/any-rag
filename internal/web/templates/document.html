@@ -6,10 +6,4 @@
 {{if .Chunk}}<h2>Matched passage</h2>
 <div class="chunk hit-chunk"><p class="muted">{{.Chunk.HeadingPath}} - lines {{.Chunk.StartLine}} to {{.Chunk.EndLine}}</p>
 <pre>{{range .Passage}}{{if .Match}}<mark>{{.Text}}</mark>{{else}}{{.Text}}{{end}}{{end}}</pre></div>{{end}}
-<form action="/documents/delete" method="post" class="inline">
-<input type="hidden" name="csrf" value="{{.CSRF}}">
-<input type="hidden" name="collection" value="{{.Doc.Collection}}">
-<input type="hidden" name="path" value="{{.Doc.Path}}">
-<button type="submit">Delete document</button>
-</form>
 {{template "foot" .}}

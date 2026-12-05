@@ -63,9 +63,9 @@ func New(o Options) http.Handler {
 		o.Log = slog.Default()
 	}
 	h := &handler{o: o, tmpl: template.Must(template.New("").Funcs(template.FuncMap{
-		"collectionURL": func(c string) string { return "/collections/" + url.PathEscape(c) },
-		"uploadURL":     func(c string) string { return "/collections/" + url.PathEscape(c) + "/upload" },
-		"jobURL":        func(id rag.JobID) string { return "/jobs/" + url.PathEscape(string(id)) },
+		"collectionURL": collectionURL,
+		"uploadURL":     func(c string) string { return collectionURL(c) + "/upload" },
+		"jobURL":        jobURL,
 	}).ParseFS(templateFS, "templates/*.html"))}
 	static, err := fs.Sub(staticFS, "static")
 	if err != nil {
@@ -84,11 +84,14 @@ func New(o Options) http.Handler {
 	page("POST /collections/{c}/upload", (*handler).upload)
 	page("GET /search", (*handler).search)
 	page("GET /documents/{c}/{path...}", (*handler).document)
-	page("POST /documents/delete", (*handler).deleteDocument)
 	page("GET /jobs", (*handler).jobs)
 	page("GET /jobs/{id}", (*handler).job)
 	return secure(mux)
 }
+
+func collectionURL(c string) string { return "/collections/" + url.PathEscape(c) }
+
+func jobURL(id rag.JobID) string { return "/jobs/" + url.PathEscape(string(id)) }
 
 func cached(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -128,25 +131,23 @@ func (h *handler) guard(f pageFunc) http.HandlerFunc {
 	}
 }
 
-type csrfError struct{}
-
-func (csrfError) Error() string { return "csrf token mismatch" }
+var errCSRF = errors.New("csrf token mismatch")
 
 // checkCSRF verifies the double-submit token (cookie against form field) and
 // refuses requests the browser marks cross-site.
 func (h *handler) checkCSRF(r *http.Request) error {
 	if s := r.Header.Get("Sec-Fetch-Site"); s != "" && s != "same-origin" && s != "none" {
-		return csrfError{}
+		return errCSRF
 	}
 	c, err := r.Cookie(csrfCookie)
 	if err != nil || c.Value == "" {
-		return csrfError{}
+		return errCSRF
 	}
 	if err := r.ParseMultipartForm(maxFormMem); err != nil && !errors.Is(err, http.ErrNotMultipart) {
 		return err
 	}
 	if subtle.ConstantTimeCompare([]byte(c.Value), []byte(r.PostFormValue("csrf"))) != 1 {
-		return csrfError{}
+		return errCSRF
 	}
 	return nil
 }
@@ -171,7 +172,7 @@ func (h *handler) fail(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.Is(err, api.ErrUnauthenticated):
 		code, msg = http.StatusUnauthorized, "unauthenticated"
-	case errors.As(err, &csrfError{}):
+	case errors.Is(err, errCSRF):
 		code, msg = http.StatusForbidden, "request rejected: missing or wrong CSRF token"
 	case errors.Is(err, rag.ErrForbidden):
 		code, msg = http.StatusForbidden, "forbidden"
@@ -312,11 +313,11 @@ func (h *handler) upload(p rag.Principal, w http.ResponseWriter, r *http.Request
 	if err != nil {
 		return err
 	}
-	dest := "/collections/" + url.PathEscape(req.Collection) + "?msg=unchanged"
+	dest := collectionURL(req.Collection) + "?msg=unchanged"
 	switch len(res.JobIDs) {
 	case 0:
 	case 1:
-		dest = "/jobs/" + url.PathEscape(string(res.JobIDs[0]))
+		dest = jobURL(res.JobIDs[0])
 	default:
 		dest = "/jobs"
 	}
@@ -416,18 +417,6 @@ func (h *handler) document(p rag.Principal, w http.ResponseWriter, r *http.Reque
 		}
 	}
 	h.render(w, r, http.StatusOK, "document.html", data)
-	return nil
-}
-
-func (h *handler) deleteDocument(p rag.Principal, w http.ResponseWriter, r *http.Request) error {
-	ref := rag.DocRef{Collection: r.PostFormValue("collection"), Path: r.PostFormValue("path")}
-	if ref.Collection == "" || ref.Path == "" {
-		return badRequest{"collection and path are required"}
-	}
-	if err := h.o.Service.DeleteDocument(r.Context(), p, ref); err != nil {
-		return err
-	}
-	http.Redirect(w, r, "/collections/"+url.PathEscape(ref.Collection), http.StatusSeeOther)
 	return nil
 }
 

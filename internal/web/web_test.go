@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -24,7 +25,6 @@ import (
 type fakeService struct {
 	rag.Service
 	ingested []rag.IngestRequest
-	deleted  []rag.DocRef
 	jobState rag.JobStatus
 }
 
@@ -60,11 +60,6 @@ func (f *fakeService) GetChunk(_ context.Context, _ rag.Principal, id rag.ChunkI
 func (f *fakeService) Ingest(_ context.Context, _ rag.Principal, req rag.IngestRequest) (rag.IngestResult, error) {
 	f.ingested = append(f.ingested, req)
 	return rag.IngestResult{JobIDs: []rag.JobID{"j1"}}, nil
-}
-
-func (f *fakeService) DeleteDocument(_ context.Context, _ rag.Principal, ref rag.DocRef) error {
-	f.deleted = append(f.deleted, ref)
-	return nil
 }
 
 func (f *fakeService) Job(_ context.Context, _ rag.Principal, id rag.JobID) (rag.Job, error) {
@@ -231,27 +226,6 @@ func TestUploadHonoursTheSizeLimit(t *testing.T) {
 	}
 }
 
-func TestDeleteNeedsCSRFToken(t *testing.T) {
-	svc := &fakeService{}
-	base, c := start(t, svc, local(), 0)
-	token := csrfOf(t, c, base)
-	post := func(tok string) int {
-		form := url.Values{"csrf": {tok}, "collection": {"docs"}, "path": {"dir/a b.md"}}
-		resp, err := c.PostForm(base+"/documents/delete", form)
-		if err != nil {
-			t.Fatal(err)
-		}
-		_ = resp.Body.Close()
-		return resp.StatusCode
-	}
-	if code := post("nope"); code != http.StatusForbidden || len(svc.deleted) != 0 {
-		t.Fatalf("delete with wrong token = %d, deleted %d", code, len(svc.deleted))
-	}
-	if code := post(token); code != http.StatusSeeOther || len(svc.deleted) != 1 || svc.deleted[0].Path != "dir/a b.md" {
-		t.Fatalf("delete = %d, deleted %+v", code, svc.deleted)
-	}
-}
-
 func TestJobPageKeepsPollingOnlyWhileActive(t *testing.T) {
 	svc := &fakeService{jobState: rag.JobRunning}
 	base, c := start(t, svc, local(), 0)
@@ -276,5 +250,56 @@ func TestVendoredHtmxMatchesRecordedChecksum(t *testing.T) {
 	sum := sha256.Sum256([]byte(js))
 	if !strings.Contains(string(ver), hex.EncodeToString(sum[:])) {
 		t.Fatalf("served htmx checksum %x is not the one in htmx.VERSION", sum)
+	}
+}
+
+// aclService honours the principal: only members of group "readers" may read.
+type aclService struct{ fakeService }
+
+func (*aclService) canRead(p rag.Principal) bool { return slices.Contains(p.Groups, "readers") }
+
+func (a *aclService) Search(ctx context.Context, p rag.Principal, req rag.SearchRequest) ([]rag.SearchHit, error) {
+	if !a.canRead(p) {
+		return nil, nil
+	}
+	return a.fakeService.Search(ctx, p, req)
+}
+
+func (a *aclService) GetDocument(ctx context.Context, p rag.Principal, ref rag.DocRef) (rag.Document, error) {
+	if !a.canRead(p) {
+		return rag.Document{}, rag.ErrNotFound
+	}
+	return a.fakeService.GetDocument(ctx, p, ref)
+}
+
+func TestPrincipalWithoutReadGroupSeesNoContent(t *testing.T) {
+	byHeader := func(r *http.Request) (rag.Principal, error) {
+		p := rag.Principal{Subject: "u"}
+		if r.Header.Get("X-Test-Group") != "" {
+			p.Groups = []string{r.Header.Get("X-Test-Group")}
+		}
+		return p, nil
+	}
+	base, c := start(t, &aclService{}, byHeader, 0)
+	for _, group := range []string{"", "strangers"} {
+		resp, body := get(t, c, base+"/documents/docs/dir/a%20b.md?chunk=c1&q=needle", "X-Test-Group", group)
+		if resp.StatusCode != http.StatusNotFound || strings.Contains(body, "Needle") || strings.Contains(body, "a b.md") {
+			t.Errorf("group %q document = %d, want 404 without content: %s", group, resp.StatusCode, body)
+		}
+		if _, body := get(t, c, base+"/search?q=alpha", "X-Test-Group", group); strings.Contains(body, "Alpha") || strings.Contains(body, "a b.md") {
+			t.Errorf("group %q search leaked a hit: %s", group, body)
+		}
+	}
+	if resp, body := get(t, c, base+"/documents/docs/dir/a%20b.md", "X-Test-Group", "readers"); resp.StatusCode != http.StatusOK || !strings.Contains(body, "a b.md") {
+		t.Errorf("reader document = %d: %s", resp.StatusCode, body)
+	}
+}
+
+func TestUnauthenticatedUploadIsRejected(t *testing.T) {
+	svc := &fakeService{}
+	deny := func(*http.Request) (rag.Principal, error) { return rag.Principal{}, api.ErrUnauthenticated }
+	base, c := start(t, svc, deny, 0)
+	if resp := upload(t, c, base, "any", "# x\n"); resp.StatusCode != http.StatusUnauthorized || len(svc.ingested) != 0 {
+		t.Fatalf("unauthenticated upload = %d, ingested %d, want 401 and none", resp.StatusCode, len(svc.ingested))
 	}
 }
