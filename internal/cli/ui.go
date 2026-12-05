@@ -49,39 +49,48 @@ func newUICmd(deps *rootDeps) *cobra.Command {
 
 func runUI(ctx context.Context, cmd *cobra.Command, cfg *config.Config, deps *rootDeps) (err error) {
 	log := NewLogger(cmd.ErrOrStderr(), cfg.Log.Level, cfg.Log.Format)
-	var svc rag.Service
-	var p rag.Principal
-	workers := make(chan error, 1)
-	wctx, cancel := context.WithCancel(ctx)
-	defer cancel()
+	return withTarget(ctx, cfg, deps, func(ctx context.Context, svc rag.Service, p rag.Principal) error {
+		ln, err := net.Listen("tcp", cfg.Server.Listen)
+		if err != nil {
+			return err
+		}
+		if deps.onListen != nil {
+			deps.onListen(ln.Addr())
+		}
+		srv := api.New(api.Options{Log: log, UI: web.New(web.Options{Service: svc, Auth: api.Local(p), Log: log})})
+		log.Info("serving ui", "addr", ln.Addr().String())
+		return srv.Serve(ctx, ln)
+	})
+}
+
+// withTarget runs f on the service the data commands would use: the remote
+// of remote.url, or the local database with queue workers running beside f
+// (so documents ingested through f get embedded by the same process). The
+// workers stop when f returns.
+func withTarget(ctx context.Context, cfg *config.Config, deps *rootDeps, f func(ctx context.Context, svc rag.Service, p rag.Principal) error) (err error) {
 	if cfg.Remote.URL != "" {
 		if deps.remote == nil {
 			return &ConfigError{Err: errors.New("remote.url is set but the remote client is not available in this build")}
 		}
-		if svc, p, err = deps.remote(cfg); err != nil {
+		svc, p, err := deps.remote(cfg)
+		if errors.Is(err, config.ErrInvalid) {
+			err = &ConfigError{Err: err}
+		}
+		if err != nil {
 			return err
 		}
-		workers <- nil
-	} else {
-		var e *engine.Engine
-		if e, err = engine.New(ctx, cfg, deps.engineOpts...); err != nil {
-			return err
-		}
-		defer func() { err = errors.Join(err, e.Close()) }()
-		svc, p = e, e.LocalPrincipal()
-		// Uploads from the UI are embedded by the same process.
-		go func() { workers <- e.Run(wctx, cfg.Queue.Workers) }()
+		return f(ctx, svc, p)
 	}
-	ln, err := net.Listen("tcp", cfg.Server.Listen)
+	e, err := engine.New(ctx, cfg, deps.engineOpts...)
 	if err != nil {
 		return err
 	}
-	if deps.onListen != nil {
-		deps.onListen(ln.Addr())
-	}
-	srv := api.New(api.Options{Log: log, UI: web.New(web.Options{Service: svc, Auth: api.Local(p), Log: log})})
-	log.Info("serving ui", "addr", ln.Addr().String())
-	err = srv.Serve(ctx, ln)
+	defer func() { err = errors.Join(err, e.Close()) }()
+	wctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	workers := make(chan error, 1)
+	go func() { workers <- e.Run(wctx, cfg.Queue.Workers) }()
+	err = f(ctx, e, e.LocalPrincipal())
 	cancel()
 	if werr := <-workers; !errors.Is(werr, context.Canceled) {
 		err = errors.Join(err, werr)

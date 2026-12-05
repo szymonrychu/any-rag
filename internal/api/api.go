@@ -36,12 +36,15 @@ type Options struct {
 	// Service serves the /api/v1 routes; nil serves only health and readiness
 	// (a worker-only instance).
 	Service rag.Service
-	// Auth derives the principal; required with Service.
+	// Auth derives the principal; required with Service or MCP.
 	Auth Authenticator
 	// Resource, when set (token authentication), is served as RFC 9728
 	// protected resource metadata and named in the WWW-Authenticate header
 	// of every 401.
 	Resource *ProtectedResource
+	// MCP, when set, is mounted at /mcp behind Auth; it reads the caller with
+	// PrincipalFrom.
+	MCP http.Handler
 	// UI, when set, serves every path the API does not claim (mounted at "/").
 	UI        http.Handler
 	MaxUpload int64
@@ -96,10 +99,38 @@ func New(o Options) *Server {
 		}
 		s.mux.HandleFunc(rt.pattern, rt.h)
 	}
+	if o.MCP != nil {
+		s.mux.Handle(MCPPath, s.authenticated(o.MCP))
+	}
 	if o.UI != nil {
 		s.mux.Handle("/", o.UI)
 	}
 	return s
+}
+
+// MCPPath is where the MCP streamable HTTP endpoint is mounted.
+const MCPPath = "/mcp"
+
+type principalKey struct{}
+
+// PrincipalFrom returns the principal authenticated handlers (Options.MCP)
+// run as; ok is false outside one.
+func PrincipalFrom(ctx context.Context) (p rag.Principal, ok bool) {
+	p, ok = ctx.Value(principalKey{}).(rag.Principal)
+	return p, ok
+}
+
+// authenticated runs h with the request's principal in its context, or fails
+// the request as the API does (401 naming the resource metadata).
+func (s *Server) authenticated(h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p, err := s.o.Auth(r)
+		if err != nil {
+			s.fail(w, err)
+			return
+		}
+		h.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), principalKey{}, p)))
+	})
 }
 
 // Handler is the root handler.
