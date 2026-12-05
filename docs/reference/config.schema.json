@@ -230,6 +230,26 @@
         "extra_body": {
           "type": "object",
           "description": "Extra JSON fields merged into every embedding request body."
+        },
+        "concurrency": {
+          "type": "integer",
+          "description": "Batches in flight at once; default 4."
+        },
+        "doc_prefix": {
+          "type": "string",
+          "description": "Text prepended to every document before embedding; part of the embedding-space identity."
+        },
+        "query_prefix": {
+          "type": "string",
+          "description": "Text prepended to every query before embedding; part of the embedding-space identity."
+        },
+        "normalise": {
+          "type": "boolean",
+          "description": "L2-normalise returned vectors; part of the embedding-space identity."
+        },
+        "revision": {
+          "type": "string",
+          "description": "Model revision pin; part of the embedding-space identity."
         }
       },
       "additionalProperties": false,

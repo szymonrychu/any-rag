@@ -16,6 +16,11 @@ Load order: defaults, YAML file (`--config`, `ANY_RAG_CONFIG`, `./any-rag.yaml`,
 | `embedders.<name>.batch_size` | `ANY_RAG_EMBEDDERS__<NAME>__BATCH_SIZE` | int |  | Texts sent per embedding request. |
 | `embedders.<name>.max_tokens` | `ANY_RAG_EMBEDDERS__<NAME>__MAX_TOKENS` | int |  | Maximum input tokens per text. |
 | `embedders.<name>.extra_body` | `ANY_RAG_EMBEDDERS__<NAME>__EXTRA_BODY` | map |  | Extra JSON fields merged into every embedding request body. |
+| `embedders.<name>.concurrency` | `ANY_RAG_EMBEDDERS__<NAME>__CONCURRENCY` | int |  | Batches in flight at once; default 4. |
+| `embedders.<name>.doc_prefix` | `ANY_RAG_EMBEDDERS__<NAME>__DOC_PREFIX` | string |  | Text prepended to every document before embedding; part of the embedding-space identity. |
+| `embedders.<name>.query_prefix` | `ANY_RAG_EMBEDDERS__<NAME>__QUERY_PREFIX` | string |  | Text prepended to every query before embedding; part of the embedding-space identity. |
+| `embedders.<name>.normalise` | `ANY_RAG_EMBEDDERS__<NAME>__NORMALISE` | bool |  | L2-normalise returned vectors; part of the embedding-space identity. |
+| `embedders.<name>.revision` | `ANY_RAG_EMBEDDERS__<NAME>__REVISION` | string |  | Model revision pin; part of the embedding-space identity. |
 | `collections[].name` | YAML only | string |  | Collection name; lowercase letters, digits, - and _. |
 | `collections[].embedder` | YAML only | string |  | Name of the embedder (key under embedders) used by the collection. |
 | `collections[].fts_language` | YAML only | string |  | Full-text search language; simple when empty. |
