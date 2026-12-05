@@ -29,7 +29,7 @@ A tenant must match `[a-z0-9_-]{1,64}`; a malformed value is a 403, never the de
 
 ## 4. Access rules
 
-`access.rules` is an ordered list; the first rule matching the collection and path globs wins. A caller needs one of its `write` groups to ingest and one of its `read` groups to see a document in search, get or sync. `access.admins` may create and delete collections and see all jobs of the tenant. Rules are stamped on documents at ingest, and changing the config re-stamps them in the background (old stamps apply until it finishes). A document no rule matches is hidden from everyone but admins.
+`access.rules` is an ordered list; the first rule matching the collection and path globs wins. A caller needs one of its `write` groups to ingest and one of its `read` groups to see a document in search, get or sync. `access.admins` may create and delete collections. Rules are stamped on documents at ingest, and changing the config re-stamps them in the background (old stamps apply until it finishes). A document no rule matches is hidden from everyone but admins.
 
 ## 5. Check it
 
