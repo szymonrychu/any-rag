@@ -1,9 +1,12 @@
 package sync_test
 
 import (
+	"archive/tar"
 	"bytes"
+	"compress/gzip"
 	"errors"
 	"io"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -71,7 +74,7 @@ func TestDecoderRejectsUnknownFormatAndType(t *testing.T) {
 }
 
 func TestBundleLimitsFailClearly(t *testing.T) {
-	small := sync.Limits{LineBytes: 64, EntryBytes: 1 << 10, Files: 2}
+	small := sync.Limits{LineBytes: 64, EntryBytes: 1 << 10, Files: 2, TotalBytes: 1 << 20}
 	bundle := func(files map[string][]byte) *bytes.Buffer {
 		var b bytes.Buffer
 		if err := sync.WriteBundle(&b, files); err != nil {
@@ -84,7 +87,7 @@ func TestBundleLimitsFailClearly(t *testing.T) {
 		files map[string][]byte
 		want  string
 	}{
-		"oversized entry": {map[string][]byte{"a": bytes.Repeat([]byte{0}, 1<<20)}, "size limit"},
+		"oversized entry": {map[string][]byte{"a": bytes.Repeat([]byte{0}, 1<<19)}, "size limit"},
 		"too many files":  {map[string][]byte{"a": nil, "b": nil, "c": nil}, "more than 2 files"},
 	} {
 		err := sync.ReadBundleLimit(bundle(tc.files), small, noop)
@@ -96,5 +99,42 @@ func TestBundleLimitsFailClearly(t *testing.T) {
 	_, err := sync.NewDecoderLimit(strings.NewReader(long), 64).Next()
 	if err == nil || !strings.Contains(err.Error(), "exceeds 64 bytes") {
 		t.Errorf("over-long line: err = %v", err)
+	}
+}
+
+// rawBundle builds a .tar.gz with arbitrary entry names, as an attacker would.
+func rawBundle(t *testing.T, entries map[string]int) *bytes.Buffer {
+	t.Helper()
+	var b bytes.Buffer
+	gz := gzip.NewWriter(&b)
+	tw := tar.NewWriter(gz)
+	for _, name := range slices.Sorted(maps.Keys(entries)) {
+		if err := tw.WriteHeader(&tar.Header{Name: name, Mode: 0o600, Size: int64(entries[name])}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write(make([]byte, entries[name])); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := errors.Join(tw.Close(), gz.Close()); err != nil {
+		t.Fatal(err)
+	}
+	return &b
+}
+
+func TestBundleBoundsSkippedEntries(t *testing.T) {
+	lim := sync.Limits{LineBytes: 64, EntryBytes: 1 << 10, Files: 3, TotalBytes: 1 << 12}
+	noop := func(string, io.Reader) error { return nil }
+	for name, tc := range map[string]struct {
+		entries map[string]int
+		want    string
+	}{
+		"large non-ndjson entry":  {map[string]int{"big.bin": 1 << 20}, "total size limit"},
+		"many non-ndjson headers": {map[string]int{"a": 0, "b": 0, "c": 0, "d": 0}, "more than 3 files"},
+	} {
+		err := sync.ReadBundleLimit(rawBundle(t, tc.entries), lim, noop)
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: err = %v, want %q", name, err, tc.want)
+		}
 	}
 }

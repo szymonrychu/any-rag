@@ -14,6 +14,7 @@ import (
 	"github.com/szymonrychu/any-rag/internal/engine"
 	"github.com/szymonrychu/any-rag/internal/rag"
 	"github.com/szymonrychu/any-rag/internal/store"
+	"github.com/szymonrychu/any-rag/internal/sync"
 )
 
 // exportAll reads the whole change feed of docs.
@@ -197,5 +198,24 @@ func TestApplyRejectsLiveDocumentWithEmptyContent(t *testing.T) {
 	_, err := e.Apply(context.Background(), e.LocalPrincipal(), io.NopCloser(bytes.NewBufferString(feed)), rag.ApplyOptions{Collection: "docs"})
 	if !errors.Is(err, rag.ErrInvalid) {
 		t.Fatalf("err = %v, want ErrInvalid", err)
+	}
+}
+
+func TestImportBundleReturnsReportsAppliedBeforeFailure(t *testing.T) {
+	ctx := context.Background()
+	var n atomic.Int64
+	dbs := databases(t)
+	src := open(t, stubConfig(dbs["sqlite"](t), "a"), &n)
+	if _, err := src.Ingest(ctx, src.LocalPrincipal(), rag.IngestRequest{Collection: "docs", Files: corpus, Wait: true}); err != nil {
+		t.Fatal(err)
+	}
+	var bundle bytes.Buffer
+	if err := sync.WriteBundle(&bundle, map[string][]byte{"docs": exportAll(t, src), "zzz": []byte("not json\n")}); err != nil {
+		t.Fatal(err)
+	}
+	dst := open(t, stubConfig(dbs["sqlite"](t), "a"), &n)
+	reports, err := dst.ImportBundle(ctx, dst.LocalPrincipal(), &bundle, rag.ApplyOptions{Wait: true})
+	if err == nil || reports["docs"].Applied == 0 {
+		t.Fatalf("ImportBundle = %+v, %v; want the error and the reports of files applied before it", reports, err)
 	}
 }

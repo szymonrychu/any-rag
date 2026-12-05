@@ -1,8 +1,8 @@
 package cli
 
 import (
-	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -26,15 +26,16 @@ func newExportCmd() *cobra.Command {
 				return usagef("--out is required")
 			}
 			return serve(cmd, func(ctx context.Context, svc rag.Service, p rag.Principal) (result, error) {
-				var buf bytes.Buffer
-				written, err := svc.ExportBundle(ctx, p, &buf, names)
+				f, err := os.OpenFile(out, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
 				if err != nil {
 					return result{}, err
 				}
-				names = written
-				if err := os.WriteFile(out, buf.Bytes(), 0o600); err != nil {
+				written, err := svc.ExportBundle(ctx, p, f, names)
+				if err = errors.Join(err, f.Close()); err != nil {
+					_ = os.Remove(out)
 					return result{}, err
 				}
+				names = written
 				return line(map[string]any{"out": out, "collections": names}, "exported %d collections to %s\n", len(names), out)
 			})
 		},
