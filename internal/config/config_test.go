@@ -465,23 +465,9 @@ func TestValidateRequiresTokenAuthSettings(t *testing.T) {
 		mut  func(*config.Config)
 		want string
 	}{
-		"issuer without audience": {func(c *config.Config) {
-			c.Auth.OIDC.Issuer, c.Server.PublicURL = "https://idp.example.com", "https://rag.example.com"
-		}, "auth.oidc.audience"},
-		"issuer without public url": {func(c *config.Config) {
-			c.Auth.OIDC.Issuer, c.Auth.OIDC.Audience = "https://idp.example.com", "any-rag"
-		}, "server.public_url"},
-		"ui login without client id": {func(c *config.Config) {
-			c.Auth.OIDC.Issuer, c.Auth.OIDC.Audience, c.Server.PublicURL = "https://idp.example.com", "any-rag", "https://rag.example.com"
-			c.Server.Roles, c.UI.SessionKey = []string{"ui"}, strings.Repeat("k", 32)
-		}, "auth.oidc.client_id"},
-		"ui login with a short session key": {func(c *config.Config) {
-			c.Auth.OIDC.Issuer, c.Auth.OIDC.Audience, c.Auth.OIDC.ClientID, c.Server.PublicURL = "https://idp.example.com", "any-rag", "any-rag-ui", "https://rag.example.com"
-			c.Server.Roles, c.UI.SessionKey = []string{"ui"}, "short"
-		}, "ui.session_key"},
 		"require claim without one": {func(c *config.Config) { c.Tenancy.RequireClaim = true }, "tenancy.require_claim"},
 		"plain http issuer off loopback": {func(c *config.Config) {
-			c.Auth.OIDC.Issuer, c.Auth.OIDC.Audience, c.Server.PublicURL = "http://idp.example.com", "any-rag", "https://rag.example.com"
+			c.Auth.OIDC.Issuer = "http://idp.example.com"
 		}, "auth.oidc.issuer"},
 		"groups_map to the wildcard":   {func(c *config.Config) { c.Auth.Claims.GroupsMap = map[string]string{"idp-all": "*"} }, "auth.claims.groups_map"},
 		"groups_map to an empty group": {func(c *config.Config) { c.Auth.Claims.GroupsMap = map[string]string{"idp-x": ""} }, "auth.claims.groups_map"},
@@ -493,6 +479,51 @@ func TestValidateRequiresTokenAuthSettings(t *testing.T) {
 				t.Fatalf("error %v, want mention of %s", err, tc.want)
 			}
 		})
+	}
+}
+
+// A client-only config (issuer, client_id, remote.url) is valid for every
+// command; the server-side OIDC rules bite only when serving (decision 1241).
+func TestServerOIDCRulesApplyOnlyWhenServing(t *testing.T) {
+	cliOnly := func() config.Config {
+		c := config.Default()
+		c.Auth.OIDC.Issuer, c.Auth.OIDC.ClientID, c.Remote.URL = "https://idp.example.com", "any-rag-cli", "https://rag.example.com"
+		c.UI.SessionKey = ""
+		return c
+	}
+	if err := cliOnly().Validate(); err != nil {
+		t.Fatalf("client-only config: Validate = %v", err)
+	}
+	for name, tc := range map[string]struct {
+		mut  func(*config.Config)
+		want string
+	}{
+		"no audience": {func(c *config.Config) {
+			c.Server.PublicURL, c.Server.Roles = "https://rag.example.com", []string{"api"}
+		}, "auth.oidc.audience"},
+		"no public url": {func(c *config.Config) { c.Auth.OIDC.Audience, c.Server.Roles = "any-rag", []string{"api"} }, "server.public_url"},
+		"ui without client id": {func(c *config.Config) {
+			c.Auth.OIDC.Audience, c.Server.PublicURL, c.Auth.OIDC.ClientID, c.UI.SessionKey = "any-rag", "https://rag.example.com", "", strings.Repeat("k", 32)
+		}, "auth.oidc.client_id"},
+		"ui with a short session key": {func(c *config.Config) {
+			c.Auth.OIDC.Audience, c.Server.PublicURL, c.UI.SessionKey = "any-rag", "https://rag.example.com", "short"
+		}, "ui.session_key"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg := cliOnly()
+			tc.mut(&cfg)
+			if err := cfg.Validate(); err != nil {
+				t.Fatalf("Validate = %v, want nil (server-only rule)", err)
+			}
+			if err := cfg.ValidateServe(); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("ValidateServe = %v, want mention of %s", err, tc.want)
+			}
+		})
+	}
+	full := cliOnly()
+	full.Auth.OIDC.Audience, full.Server.PublicURL, full.UI.SessionKey = "any-rag", "https://rag.example.com", strings.Repeat("k", 32)
+	if err := full.ValidateServe(); err != nil {
+		t.Fatalf("complete server config: ValidateServe = %v", err)
 	}
 }
 

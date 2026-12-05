@@ -32,6 +32,9 @@ func newServeCmd(deps *rootDeps) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if err := cfg.ValidateServe(); err != nil {
+				return &ConfigError{Err: err}
+			}
 			if cmd.Flags().Changed("listen") {
 				cfg.Server.Listen = listen
 			}

@@ -95,20 +95,6 @@ func (c Config) Validate() error {
 		if u, err := url.Parse(iss); err != nil || u.Host == "" || u.Scheme != "https" && (u.Scheme != "http" || !loopback(u.Hostname())) {
 			bad("auth.oidc.issuer: %q must be an https URL (http only on a loopback host)", iss)
 		}
-		if c.Auth.OIDC.Audience == "" {
-			bad("auth.oidc.audience: required when auth.oidc.issuer is set")
-		}
-		if c.Server.PublicURL == "" {
-			bad("server.public_url: required when auth.oidc.issuer is set (it names the protected resource)")
-		}
-		if c.Server.Has(RoleUI) {
-			if c.Auth.OIDC.ClientID == "" {
-				bad("auth.oidc.client_id: required when auth.oidc.issuer is set and server.roles has ui (browser login)")
-			}
-			if len(c.UI.SessionKey) < 32 {
-				bad("ui.session_key: at least 32 characters required when auth.oidc.issuer is set and server.roles has ui")
-			}
-		}
 	}
 	for _, from := range slices.Sorted(maps.Keys(c.Auth.Claims.GroupsMap)) {
 		if to := c.Auth.Claims.GroupsMap[from]; to == "" || to == rag.WildcardGroup {
@@ -157,4 +143,32 @@ func loopback(host string) bool {
 	}
 	ip := net.ParseIP(host)
 	return ip != nil && ip.IsLoopback()
+}
+
+// ValidateServe checks what only a serving process needs, on top of Validate:
+// with an issuer the server verifies tokens for an audience and names itself
+// by server.public_url, and the ui role also logs browsers in. Client commands
+// (login, whoami, search) never call it, so a CLI config needs only the issuer
+// and client_id.
+func (c Config) ValidateServe() error {
+	if c.Auth.OIDC.Issuer == "" {
+		return nil
+	}
+	var errs []error
+	bad := func(format string, a ...any) { errs = append(errs, fmt.Errorf(format, a...)) }
+	if c.Auth.OIDC.Audience == "" {
+		bad("auth.oidc.audience: required to serve when auth.oidc.issuer is set")
+	}
+	if c.Server.PublicURL == "" {
+		bad("server.public_url: required to serve when auth.oidc.issuer is set (it names the protected resource)")
+	}
+	if c.Server.Has(RoleUI) {
+		if c.Auth.OIDC.ClientID == "" {
+			bad("auth.oidc.client_id: required to serve when auth.oidc.issuer is set and server.roles has ui (browser login)")
+		}
+		if len(c.UI.SessionKey) < 32 {
+			bad("ui.session_key: at least 32 characters required to serve when auth.oidc.issuer is set and server.roles has ui")
+		}
+	}
+	return errors.Join(errs...)
 }

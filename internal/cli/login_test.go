@@ -63,9 +63,8 @@ func isolateUserConfig(t *testing.T) string {
 const clientID = "any-rag-cli"
 
 func loginCfg(t *testing.T, remote string, idp *authtest.Issuer) string {
-	return cfgFile(t, "remote:\n  url: "+remote+"\nserver:\n  public_url: https://rag.example.com\n"+
-		"auth:\n  oidc: {issuer: '"+idp.URL+"', audience: any-rag, client_id: "+clientID+"}\n"+
-		"ui:\n  session_key: "+strings.Repeat("s", 32)+"\n")
+	return cfgFile(t, "remote:\n  url: "+remote+"\n"+
+		"auth:\n  oidc: {issuer: '"+idp.URL+"', client_id: "+clientID+"}\n")
 }
 
 func TestLoginWhoamiLogoutCycle(t *testing.T) {
