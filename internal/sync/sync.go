@@ -55,8 +55,12 @@ type Record struct {
 	DeletedAt  *time.Time `json:"deleted_at,omitempty"`
 
 	// document
-	ContentHash string         `json:"content_hash,omitempty"`
-	ParentHash  string         `json:"parent_hash,omitempty"`
+	ContentHash string `json:"content_hash,omitempty"`
+	ParentHash  string `json:"parent_hash,omitempty"`
+	// Ancestors (documents and tombstones) are the sender's earlier content
+	// hashes of the document since the cursor: a receiver holding any of them
+	// (or ParentHash) is behind the sender, not diverged from it.
+	Ancestors   []string       `json:"ancestors,omitempty"`
 	Origin      rag.InstanceID `json:"origin,omitempty"`
 	UpdatedAt   *time.Time     `json:"updated_at,omitempty"`
 	FrontMatter map[string]any `json:"front_matter,omitempty"`
@@ -236,6 +240,10 @@ func ReadBundleLimit(r io.Reader, lim Limits, f func(name string, records io.Rea
 		}
 	}
 }
+
+// Capped fails a read once more than n bytes have come from r (an untrusted
+// record stream, such as a remote change feed).
+func Capped(r io.Reader, n int64) io.Reader { return &capReader{r: r, left: n} }
 
 // capReader fails once more than left bytes have been read, so entries the
 // bundle reader skips cannot decompress without bound.

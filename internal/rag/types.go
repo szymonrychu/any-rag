@@ -31,6 +31,9 @@ var (
 	ErrNotImplemented = errors.New("not implemented yet")
 	// ErrInvalid marks malformed input (a bad sync record, for example).
 	ErrInvalid = errors.New("invalid input")
+	// ErrCursorExpired means a sync cursor is older than the tombstones kept
+	// (HTTP 410): deletes may have been missed, so the peer resyncs in full.
+	ErrCursorExpired = errors.New("sync cursor expired")
 )
 
 // Named identifiers keep the many string and integer ids from being mixed up.
@@ -169,6 +172,10 @@ type Change struct {
 	Version    int64      `json:"version"`
 	Op         ChangeOp   `json:"op"`
 	At         time.Time  `json:"at"`
+	// ContentHash is what the entry wrote ("" for a delete), ParentHash the
+	// content hash it replaced.
+	ContentHash string `json:"content_hash,omitempty"`
+	ParentHash  string `json:"parent_hash,omitempty"`
 }
 
 // IngestRequest carries markdown files into a collection.

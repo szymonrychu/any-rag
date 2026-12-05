@@ -178,7 +178,8 @@ func (s *Store) PutDocument(ctx context.Context, p rag.Principal, w store.Docume
 				return err
 			}
 		}
-		if err := addChange(ctx, tx, store.ChangeRow{Tenant: p.TenantID, Collection: col, Document: id, Version: version, Op: rag.ChangeUpsert}); err != nil {
+		if err := addChange(ctx, tx, store.ChangeRow{Tenant: p.TenantID, Collection: col, Document: id, Version: version, Op: rag.ChangeUpsert,
+			ContentHash: w.ContentHash, ParentHash: found.ContentHash}); err != nil {
 			return err
 		}
 		doc, err = loadDocument(ctx, tx, p, w.Ref, false) // the writer sees what it just wrote
@@ -191,8 +192,8 @@ func (s *Store) PutDocument(ctx context.Context, p rag.Principal, w store.Docume
 func lookupDoc(ctx context.Context, q queryer, p rag.Principal, col rag.CollectionID, ref rag.DocRef) (store.DocRow, error) {
 	var d store.DocRow
 	err := q.QueryRowContext(ctx,
-		"SELECT id, version, deleted_at IS NOT NULL FROM documents WHERE tenant_id = ? AND collection_id = ? AND path = ?",
-		p.TenantID, col, ref.Path).Scan(&d.ID, &d.Version, &d.Deleted)
+		"SELECT id, version, deleted_at IS NOT NULL, content_hash FROM documents WHERE tenant_id = ? AND collection_id = ? AND path = ?",
+		p.TenantID, col, ref.Path).Scan(&d.ID, &d.Version, &d.Deleted, &d.ContentHash)
 	if errors.Is(err, sql.ErrNoRows) {
 		return store.DocRow{}, fmt.Errorf("document %s/%s: %w", ref.Collection, ref.Path, rag.ErrNotFound)
 	}
@@ -206,8 +207,8 @@ func dropChunks(ctx context.Context, tx *sql.Tx, p rag.Principal, id rag.Documen
 
 func addChange(ctx context.Context, tx *sql.Tx, c store.ChangeRow) error {
 	_, err := tx.ExecContext(ctx,
-		"INSERT INTO changes (tenant_id, collection_id, document_id, version, op) VALUES (?, ?, ?, ?, ?)",
-		c.Tenant, c.Collection, c.Document, c.Version, c.Op)
+		"INSERT INTO changes (tenant_id, collection_id, document_id, version, op, content_hash, parent_hash) VALUES (?, ?, ?, ?, ?, ?, ?)",
+		c.Tenant, c.Collection, c.Document, c.Version, c.Op, c.ContentHash, c.ParentHash)
 	return err
 }
 
@@ -296,7 +297,8 @@ func (s *Store) DeleteDocument(ctx context.Context, p rag.Principal, ref rag.Doc
 		if err := dropChunks(ctx, tx, p, id); err != nil {
 			return err
 		}
-		return addChange(ctx, tx, store.ChangeRow{Tenant: p.TenantID, Collection: col, Document: id, Version: version, Op: rag.ChangeDelete})
+		return addChange(ctx, tx, store.ChangeRow{Tenant: p.TenantID, Collection: col, Document: id, Version: version, Op: rag.ChangeDelete,
+			ParentHash: found.ContentHash})
 	})
 }
 
@@ -358,11 +360,14 @@ func (s *Store) Changes(ctx context.Context, p rag.Principal, collection string,
 	if err != nil {
 		return nil, err
 	}
+	if err := store.CheckCursor(ctx, s.ro, after, "SELECT gc_seq FROM collections WHERE tenant_id = ? AND id = ?", p.TenantID, col); err != nil {
+		return nil, err
+	}
 	args, err := withACL(p, p.TenantID, col, after)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.ro.QueryContext(ctx, `SELECT seq, document_id, version, op, at FROM changes
+	rows, err := s.ro.QueryContext(ctx, `SELECT seq, document_id, version, op, at, content_hash, parent_hash FROM changes
 		WHERE tenant_id = ? AND collection_id = ? AND seq > ?
 		AND EXISTS (SELECT 1 FROM documents d WHERE d.tenant_id = changes.tenant_id AND d.id = changes.document_id AND `+readACL(4)+`)
 		ORDER BY seq LIMIT ?`, append(args, limit)...)
@@ -374,7 +379,7 @@ func (s *Store) Changes(ctx context.Context, p rag.Principal, collection string,
 	for rows.Next() {
 		c := rag.Change{Collection: collection}
 		var at string
-		if err := rows.Scan(&c.Seq, &c.DocumentID, &c.Version, &c.Op, &at); err != nil {
+		if err := rows.Scan(&c.Seq, &c.DocumentID, &c.Version, &c.Op, &at, &c.ContentHash, &c.ParentHash); err != nil {
 			return nil, err
 		}
 		if c.At, err = time.Parse(store.TimeLayout, at); err != nil {

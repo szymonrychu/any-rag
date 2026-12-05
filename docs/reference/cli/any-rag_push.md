@@ -1,0 +1,48 @@
+## any-rag push
+
+Send the local changes of a collection to a remote
+
+### Synopsis
+
+Send the local changes of a collection to a remote.
+
+Only the changes since the last sync with that remote (and the tenant its
+credentials map to) are sent; the cursor is kept in the local database and
+moves only past applied and skipped documents. A push reports a conflict for
+a document changed on the remote since this instance last had it: --force
+overwrites it, --skip leaves it and moves on. A pull receives only the
+documents the remote lets the credentials read. --dry-run reports what would
+change. After a 410 (tombstones older than the cursor were removed), run again
+with --full. The token is remote.token (ANY_RAG_REMOTE__TOKEN) or the cached
+login; remote.token is sent only to remote.url when that is set.
+
+```
+any-rag push --collection <name> [--remote <url>] [flags]
+```
+
+### Options
+
+```
+      --collection string   collection to sync (required)
+      --dry-run             report what would change, write nothing, keep the cursor
+      --force               overwrite documents that changed on the remote
+      --full                read the feed from its start (needed after a 410)
+  -h, --help                help for push
+  -o, --output string       output format: text or json (default "text")
+      --remote string       remote any-rag URL (default remote.url)
+      --skip                leave conflicting and forbidden documents and move the cursor past them
+```
+
+### Options inherited from parent commands
+
+```
+      --config string         path to the config file (default: $ANY_RAG_CONFIG, ./any-rag.yaml, user config dir)
+      --database-url string   database URL
+      --log-format string     log format: text or json
+      --log-level string      log level: debug, info, warn, error
+```
+
+### SEE ALSO
+
+* [any-rag](any-rag.md)	 - RAG service, CLI and MCP server in a single binary
+

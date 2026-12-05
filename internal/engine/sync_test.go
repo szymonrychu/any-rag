@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/szymonrychu/any-rag/internal/config"
 	"github.com/szymonrychu/any-rag/internal/embed"
@@ -231,4 +232,41 @@ func writeBundle(w io.Writer, files map[string][]byte) error {
 		}
 	}
 	return bw.Close()
+}
+
+// TestTombstoneGCExpiresOlderCursors: the gc_tombstones job (queued at start)
+// removes tombstones past sync.tombstone_retention with their feed entries; a
+// cursor from before them is then refused (410 over HTTP) while a full read
+// from 0 works and no longer carries the tombstone.
+func TestTombstoneGCExpiresOlderCursors(t *testing.T) {
+	for name, db := range databases(t) {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			var n atomic.Int64
+			cfg := stubConfig(db(t), "a")
+			cfg.Sync.TombstoneRetention = time.Nanosecond
+			e := open(t, cfg, &n)
+			p := e.LocalPrincipal()
+			if _, err := e.Ingest(ctx, p, rag.IngestRequest{Collection: "docs", Files: corpus, Wait: true}); err != nil {
+				t.Fatal(err)
+			}
+			if err := e.DeleteDocument(ctx, p, rag.DocRef{Collection: "docs", Path: "cats.md"}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := e.Changes(ctx, p, rag.ChangesRequest{Collection: "docs", After: 1}); err != nil {
+				t.Fatalf("cursor before the GC: %v", err)
+			}
+			again := open(t, cfg, &n) // starting queues the GC job; Drain runs it
+			if err := again.Drain(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := again.Changes(ctx, p, rag.ChangesRequest{Collection: "docs", After: 1}); !errors.Is(err, rag.ErrCursorExpired) {
+				t.Fatalf("cursor older than the removed tombstone: err = %v, want ErrCursorExpired", err)
+			}
+			feed := string(exportAll(t, again))
+			if strings.Contains(feed, "cats.md") || !strings.Contains(feed, "dogs.md") {
+				t.Fatalf("full feed after GC = %s; want dogs.md and no cats.md tombstone", feed)
+			}
+		})
+	}
 }

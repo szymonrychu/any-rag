@@ -8,6 +8,7 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"time"
 
 	"github.com/szymonrychu/any-rag/internal/access"
 	"github.com/szymonrychu/any-rag/internal/embed"
@@ -181,7 +182,15 @@ type Store interface {
 	// ListChunks returns the document's chunks in ordinal order.
 	ListChunks(ctx context.Context, p rag.Principal, ref rag.DocRef) ([]rag.Chunk, error)
 
-	// Changes returns up to limit entries of the collection's feed with Seq > after.
+	// Changes returns up to limit entries of the collection's feed with Seq > after,
+	// or rag.ErrCursorExpired when 0 < after < the highest seq GCTombstones removed.
 	Changes(ctx context.Context, p rag.Principal, collection string, after int64, limit int) ([]rag.Change, error)
+	// GCTombstones removes, in every tenant, the documents deleted before
+	// the cutoff with their feed entries, and returns how many it removed.
+	GCTombstones(ctx context.Context, before time.Time) (int, error)
+	// SyncCursors returns the pull and push cursors of a peer's collection (0 when new);
+	// SetSyncCursors stores them.
+	SyncCursors(ctx context.Context, p rag.Principal, peer, collection string) (pull, push int64, err error)
+	SetSyncCursors(ctx context.Context, p rag.Principal, peer, collection string, pull, push int64) error
 	Close() error
 }

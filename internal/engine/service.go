@@ -122,9 +122,7 @@ func (e *Engine) ingestFile(ctx context.Context, p rag.Principal, ref rag.DocRef
 	if err != nil {
 		return false, err
 	}
-	src := markdown.Normalize(content)
-	sum := sha256.Sum256(src)
-	hash := hex.EncodeToString(sum[:])
+	src, hash := normalized(content)
 	// Read as the system identity: the write is authorized, and the no-op
 	// check must not depend on the caller's read groups.
 	prev, err := e.st.GetDocument(ctx, system(p.TenantID), ref)
@@ -156,6 +154,13 @@ func (e *Engine) ingestFile(ctx context.Context, p rag.Principal, ref rag.DocRef
 		OriginInstanceID: origin, SizeBytes: int64(len(src)), Content: string(src), FrontMatter: doc.FrontMatter,
 		ACLRuleID: stamp.RuleID, ACLConfigHash: e.rules.Hash(), ReadGroups: stamp.Read, WriteGroups: stamp.Write, Chunks: chunks})
 	return err == nil, err
+}
+
+// normalized returns the normalised Markdown and its content hash.
+func normalized(content []byte) ([]byte, string) {
+	src := markdown.Normalize(content)
+	sum := sha256.Sum256(src)
+	return src, hex.EncodeToString(sum[:])
 }
 
 // maxSettleRounds bounds how often one embed job finds new work after it

@@ -18,6 +18,9 @@ type ChangesRequest struct {
 type ApplyOptions struct {
 	Collection string `json:"collection"`
 	DryRun     bool   `json:"dry_run,omitempty"`
+	// Force applies documents even when the receiver's version is not one the
+	// sender descends from (otherwise reported as a conflict).
+	Force bool `json:"force,omitempty"`
 	// Wait blocks until the applied documents are embedded (local mode).
 	Wait bool `json:"wait,omitempty"`
 }
@@ -29,6 +32,11 @@ type ApplyReport struct {
 	Conflicts []string `json:"conflicts,omitempty"`
 	// Forbidden lists the paths the principal may not write.
 	Forbidden []string `json:"forbidden,omitempty"`
+	// Reembed counts applied documents the receiver embeds itself (no
+	// vectors in its embedding space came with them).
+	Reembed int `json:"reembed_queued,omitempty"`
+	// Cursor is the feed position of the applied records (their manifest's).
+	Cursor int64 `json:"cursor,omitempty"`
 }
 
 // Service is implemented by engine (local database) and client (remote API).
