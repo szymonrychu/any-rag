@@ -42,3 +42,13 @@ func TestReopenKeepsInstanceIDAndData(t *testing.T) {
 		t.Errorf("instance id after reopen = %q, want %q", again, id)
 	}
 }
+
+func TestOpenRejectsInMemoryPaths(t *testing.T) {
+	for _, path := range []string{":memory:", "file::memory:", "file:x?mode=memory&cache=shared"} {
+		s, err := sqlite.Open(context.Background(), path)
+		if err == nil {
+			_ = s.Close()
+			t.Errorf("Open(%q) succeeded, want an error", path)
+		}
+	}
+}

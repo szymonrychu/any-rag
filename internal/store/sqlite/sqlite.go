@@ -1,10 +1,11 @@
 // Package sqlite implements store.Store on modernc.org/sqlite (no cgo).
 //
-// One connection serves the whole process: SQLite has a single writer, so a
-// pool of one gives write ordering without SQLITE_BUSY inside the process;
-// transactions start with BEGIN IMMEDIATE and busy_timeout covers other
-// processes. Pure reads use a second, read-only pool so they never queue
-// behind the write connection (WAL allows concurrent readers).
+// One write connection plus a read-only pool serve the process: SQLite has a
+// single writer, so a write pool of one gives write ordering without
+// SQLITE_BUSY inside the process; transactions start with BEGIN IMMEDIATE and
+// busy_timeout covers other processes. Pure reads use the read-only pool so
+// they never queue behind the write connection (WAL allows concurrent readers).
+// Both pools open the same file, so in-memory databases are rejected.
 package sqlite
 
 import (
@@ -12,6 +13,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -29,7 +32,7 @@ const timeLayout = "2006-01-02T15:04:05.000Z"
 
 // Store is the SQLite-backed store.Store.
 type Store struct {
-	db       *sql.DB // single write connection
+	rw       *sql.DB // single write connection
 	ro       *sql.DB // read-only pool for pure reads
 	instance rag.InstanceID
 }
@@ -38,39 +41,47 @@ var _ store.Store = (*Store)(nil)
 
 // Open opens (creating if needed) the database file at path and migrates it.
 func Open(ctx context.Context, path string) (*Store, error) {
-	common := []string{
-		"_pragma=journal_mode(WAL)",
-		"_pragma=synchronous(NORMAL)",
+	if inMemory(path) {
+		return nil, fmt.Errorf("open sqlite %q: in-memory databases are not supported (the read and write pools would see different databases)", path)
+	}
+	base := []string{
 		"_pragma=foreign_keys(1)",
 		fmt.Sprintf("_pragma=busy_timeout(%d)", busyTimeout.Milliseconds()),
 	}
-	db, err := sql.Open("sqlite", migrations.SQLiteDSN(path, append(common, "_txlock=immediate")...))
+	rwParams := append(slices.Clone(base), "_pragma=journal_mode(WAL)", "_pragma=synchronous(NORMAL)", "_txlock=immediate")
+	rw, err := sql.Open("sqlite", migrations.SQLiteDSN(path, rwParams...))
 	if err != nil {
 		return nil, fmt.Errorf("open sqlite %q: %w", path, err)
 	}
-	db.SetMaxOpenConns(1)
-	id, err := migrations.Run(ctx, db, migrations.SQLite)
+	rw.SetMaxOpenConns(1)
+	id, err := migrations.Run(ctx, rw, migrations.SQLite)
 	if err != nil {
-		_ = db.Close()
+		_ = rw.Close()
 		return nil, err
 	}
-	ro, err := sql.Open("sqlite", migrations.SQLiteDSN(path, append(common, "_pragma=query_only(1)")...))
+	// WAL is a property of the database file, already set by the write pool.
+	ro, err := sql.Open("sqlite", migrations.SQLiteDSN(path, append(slices.Clone(base), "_pragma=query_only(1)")...))
 	if err != nil {
-		_ = db.Close()
+		_ = rw.Close()
 		return nil, fmt.Errorf("open sqlite %q read-only: %w", path, err)
 	}
-	return &Store{db: db, ro: ro, instance: rag.InstanceID(id)}, nil
+	return &Store{rw: rw, ro: ro, instance: rag.InstanceID(id)}, nil
+}
+
+// inMemory reports whether path names an in-memory database.
+func inMemory(path string) bool {
+	return strings.Contains(path, ":memory:") || strings.Contains(path, "mode=memory")
 }
 
 // Close closes both pools.
-func (s *Store) Close() error { return errors.Join(s.ro.Close(), s.db.Close()) }
+func (s *Store) Close() error { return errors.Join(s.ro.Close(), s.rw.Close()) }
 
 // InstanceID returns the id of this database.
 func (s *Store) InstanceID(context.Context) (rag.InstanceID, error) { return s.instance, nil }
 
 // EnsureTenant creates the tenant when missing.
 func (s *Store) EnsureTenant(ctx context.Context, id rag.TenantID) error {
-	_, err := s.db.ExecContext(ctx, "INSERT INTO tenants (id, name) VALUES (?, ?) ON CONFLICT DO NOTHING", id, id)
+	_, err := s.rw.ExecContext(ctx, "INSERT INTO tenants (id, name) VALUES (?, ?) ON CONFLICT DO NOTHING", id, id)
 	return err
 }
 
@@ -181,7 +192,7 @@ func collectionID(ctx context.Context, q queryer, p rag.Principal, name string) 
 
 // tx runs fn in one write transaction (BEGIN IMMEDIATE) and commits on nil.
 func (s *Store) tx(ctx context.Context, fn func(*sql.Tx) error) error {
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.rw.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}

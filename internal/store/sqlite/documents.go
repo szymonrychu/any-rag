@@ -197,8 +197,9 @@ func (s *Store) DeleteDocument(ctx context.Context, p rag.Principal, ref rag.Doc
 			return fmt.Errorf("document %s/%s: %w", ref.Collection, ref.Path, store.ErrNotFound)
 		}
 		id, version := found.id, found.version+1
+		at := now()
 		if _, err := tx.ExecContext(ctx, "UPDATE documents SET version = ?, deleted_at = ?, updated_at = ? WHERE tenant_id = ? AND id = ?",
-			version, now(), now(), p.TenantID, id); err != nil {
+			version, at, at, p.TenantID, id); err != nil {
 			return err
 		}
 		if err := dropChunks(ctx, tx, p, id); err != nil {

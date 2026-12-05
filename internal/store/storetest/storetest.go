@@ -257,6 +257,41 @@ func Run(t *testing.T, open Opener) {
 		}
 	})
 
+	t.Run("TenantsMayUseTheSameChunkID", func(t *testing.T) {
+		f := setup(t, open)
+		f.collection(t, f.a, "docs")
+		f.collection(t, f.b, "docs")
+		for _, c := range []struct {
+			p    rag.Principal
+			text string
+		}{{f.a, "from a"}, {f.b, "from b"}} {
+			p, text := c.p, c.text
+			if _, err := f.s.PutDocument(ctx, p, write(ref, "h1", chunk("same", 0, text))); err != nil {
+				t.Fatalf("tenant %s: %v", p.TenantID, err)
+			}
+			got, err := f.s.GetChunk(ctx, p, "same")
+			if err != nil || got.Text != text {
+				t.Errorf("tenant %s chunk = %q, %v; want %q", p.TenantID, got.Text, err, text)
+			}
+		}
+	})
+
+	t.Run("PutDocumentAndItsChangeRowCommitOrRollBackTogether", func(t *testing.T) {
+		f := setup(t, open)
+		f.collection(t, f.a, "docs")
+		bad := chunk("c2", 1, "bad")
+		bad.Kind = "bogus"
+		if _, err := f.s.PutDocument(ctx, f.a, write(ref, "h1", chunk("c1", 0, "ok"), bad)); err == nil {
+			t.Fatal("PutDocument with an invalid chunk succeeded")
+		}
+		if _, err := f.s.GetDocument(ctx, f.a, ref); !errors.Is(err, store.ErrNotFound) {
+			t.Errorf("document after failed write: %v, want ErrNotFound", err)
+		}
+		if feed, err := f.s.Changes(ctx, f.a, "docs", 0, 0); err != nil || len(feed) != 0 {
+			t.Errorf("change rows after failed write = %d, %v; want 0", len(feed), err)
+		}
+	})
+
 	t.Run("ConcurrentWritersAllCommitWithDistinctFeedEntries", func(t *testing.T) {
 		f := setup(t, open)
 		f.collection(t, f.a, "docs")

@@ -55,3 +55,14 @@ func TestReadDoesNotWaitForOpenWriteTx(t *testing.T) {
 		t.Fatal("read blocked behind an open write transaction")
 	}
 }
+
+func TestReadOnlyPoolRejectsWrites(t *testing.T) {
+	s, err := Open(context.Background(), filepath.Join(t.TempDir(), "any-rag.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	if _, err := s.ro.Exec("INSERT INTO tenants (id, name) VALUES ('x', 'x')"); err == nil {
+		t.Error("read-only pool accepted a write")
+	}
+}
