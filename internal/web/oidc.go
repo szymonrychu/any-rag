@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/hkdf"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -77,8 +78,11 @@ func NewOIDC(ctx context.Context, c OIDCConfig) (*OIDC, error) {
 	}
 	ep := p.Endpoint()
 	ep.AuthStyle = oauth2.AuthStyleInParams
-	key := sha256.Sum256([]byte("any-rag ui session\x00" + c.SessionKey))
-	block, err := aes.NewCipher(key[:])
+	key, err := hkdf.Key(sha256.New, []byte(c.SessionKey), nil, "any-rag ui session cookie v1", 32)
+	if err != nil {
+		return nil, err
+	}
+	block, err := aes.NewCipher(key)
 	if err != nil {
 		return nil, err
 	}
@@ -183,9 +187,14 @@ func (o *OIDC) authenticator(bearer api.Authenticator) api.Authenticator {
 // loginURL is where an unauthenticated browser starts.
 func loginURL(next string) string { return loginPath + "?next=" + url.QueryEscape(next) }
 
-// safeNext keeps the post-login redirect on this site: a path only.
+// safeNext keeps the post-login redirect on this site: a path only. Browsers
+// strip TAB, CR and LF inside a Location value, so every control byte and the
+// backslash are refused outright.
 func safeNext(next string) string {
-	if !strings.HasPrefix(next, "/") || strings.HasPrefix(next, "//") || strings.ContainsAny(next, "\\\r\n") {
+	if !strings.HasPrefix(next, "/") || strings.HasPrefix(next, "//") || strings.ContainsFunc(next, func(r rune) bool { return r < 0x20 || r == 0x7f || r == '\\' }) {
+		return defaultNext
+	}
+	if u, err := url.Parse(next); err != nil || u.Scheme != "" || u.Host != "" {
 		return defaultNext
 	}
 	return next

@@ -73,7 +73,7 @@ func startLogin(t *testing.T, now func() time.Time) *loginEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ui := web.New(web.Options{Service: svc, OIDC: login})
+	ui := web.New(web.Options{Service: svc, Auth: v.Authenticate, OIDC: login})
 	ts.Config.Handler = api.New(api.Options{UI: ui}).Handler()
 	ts.Start()
 	t.Cleanup(ts.Close)
@@ -211,7 +211,7 @@ func TestCallbackRejectsWrongStateAndMissingLogin(t *testing.T) {
 }
 
 func TestLoginDoesNotRedirectOffSite(t *testing.T) {
-	for _, next := range []string{"//evil.example.com/x", "https://evil.example.com", `/\evil.example.com`} {
+	for _, next := range []string{"//evil.example.com/x", "https://evil.example.com", `/\evil.example.com`, "/\t/evil.example.com", "/\x7f/evil.example.com"} {
 		e := startLogin(t, nil)
 		resp, _ := get(t, e.client, e.base+"/auth/login?next="+url.QueryEscape(next))
 		if resp.StatusCode != http.StatusSeeOther {
@@ -256,5 +256,85 @@ func TestLogoutEndsTheSessionAndNeedsTheCSRFToken(t *testing.T) {
 	}
 	if resp, _ := get(t, e.client, e.base+"/collections"); resp.StatusCode != http.StatusSeeOther {
 		t.Errorf("after logout GET /collections = %d, want redirect to login", resp.StatusCode)
+	}
+}
+
+// walkToCallback starts a login and returns the callback URL the issuer sent
+// the browser to, without calling it.
+func (e *loginEnv) walkToCallback(t *testing.T) string {
+	t.Helper()
+	u := e.base + "/auth/login"
+	for range 10 {
+		resp, _ := get(t, e.client, u)
+		next, err := resp.Request.URL.Parse(resp.Header.Get("Location"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if next.Path == "/auth/callback" {
+			return next.String()
+		}
+		u = next.String()
+	}
+	t.Fatal("no callback redirect")
+	return ""
+}
+
+func TestCallbackRejectsBadIDTokens(t *testing.T) {
+	cases := map[string]map[string]any{
+		"mismatched nonce": {"sub": "alice", "nonce": "not-the-nonce"},
+		"wrong audience":   {"sub": "alice", "aud": "another-client"},
+	}
+	for name, claims := range cases {
+		t.Run(name, func(t *testing.T) {
+			e := startLogin(t, nil)
+			e.issuer.SetLogin(claims)
+			cb := e.walkToCallback(t)
+			if r, _ := get(t, e.client, cb); r.StatusCode != http.StatusBadRequest {
+				t.Errorf("callback = %d, want 400", r.StatusCode)
+			}
+			if r, _ := get(t, e.client, e.base+"/collections"); r.StatusCode != http.StatusSeeOther {
+				t.Errorf("GET /collections = %d, want redirect to login (no session)", r.StatusCode)
+			}
+		})
+	}
+}
+
+func TestLoginCookieCannotBeReplayed(t *testing.T) {
+	e := startLogin(t, nil)
+	cb := e.walkToCallback(t)
+	u, _ := url.Parse(e.base)
+	var login *http.Cookie
+	for _, c := range e.client.Jar.Cookies(u) {
+		if c.Name == "anyrag_login" {
+			login = c
+		}
+	}
+	if login == nil {
+		t.Fatal("no login cookie")
+	}
+	if r, _ := get(t, e.client, cb); r.StatusCode != http.StatusSeeOther {
+		t.Fatalf("first callback = %d, want 303", r.StatusCode)
+	}
+	if r, _ := get(t, e.client, cb); r.StatusCode != http.StatusBadRequest {
+		t.Errorf("replayed callback = %d, want 400", r.StatusCode)
+	}
+	// An attacker holding the old cookie value does no better.
+	jar, _ := cookiejar.New(nil)
+	jar.SetCookies(u, []*http.Cookie{{Name: "anyrag_login", Value: login.Value, Path: "/"}})
+	c := &http.Client{Jar: jar, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	if r, _ := get(t, c, cb); r.StatusCode != http.StatusBadRequest {
+		t.Errorf("replay with the old cookie = %d, want 400", r.StatusCode)
+	}
+}
+
+func TestBearerHeaderStillAuthenticatesUIRoutes(t *testing.T) {
+	e := startLogin(t, nil)
+	tok := e.issuer.Token(t, map[string]any{"sub": "bob", "groups": []string{"ops"}})
+	resp, body := get(t, e.client, e.base+"/collections", "Authorization", "Bearer "+tok)
+	if resp.StatusCode != http.StatusOK || !strings.Contains(body, "bob") {
+		t.Fatalf("bearer GET /collections = %d: %s", resp.StatusCode, body)
+	}
+	if p := e.svc.principal(); p.Subject != "bob" {
+		t.Errorf("principal = %+v", p)
 	}
 }
