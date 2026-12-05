@@ -17,8 +17,10 @@ embedders:
 collections:
   - name: docs
     embedder: mini
-# The image grants nobody write access by default; like a real user, the smoke
-# config adds a rule for the group the local principal (groups: ["*"]) is in.
+# The image grants nobody write access by default. The local principal is
+# trusted with all groups (AllGroups), so it matches any rule; the rule is still
+# required because writes need a matching rule. It grants read/write on the
+# docs collection only.
 access:
   rules:
     - collection: docs
