@@ -23,7 +23,8 @@ import (
 func TestRemoteCommandsUseTheTokenFromTheEnvironment(t *testing.T) {
 	iss := authtest.New(t)
 	cfg := serveCfg + "server:\n  public_url: https://rag.example.com\n" +
-		"auth:\n  oidc: {issuer: '" + iss.URL + "', audience: " + authtest.Audience + "}\n  claims: {groups: groups, tenant: org}\n"
+		"auth:\n  oidc: {issuer: '" + iss.URL + "', audience: " + authtest.Audience + ", client_id: any-rag-ui}\n  claims: {groups: groups, tenant: org}\n" +
+		"ui:\n  session_key: " + strings.Repeat("s", 32) + "\n"
 	base, _, _ := startServe(t, cfg, "0.0.0.0:0")
 	// A local principal with every group must not widen what the token allows.
 	client := "remote:\n  url: " + base + "\nlocal:\n  principal: {subject: root, groups: ['*']}\n"
