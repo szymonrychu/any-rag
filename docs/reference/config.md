@@ -37,7 +37,7 @@ Load order: defaults, YAML file (`--config`, `ANY_RAG_CONFIG`, `./any-rag.yaml`,
 | `tenancy.default_tenant` | `ANY_RAG_TENANCY__DEFAULT_TENANT` | string | `default` | Tenant used when no tenant claim is mapped. |
 | `tenancy.require_claim` | `ANY_RAG_TENANCY__REQUIRE_CLAIM` | bool | `false` | Reject tokens that lack the tenant claim. |
 | `local.principal.subject` | `ANY_RAG_LOCAL__PRINCIPAL__SUBJECT` | string | `local` | Subject name. |
-| `local.principal.groups` | `ANY_RAG_LOCAL__PRINCIPAL__GROUPS` | list of string | `*` | Group memberships; * matches every group. |
+| `local.principal.groups` | `ANY_RAG_LOCAL__PRINCIPAL__GROUPS` | list of string | `*` | Group memberships; * (local only) matches every rule group; a document stamped * is readable by no one, and * is rejected in access.admins and rule groups. |
 | `remote.url` | `ANY_RAG_REMOTE__URL` | string |  | Base URL of a remote any-rag instance; when set, commands run against it. |
 | `server.listen` | `ANY_RAG_SERVER__LISTEN` | string | `127.0.0.1:7878` | HTTP listen address. |
 | `server.roles` | `ANY_RAG_SERVER__ROLES` | list of string | `api,mcp,ui,worker` | Roles the server runs: api, mcp, ui, worker. |

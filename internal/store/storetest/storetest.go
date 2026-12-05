@@ -401,6 +401,7 @@ func Run(t *testing.T, open Opener) {
 			t.Fatal(err)
 		}
 		star, other := reader("default", "*"), reader("default", "zz")
+		star.AllGroups = true // trusted flag, as the local loader sets it
 		if _, err := f.s.GetDocument(ctx, star, ref); err != nil {
 			t.Errorf("wildcard GetDocument: %v", err)
 		}
@@ -413,7 +414,13 @@ func Run(t *testing.T, open Opener) {
 		if got, _ := f.s.Changes(ctx, star, "docs", 0, 0); len(got) != 1 {
 			t.Errorf("wildcard Changes = %+v", got)
 		}
-		if _, err := f.s.GetDocument(ctx, reader("other", "*"), ref); !errors.Is(err, store.ErrNotFound) {
+		if _, err := f.s.GetDocument(ctx, reader("default", "*"), ref); !errors.Is(err, store.ErrNotFound) {
+			t.Errorf("a literal * group without AllGroups reads: %v", err)
+		}
+		if _, err := f.s.PutDocument(ctx, reader("default", "*"), write(ref, "h3")); !errors.Is(err, store.ErrNotFound) {
+			t.Errorf("a literal * group without AllGroups writes: %v", err)
+		}
+		if _, err := f.s.GetDocument(ctx, rag.Principal{TenantID: "other", Groups: []string{"*"}, AllGroups: true}, ref); !errors.Is(err, store.ErrNotFound) {
 			t.Errorf("wildcard in another tenant: %v", err)
 		}
 		if _, err := f.s.PutDocument(ctx, star, write(ref, "h2")); err != nil {

@@ -81,7 +81,13 @@ func (c Config) Validate() error {
 
 // ValidateGlobs reports the first malformed collection or path glob.
 func (a Access) ValidateGlobs() error {
+	if slices.Contains(a.Admins, "*") {
+		return errors.New(`access.admins: group "*" is reserved for local.principal.groups`)
+	}
 	for i, r := range a.Rules {
+		if slices.Contains(r.Read, "*") || slices.Contains(r.Write, "*") {
+			return fmt.Errorf(`access.rules[%d]: group "*" is reserved for local.principal.groups`, i)
+		}
 		for _, g := range []string{r.Collection, r.Path} {
 			for seg := range strings.SplitSeq(g, "/") {
 				if _, err := path.Match(seg, ""); err != nil {

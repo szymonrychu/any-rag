@@ -33,12 +33,12 @@ func withACL(p rag.Principal, lead ...any) ([]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return append(lead, p.Admin || p.Wildcard(), g), nil
+	return append(lead, p.BypassACL(), g), nil
 }
 
 // checkWrite requires a stamped write group on an existing document.
 func checkWrite(ctx context.Context, q queryer, p rag.Principal, id rag.DocumentID) error {
-	if p.Admin || p.Wildcard() {
+	if p.BypassACL() {
 		return nil
 	}
 	groups, err := store.GroupsJSON(p)

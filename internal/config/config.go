@@ -107,7 +107,7 @@ type Local struct {
 // Principal is a subject with group memberships.
 type Principal struct {
 	Subject string   `koanf:"subject" yaml:"subject"` // Subject name.
-	Groups  []string `koanf:"groups" yaml:"groups"`   // Group memberships; * matches every group.
+	Groups  []string `koanf:"groups" yaml:"groups"`   // Group memberships; * (local only) matches every rule group; a document stamped * is readable by no one, and * is rejected in access.admins and rule groups.
 }
 
 // Remote points the CLI at a remote instance when URL is set.

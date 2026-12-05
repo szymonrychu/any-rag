@@ -22,7 +22,7 @@ const (
 )
 
 // readACL is the read-group join on documents aliased d; its two placeholders
-// take withACL. Admins and wildcard-group holders bypass (withACL).
+// take withACL. Principals that BypassACL skip it (withACL).
 const readACL = `(? OR EXISTS (SELECT 1 FROM document_groups g WHERE g.tenant_id = d.tenant_id AND g.document_id = d.id
 	AND g.mode = 'read' AND g.group_name IN (SELECT value FROM json_each(?))))`
 
@@ -32,12 +32,12 @@ func withACL(p rag.Principal, lead ...any) ([]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return append(lead, p.Admin || p.Wildcard(), g), nil
+	return append(lead, p.BypassACL(), g), nil
 }
 
 // checkWrite requires a stamped write group on an existing document.
 func checkWrite(ctx context.Context, q queryer, p rag.Principal, id rag.DocumentID) error {
-	if p.Admin || p.Wildcard() {
+	if p.BypassACL() {
 		return nil
 	}
 	groups, err := store.GroupsJSON(p)

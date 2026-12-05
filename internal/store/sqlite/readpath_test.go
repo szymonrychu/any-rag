@@ -82,7 +82,7 @@ func TestDefaultLocalPrincipalReadsWhatItWrites(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := rules.Resolve(rag.Principal{Subject: cfg.Local.Principal.Subject, TenantID: "default", Groups: cfg.Local.Principal.Groups})
+	p := rules.Resolve(access.LocalPrincipal(cfg.Local.Principal, "default"))
 	space, err := s.RegisterSpace(ctx, embed.Space{Provider: "stub", Model: "m", Dims: 3}, 256)
 	if err != nil {
 		t.Fatal(err)

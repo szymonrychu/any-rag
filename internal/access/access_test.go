@@ -83,7 +83,7 @@ func TestAuthorizeWrite(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			p := r.Resolve(rag.Principal{TenantID: "default", Groups: tt.groups})
+			p := r.Resolve(LocalPrincipal(config.Principal{Groups: tt.groups}, "default"))
 			_, err := r.AuthorizeWrite(p, tt.ref)
 			if (err != nil) != tt.deny || (tt.deny && !errors.Is(err, rag.ErrForbidden)) {
 				t.Errorf("err = %v, deny = %v", err, tt.deny)
@@ -113,6 +113,14 @@ func TestHashTreatsOmittedAndEmptyGroupsAlike(t *testing.T) {
 	}
 }
 
+func TestRemotePrincipalWithLiteralStarGroupIsNotWildcard(t *testing.T) {
+	r := rules(t, nil, config.AccessRule{Collection: "*", Path: "**", Read: []string{"team"}, Write: []string{"team"}})
+	p := r.Resolve(rag.Principal{TenantID: "default", Groups: []string{"*"}})
+	if _, err := r.AuthorizeWrite(p, rag.DocRef{Collection: "d", Path: "a.md"}); !errors.Is(err, rag.ErrForbidden) {
+		t.Errorf("literal * group wrote: %v", err)
+	}
+}
+
 func TestNewRejectsBadGlob(t *testing.T) {
 	if _, err := New(config.Access{Rules: []config.AccessRule{{Collection: "[", Path: "**"}}}); err == nil {
 		t.Error("bad collection glob accepted")
@@ -121,7 +129,7 @@ func TestNewRejectsBadGlob(t *testing.T) {
 
 func TestDefaultLocalPrincipalCanWriteWhatRulesStamp(t *testing.T) {
 	r := rules(t, nil, config.AccessRule{Collection: "*", Path: "**", Read: []string{"team"}, Write: []string{"team"}})
-	p := r.Resolve(rag.Principal{TenantID: "default", Groups: config.Default().Local.Principal.Groups})
+	p := r.Resolve(LocalPrincipal(config.Default().Local.Principal, "default"))
 	if _, err := r.AuthorizeWrite(p, rag.DocRef{Collection: "d", Path: "a.md"}); err != nil {
 		t.Errorf("default local principal denied: %v", err)
 	}

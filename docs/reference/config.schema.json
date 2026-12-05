@@ -336,7 +336,7 @@
             "type": "string"
           },
           "type": "array",
-          "description": "Group memberships; * matches every group.",
+          "description": "Group memberships; * (local only) matches every rule group; a document stamped * is readable by no one, and * is rejected in access.admins and rule groups.",
           "default": [
             "*"
           ]
