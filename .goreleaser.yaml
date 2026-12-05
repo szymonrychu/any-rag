@@ -7,6 +7,10 @@ snapshot:
 before:
   hooks:
     - go mod download
+    # Bake the model: pull it (sha256 verified) on the runner into .models.
+    - cmd: go run ./cmd/any-rag models pull
+      env:
+        - ANY_RAG_MODELS__CACHE_DIR=.models
 
 builds:
   - id: any-rag
@@ -41,6 +45,8 @@ dockers_v2:
   - id: image
     ids: [any-rag]
     dockerfile: Dockerfile
+    extra_files:
+      - .models
     platforms: [linux/amd64, linux/arm64]
     images:
       - ghcr.io/szymonrychu/any-rag
