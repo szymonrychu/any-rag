@@ -58,6 +58,29 @@ jobs:
           ANY_RAG_TEST_LOCAL_MODEL: "1"
           ANY_RAG_TEST_MODEL_CACHE: ${{ runner.temp }}/model-cache
 
+  postgres:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17@sha256:b513c48566e4777cd3370451400000c78eda6a08131d68f4c31d4a76f27bd8fd
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+          POSTGRES_DB: anyrag
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      ANY_RAG_TEST_POSTGRES_URL: postgres://postgres@localhost:5432/anyrag?sslmode=disable
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+      - name: Apply migrations from empty
+        run: go test -count=1 -v ./internal/migrations/...
+
   build:
     runs-on: ubuntu-latest
     strategy:

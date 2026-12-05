@@ -1,0 +1,45 @@
+// Package rag defines the Service interface, the one seam every frontend uses,
+// and the domain types it exchanges.
+package rag
+
+import (
+	"context"
+	"io"
+)
+
+// ChangesRequest asks for the change feed after a cursor.
+type ChangesRequest struct {
+	Collection string `json:"collection"`
+	After      int64  `json:"after"`
+	Limit      int    `json:"limit,omitempty"`
+}
+
+// ApplyOptions tunes the sync push side.
+type ApplyOptions struct {
+	Collection string `json:"collection"`
+	DryRun     bool   `json:"dry_run,omitempty"`
+}
+
+// ApplyReport counts what a push applied.
+type ApplyReport struct {
+	Applied   int      `json:"applied"`
+	Skipped   int      `json:"skipped"`
+	Conflicts []string `json:"conflicts,omitempty"`
+}
+
+// Service is implemented by engine (local database) and client (remote API).
+type Service interface {
+	ListCollections(ctx context.Context, p Principal) ([]Collection, error)
+	CreateCollection(ctx context.Context, p Principal, c CollectionSpec) (Collection, error)
+	DeleteCollection(ctx context.Context, p Principal, name string) error
+	Ingest(ctx context.Context, p Principal, req IngestRequest) (IngestResult, error)
+	GetDocument(ctx context.Context, p Principal, ref DocRef) (Document, error)
+	DeleteDocument(ctx context.Context, p Principal, ref DocRef) error
+	GetChunk(ctx context.Context, p Principal, id ChunkID) (Chunk, error)
+	Search(ctx context.Context, p Principal, req SearchRequest) ([]SearchHit, error)
+	Job(ctx context.Context, p Principal, id JobID) (Job, error)
+	ListJobs(ctx context.Context, p Principal, f JobFilter) ([]Job, error)
+	Changes(ctx context.Context, p Principal, req ChangesRequest) (io.ReadCloser, error)
+	Apply(ctx context.Context, p Principal, recs io.ReadCloser, opt ApplyOptions) (ApplyReport, error)
+	Whoami(ctx context.Context, p Principal) (Principal, error)
+}

@@ -1,0 +1,182 @@
+package rag
+
+import "time"
+
+// Principal is the authenticated caller; the tenant comes from it. Whoami
+// reports it as is.
+type Principal struct {
+	Subject  string   `json:"subject"`
+	TenantID string   `json:"tenant_id"`
+	Groups   []string `json:"groups"`
+	Admin    bool     `json:"admin"`
+}
+
+// CollectionSpec is the input to create a collection.
+type CollectionSpec struct {
+	Name        string `json:"name"`
+	Embedder    string `json:"embedder"`
+	FTSLanguage string `json:"fts_language,omitempty"`
+}
+
+// Collection is a named set of documents bound to one embedding space.
+type Collection struct {
+	ID          string    `json:"id"`
+	Name        string    `json:"name"`
+	SpaceID     int64     `json:"space_id"`
+	FTSLanguage string    `json:"fts_language"`
+	CreatedAt   time.Time `json:"created_at"`
+}
+
+// DocRef addresses a document by collection and path.
+type DocRef struct {
+	Collection string `json:"collection"`
+	Path       string `json:"path"`
+}
+
+// DocStatus is the ingestion state of a document.
+type DocStatus string
+
+// Document statuses.
+const (
+	DocPending DocStatus = "pending"
+	DocReady   DocStatus = "ready"
+	DocFailed  DocStatus = "failed"
+)
+
+// Document is one markdown file version.
+type Document struct {
+	ID               string         `json:"id"`
+	Collection       string         `json:"collection"`
+	Path             string         `json:"path"`
+	ContentHash      string         `json:"content_hash"`
+	ParentHash       string         `json:"parent_hash,omitempty"`
+	Version          int64          `json:"version"`
+	OriginInstanceID string         `json:"origin_instance_id"`
+	SizeBytes        int64          `json:"size_bytes"`
+	FrontMatter      map[string]any `json:"front_matter,omitempty"`
+	ReadGroups       []string       `json:"read_groups,omitempty"`
+	WriteGroups      []string       `json:"write_groups,omitempty"`
+	Status           DocStatus      `json:"status"`
+	Deleted          bool           `json:"deleted"`
+	UpdatedAt        time.Time      `json:"updated_at"`
+}
+
+// ChunkID identifies a chunk.
+type ChunkID string
+
+// ChunkKind is the markdown construct a chunk came from.
+type ChunkKind string
+
+// Chunk kinds.
+const (
+	KindParagraph ChunkKind = "paragraph"
+	KindListItem  ChunkKind = "list_item"
+	KindCode      ChunkKind = "code"
+	KindTable     ChunkKind = "table"
+	KindQuote     ChunkKind = "quote"
+)
+
+// Chunk is one paragraph-level unit of a document.
+type Chunk struct {
+	ID          ChunkID   `json:"id"`
+	DocumentID  string    `json:"document_id"`
+	Ordinal     int       `json:"ordinal"`
+	Kind        ChunkKind `json:"kind"`
+	ChunkHash   string    `json:"chunk_hash"`
+	HeadingPath string    `json:"heading_path"`
+	Text        string    `json:"text"`
+	StartLine   int       `json:"start_line"`
+	EndLine     int       `json:"end_line"`
+	StartByte   int       `json:"start_byte"`
+	EndByte     int       `json:"end_byte"`
+	Lang        string    `json:"lang,omitempty"`
+}
+
+// IngestRequest carries markdown files into a collection.
+type IngestRequest struct {
+	Collection string       `json:"collection"`
+	Files      []IngestFile `json:"files"`
+	Wait       bool         `json:"wait,omitempty"`
+}
+
+// IngestFile is one file of an ingest request.
+type IngestFile struct {
+	Path    string `json:"path"`
+	Content []byte `json:"content"`
+}
+
+// IngestResult lists the jobs an ingest created.
+type IngestResult struct {
+	JobIDs []JobID `json:"job_ids"`
+}
+
+// SearchMode selects how a search ranks chunks.
+type SearchMode string
+
+// Search modes.
+const (
+	SearchHybrid  SearchMode = "hybrid"
+	SearchVector  SearchMode = "vector"
+	SearchLexical SearchMode = "lexical"
+)
+
+// SearchRequest is a query against one or more collections.
+type SearchRequest struct {
+	Query       string     `json:"query"`
+	Collections []string   `json:"collections,omitempty"`
+	Limit       int        `json:"limit,omitempty"`
+	Mode        SearchMode `json:"mode,omitempty"`
+}
+
+// SearchHit is one ranked result with its citation.
+type SearchHit struct {
+	Chunk      Chunk   `json:"chunk"`
+	Collection string  `json:"collection"`
+	Path       string  `json:"path"`
+	Score      float64 `json:"score"`
+	Snippet    string  `json:"snippet"`
+}
+
+// JobID identifies a queue job.
+type JobID string
+
+// JobStatus is the queue state of a job.
+type JobStatus string
+
+// Job statuses.
+const (
+	JobQueued  JobStatus = "queued"
+	JobRunning JobStatus = "running"
+	JobDone    JobStatus = "done"
+	JobFailed  JobStatus = "failed"
+	JobDead    JobStatus = "dead"
+)
+
+// JobKind names what a job does.
+type JobKind string
+
+// Job kinds.
+const (
+	JobEmbedDocument     JobKind = "embed_document"
+	JobRestampACL        JobKind = "restamp_acl"
+	JobReembedCollection JobKind = "reembed_collection"
+	JobGCTombstones      JobKind = "gc_tombstones"
+)
+
+// Job is one unit of queued work.
+type Job struct {
+	ID        JobID     `json:"id"`
+	Kind      JobKind   `json:"kind"`
+	Status    JobStatus `json:"status"`
+	Attempts  int       `json:"attempts"`
+	LastError string    `json:"last_error,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// JobFilter narrows ListJobs.
+type JobFilter struct {
+	Status JobStatus `json:"status,omitempty"`
+	Kind   JobKind   `json:"kind,omitempty"`
+	Limit  int       `json:"limit,omitempty"`
+}
