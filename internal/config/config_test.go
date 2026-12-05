@@ -104,13 +104,21 @@ func TestLoadSessionKeyDefaultsToEnvVariable(t *testing.T) {
 }
 
 func TestLoadDecodeErrorDoesNotEchoValue(t *testing.T) {
-	t.Setenv("ANY_RAG_QUEUE__WORKERS", "SECRET")
-	_, _, err := config.Load(config.Options{Path: writeYAML(t, "log:\n  level: warn\n")})
-	if err == nil {
-		t.Fatal("want a decode error")
-	}
-	if strings.Contains(err.Error(), "SECRET") {
-		t.Errorf("error echoes the raw value: %v", err)
+	for name, tc := range map[string]struct{ env, val string }{
+		"string for int":     {"ANY_RAG_QUEUE__WORKERS", "SECRET"},
+		"fractional for int": {"ANY_RAG_QUEUE__WORKERS", "7.31"},
+		"string for bool":    {"ANY_RAG_AUTH__REQUIRE_CLAIM", "SECRET"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv(tc.env, tc.val)
+			_, _, err := config.Load(config.Options{Path: writeYAML(t, "log:\n  level: warn\n")})
+			if err == nil {
+				t.Fatal("want a decode error")
+			}
+			if strings.Contains(err.Error(), "SECRET") || strings.Contains(err.Error(), "7.31") {
+				t.Errorf("error echoes the raw value: %v", err)
+			}
+		})
 	}
 }
 
@@ -231,20 +239,26 @@ func TestRedactURLMasksSecrets(t *testing.T) {
 		{"username only userinfo", "https://TOKEN@h.example.com/x", "https://***@h.example.com/x"},
 		{"every query value", "postgres://h.example.com/db?sslmode=require&anything=hunter2", "postgres://h.example.com/db?sslmode=***&anything=***"},
 		{"userinfo and query", "postgres://u:pw@h.example.com/db?x=s", "postgres://***@h.example.com/db?x=***"},
-		{"key without value kept", "https://h.example.com/x?flag&a=b", "https://h.example.com/x?flag&a=***"},
-		{"semicolon separator", "https://h.example.com/x?a=b;c=d", "https://h.example.com/x?a=***;c=***"},
+		{"key without value kept", "https://h.example.com/x?flag&a=b", "https://h.example.com/x?***&a=***"},
+		{"semicolon separator", "https://h.example.com/x?a=b;c=d", "https://h.example.com/x?a=***&c=***"},
 		{"escaped key kept", "https://h.example.com/x?pass%77ord=zz", "https://h.example.com/x?pass%77ord=***"},
 		{"fragment dropped", "https://h.example.com/x#tok3n", "https://h.example.com/x#***"},
 		{"path kept", "https://h.example.com/some/path", "https://h.example.com/some/path"},
 		{"plain url", "https://h.example.com/db", "https://h.example.com/db"},
 		{"opaque file url query", "file:/x/a.db?_key=abc", "file:/x/a.db?_key=***"},
 		{"opaque file url relative", "file:a.db?_pragma_key=abc&mode=rw", "file:a.db?_pragma_key=***&mode=***"},
-		{"opaque userinfo", "postgres:u:p@h/db", "postgres:***@h/db"},
-		{"opaque userinfo and query", "postgres:u:p@h/db?x=s", "postgres:***@h/db?x=***"},
+		{"opaque userinfo", "postgres:u:p@h/db", "postgres:***"},
+		{"opaque userinfo and query", "postgres:u:p@h/db?x=s", "postgres:***?x=***"},
 		{"ipv6 host", "postgres://u:p@[::1]:5432/db?x=s", "postgres://***@[::1]:5432/db?x=***"},
 		{"empty password userinfo", "postgres://u:@h.example.com/db", "postgres://***@h.example.com/db"},
 		{"keyword dsn", "host=h.example.com user=u password=hunter2 dbname=d", "host=*** user=*** password=*** dbname=***"},
 		{"keyword dsn quoted", "host=h password='a b' sslpassword=x", "host=*** password=*** sslpassword=***"},
+		{"keyword dsn escaped space", `host=h password=a\ SECRET`, "host=*** password=***"},
+		{"keyword dsn double quotes", `password="a SECRET"`, "password=***"},
+		{"leading whitespace userinfo", " //u:SECRET@h/db", "//***@h/db"},
+		{"semicolon tail in value", "?password=SEC;RET", "?password=***&***"},
+		{"non-url key value", "my-key=SECRET", "***"},
+		{"digit-leading key value", "1k=SECRET", "***"},
 		{"keyword dsn quoted first", "password='a b' host=h", "password=*** host=***"},
 		{"keyword dsn unterminated quote", "host=h password='a SECRET", "host=*** password=***"},
 		{"keyword dsn other keys masked", "host=h apikey=k1 user=u", "host=*** apikey=*** user=***"},

@@ -157,7 +157,7 @@ func Default() Config {
 		Sync:     Sync{TombstoneRetention: 2160 * time.Hour},
 		Log:      Log{Level: "info", Format: "text"},
 		Auth:     Auth{Claims: Claims{Groups: "groups"}},
-		UI:       UI{SessionKey: "${" + envSessionKey + "}"},
+		UI:       UI{SessionKey: varOpen + envSessionKey + "}"},
 	}
 }
 
@@ -208,53 +208,70 @@ func maskValues(m map[string]any) map[string]any {
 	return out
 }
 
-// dsnPairRe matches one key=value pair of a libpq keyword DSN; a quoted value may
-// run unterminated to the end, so nothing after an opening quote survives.
-var dsnPairRe = regexp.MustCompile(`([A-Za-z_][A-Za-z0-9_]*\s*=\s*)('(?:[^'\\]|\\.)*(?:'|$)|\S*)`)
-
 // dsnStartRe recognises a keyword DSN: the value starts with key=value.
-var dsnStartRe = regexp.MustCompile(`^\s*[A-Za-z_][A-Za-z0-9_]*\s*=`)
+var dsnStartRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*\s*=`)
 
-// queryTokenRe splits a query into pairs and their "&" or ";" separators.
-var queryTokenRe = regexp.MustCompile(`[^&;]+|[&;]`)
+// dsnKeyRe finds the keys of a keyword DSN.
+var dsnKeyRe = regexp.MustCompile(`(?:^|\s)([A-Za-z_][A-Za-z0-9_]*)\s*=`)
 
-// redactURL masks structurally, not by key name. A value starting with key=value
-// is a libpq keyword DSN and every value is masked. Anything else is parsed as a
-// URL (scheme-less, scheme-relative and opaque forms included): the whole
-// userinfo, every query value (keys kept) and the fragment are masked. The path
-// is kept, so secrets must not be embedded in paths. An unparseable value is
-// fully masked.
+// redactURL rebuilds its output from non-secret parts only and never copies value
+// text, so no quoting or escaping trick can leak. A keyword DSN (key=value ...)
+// becomes its keys with "***" values. Anything else is parsed as a URL: userinfo,
+// every query value (keys kept) and the fragment are masked; scheme, host and
+// path are kept, so secrets must not be embedded in paths. An unparseable value,
+// or a key=value string that is not a URL, is fully masked.
 func redactURL(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return raw
+	}
 	if dsnStartRe.MatchString(raw) {
-		return dsnPairRe.ReplaceAllString(raw, "${1}"+redacted)
+		var pairs []string
+		for _, m := range dsnKeyRe.FindAllStringSubmatch(raw, -1) {
+			pairs = append(pairs, m[1]+"="+redacted)
+		}
+		return strings.Join(pairs, " ")
 	}
 	u, err := url.Parse(raw)
-	if err != nil {
+	if err != nil || (strings.Contains(raw, "=") && u.RawQuery == "" && u.Host == "") {
 		return redacted
 	}
-	hadUser := u.User != nil
-	u.User = nil
-	if i := strings.LastIndex(strings.SplitN(u.Opaque, "/", 2)[0], "@"); i >= 0 {
-		u.Opaque = redacted + u.Opaque[i:]
+	var b strings.Builder
+	rest := raw
+	if u.Scheme != "" {
+		b.WriteString(u.Scheme + ":")
+		rest = raw[len(u.Scheme)+1:]
 	}
-	if u.Fragment != "" {
-		u.Fragment, u.RawFragment = redacted, ""
-	}
-	u.RawQuery = queryTokenRe.ReplaceAllStringFunc(u.RawQuery, func(p string) string {
-		if rawKey, _, hasVal := strings.Cut(p, "="); hasVal {
-			return rawKey + "=" + redacted
+	if u.Opaque != "" {
+		if strings.ContainsAny(u.Opaque, "@?") {
+			b.WriteString(redacted)
+		} else {
+			b.WriteString(u.Opaque)
 		}
-		return p
-	})
-	out := u.String()
-	if hadUser {
-		i := strings.Index(out, "//")
-		if i < 0 {
-			return redacted
+	} else {
+		if strings.HasPrefix(rest, "//") {
+			b.WriteString("//")
 		}
-		out = out[:i+2] + redacted + "@" + out[i+2:]
+		if u.User != nil {
+			b.WriteString(redacted + "@")
+		}
+		b.WriteString(u.Host + u.EscapedPath())
 	}
-	return out
+	if u.RawQuery != "" {
+		var pieces []string
+		for _, p := range strings.FieldsFunc(u.RawQuery, func(r rune) bool { return r == '&' || r == ';' }) {
+			if key, _, ok := strings.Cut(p, "="); ok {
+				pieces = append(pieces, key+"="+redacted)
+			} else {
+				pieces = append(pieces, redacted)
+			}
+		}
+		b.WriteString("?" + strings.Join(pieces, "&"))
+	}
+	if strings.Contains(raw, "#") {
+		b.WriteString("#" + redacted)
+	}
+	return b.String()
 }
 
 // Redacted is a secret-free view of a Config.
