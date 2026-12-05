@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/szymonrychu/any-rag/internal/client"
 	"github.com/szymonrychu/any-rag/internal/config"
 	"github.com/szymonrychu/any-rag/internal/embed"
 	"github.com/szymonrychu/any-rag/internal/engine"
@@ -142,5 +143,36 @@ func TestJobsAreScopedToReadableCollections(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A principal that may write a collection but not read it still sees the
+// ingest job it submitted, so a remote ingest --wait completes; another
+// non-reader of the collection still gets 404 for that job.
+func TestWriterWithoutReadWaitsForItsOwnIngestRemotely(t *testing.T) {
+	gate := make(chan struct{})
+	close(gate)
+	e := newEngine(t, gate)
+	tenant := e.LocalPrincipal().TenantID
+	ts := newTestServer(t, e, func(r *http.Request) (rag.Principal, error) {
+		sub := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+		return e.Resolve(rag.Principal{Subject: sub, TenantID: tenant, Groups: []string{"w"}}), nil
+	})
+	remote := func(token string) *client.Service {
+		s, err := client.New(ts.URL, token, client.WithPollInterval(5*time.Millisecond))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	res, err := remote("writer").Ingest(ctx, rag.Principal{}, rag.IngestRequest{Collection: "docs", Wait: true,
+		Files: []rag.IngestFile{{Path: "a.md", Content: []byte("# A\n\nWrite only.\n")}}})
+	if err != nil || len(res.JobIDs) != 1 {
+		t.Fatalf("remote ingest --wait as a write-only principal: %+v, %v", res, err)
+	}
+	if _, err := remote("intruder").Job(ctx, rag.Principal{}, res.JobIDs[0]); !errors.Is(err, rag.ErrNotFound) {
+		t.Errorf("another non-reader got the job: %v, want not found", err)
 	}
 }

@@ -42,8 +42,8 @@ type Jobs struct {
 }
 
 const (
-	jobEnqueue = `INSERT INTO jobs (id, tenant_id, kind, collection, payload, dedup_key, max_attempts) VALUES (?, ?, ?, ?, {json}, ?, ?)
-		ON CONFLICT (tenant_id, kind, dedup_key) WHERE dedup_key <> '' AND status IN ('queued', 'running')
+	jobEnqueue = `INSERT INTO jobs (id, tenant_id, kind, collection, submitter, payload, dedup_key, max_attempts) VALUES (?, ?, ?, ?, ?, {json}, ?, ?)
+		ON CONFLICT (tenant_id, kind, submitter, dedup_key) WHERE dedup_key <> '' AND status IN ('queued', 'running')
 		DO UPDATE SET payload = excluded.payload, updated_at = {now} RETURNING id`
 	// The candidate CTE is materialised so the LIMIT and the row locks are
 	// evaluated once (a planner may otherwise re-run an IN subquery).
@@ -67,13 +67,15 @@ const (
 		last_error = 'lease expired', lease_owner = '', lease_until = NULL, run_after = {now}, updated_at = {now}
 		WHERE status = 'running' AND lease_until < {now}`
 	jobSelect = `SELECT id, kind, status, attempts, last_error, created_at, updated_at FROM jobs WHERE tenant_id = ?`
-	// jobReadable keeps the jobs of collections holding a document with a
-	// read group of the caller (the document read join of plan 2.6); tenant
-	// jobs (no collection) never pass. The argument is the groups as JSON.
-	jobReadable = ` AND collection <> '' AND EXISTS (SELECT 1 FROM collections c
+	// jobVisible keeps the jobs the caller submitted and the jobs of
+	// collections holding a document with a read group of the caller (the
+	// document read join of plan 2.6); system jobs (no submitter) and tenant
+	// jobs (no collection) pass neither. The arguments are the subject and
+	// the groups as JSON.
+	jobVisible = ` AND ((submitter <> '' AND submitter = ?) OR (collection <> '' AND EXISTS (SELECT 1 FROM collections c
 		JOIN documents d ON d.tenant_id = c.tenant_id AND d.collection_id = c.id
 		JOIN document_groups g ON g.tenant_id = d.tenant_id AND g.document_id = d.id
-		WHERE c.tenant_id = jobs.tenant_id AND c.name = jobs.collection AND g.mode = 'read' AND g.group_name IN ({groups}))`
+		WHERE c.tenant_id = jobs.tenant_id AND c.name = jobs.collection AND g.mode = 'read' AND g.group_name IN ({groups}))))`
 )
 
 // NewJobs prepares the statements of d over db.
@@ -92,8 +94,9 @@ func (j *Jobs) hint() {
 	}
 }
 
-// EnqueueJob inserts a job or coalesces it with the queued or running job of
-// the same dedup key, then sends a wake-up hint.
+// EnqueueJob inserts a job submitted by p's subject or coalesces it with the
+// queued or running job of the same submitter and dedup key, then sends a
+// wake-up hint.
 func (j *Jobs) EnqueueJob(ctx context.Context, p rag.Principal, e queue.Enqueue) (rag.JobID, error) {
 	id, err := uuid.NewV7()
 	if err != nil {
@@ -108,7 +111,7 @@ func (j *Jobs) EnqueueJob(ctx context.Context, p rag.Principal, e queue.Enqueue)
 		attempts = queue.DefaultMaxAttempts
 	}
 	var got rag.JobID
-	if err := j.db.QueryRowContext(ctx, j.q[jobEnqueue], id.String(), p.TenantID, e.Kind, e.Collection, payload, e.DedupKey, attempts).Scan(&got); err != nil {
+	if err := j.db.QueryRowContext(ctx, j.q[jobEnqueue], id.String(), p.TenantID, e.Kind, e.Collection, p.Subject, payload, e.DedupKey, attempts).Scan(&got); err != nil {
 		return "", fmt.Errorf("enqueue %s: %w", e.Kind, err)
 	}
 	j.hint()
@@ -201,13 +204,13 @@ func (j *Jobs) JobWakeups(ctx context.Context) (<-chan struct{}, error) {
 }
 
 // visible starts a job query narrowed to the jobs p may see: the whole
-// tenant for admins, else the jobs of collections p can read.
+// tenant for admins, else the jobs p submitted or of collections p can read.
 func visible(p rag.Principal) (string, []any, error) {
 	if p.BypassACL() {
 		return jobSelect, []any{p.TenantID}, nil
 	}
 	g, err := GroupsJSON(p)
-	return jobSelect + jobReadable, []any{p.TenantID, g}, err
+	return jobSelect + jobVisible, []any{p.TenantID, p.Subject, g}, err
 }
 
 // GetJob returns a job p may see (see ListJobs); any other is ErrNotFound, so
@@ -228,8 +231,8 @@ func (j *Jobs) GetJob(ctx context.Context, p rag.Principal, id rag.JobID) (rag.J
 
 // ListJobs returns the jobs p may see, newest first, narrowed by the filter's
 // status and kind; a limit below 1 means 50. Admins see the whole tenant;
-// others only jobs of collections they can read, so a job's error never
-// reaches someone who cannot read what it names.
+// others only the jobs they submitted and jobs of collections they can read,
+// so a job's error never reaches someone who cannot read what it names.
 func (j *Jobs) ListJobs(ctx context.Context, p rag.Principal, f rag.JobFilter) ([]rag.Job, error) {
 	q, args, err := visible(p)
 	if err != nil {

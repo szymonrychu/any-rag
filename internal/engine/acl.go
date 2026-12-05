@@ -46,8 +46,7 @@ func RestampHandler(st store.Store, rules *access.Rules) queue.Handler {
 		if pl.Hash != rules.Hash() {
 			return nil
 		}
-		system := rag.Principal{Subject: "system", TenantID: j.TenantID, Admin: true}
-		_, err := st.RestampACL(ctx, system, pl.Hash, func(ref rag.DocRef) access.Stamp {
+		_, err := st.RestampACL(ctx, system(j.TenantID), pl.Hash, func(ref rag.DocRef) access.Stamp {
 			s, _ := rules.Match(ref)
 			return s
 		})

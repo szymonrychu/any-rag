@@ -228,6 +228,53 @@ func RunQueue(t *testing.T, open Opener) {
 		}
 	})
 
+	t.Run("SubmitterSeesItsOwnJobsAndDedupIsPerSubmitter", func(t *testing.T) {
+		f := setup(t, open)
+		f.collection(t, f.a, "secret")
+		writer := rag.Principal{Subject: "writer", TenantID: f.a.TenantID, Groups: []string{"w1"}}
+		other := rag.Principal{Subject: "other", TenantID: f.a.TenantID, Groups: []string{"w1"}}
+		anon := rag.Principal{TenantID: f.a.TenantID, Groups: []string{"w1"}}
+		sys := rag.Principal{TenantID: f.a.TenantID, Admin: true}
+		enq := func(p rag.Principal) rag.JobID {
+			t.Helper()
+			id, err := f.s.EnqueueJob(ctx, p, queue.Enqueue{Kind: kind, Collection: "secret", DedupKey: "secret"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return id
+		}
+		mine, sysJob := enq(writer), enq(sys)
+		if again := enq(writer); again != mine {
+			t.Errorf("same submitter got a second job %s next to %s", again, mine)
+		}
+		if theirs := enq(other); theirs == mine || theirs == sysJob {
+			t.Errorf("another submitter coalesced into job %s", theirs)
+		}
+		for _, tc := range []struct {
+			name string
+			p    rag.Principal
+			id   rag.JobID
+			want bool
+		}{
+			{"submitter", writer, mine, true},
+			{"other non-reader", other, mine, false},
+			{"empty subject on a system job", anon, sysJob, false},
+		} {
+			_, err := f.s.GetJob(ctx, tc.p, tc.id)
+			if tc.want != (err == nil) || (!tc.want && !errors.Is(err, rag.ErrNotFound)) {
+				t.Errorf("%s: GetJob = %v, want visible %v (else ErrNotFound)", tc.name, err, tc.want)
+			}
+			got, err := f.s.ListJobs(ctx, tc.p, rag.JobFilter{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			listed := slices.ContainsFunc(got, func(j rag.Job) bool { return j.ID == tc.id })
+			if listed != tc.want {
+				t.Errorf("%s: listed = %v, want %v", tc.name, listed, tc.want)
+			}
+		}
+	})
+
 	t.Run("ConcurrentClaimersNeverDoubleClaim", func(t *testing.T) {
 		f := setup(t, open)
 		const n = 40

@@ -27,7 +27,7 @@ var ErrLeaseLost = errors.New("job lease lost")
 type Enqueue struct {
 	Kind rag.JobKind
 	// Collection names the collection the job works on; "" marks a tenant
-	// job, which only admins see.
+	// job, which non-admins see only when they submitted it.
 	Collection  string
 	Payload     json.RawMessage
 	DedupKey    string

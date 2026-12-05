@@ -179,8 +179,10 @@ func (e *Engine) reembed(ctx context.Context, p rag.Principal, name string, spac
 }
 
 // system is the worker identity for a tenant.
+// system is the engine's own principal. Its empty subject marks the jobs it
+// enqueues as system jobs, which no submitter sees as its own.
 func system(t rag.TenantID) rag.Principal {
-	return rag.Principal{Subject: "system", TenantID: t, Admin: true}
+	return rag.Principal{TenantID: t, Admin: true}
 }
 
 // embedPayload names the collection; Nonce differs per enqueue so one that
