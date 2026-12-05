@@ -3,8 +3,11 @@ package config
 import (
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 )
+
+var nameRe = regexp.MustCompile(`^[a-z0-9_-]+$`)
 
 // Validate checks the configuration and reports every problem at once.
 func (c Config) Validate() error {
@@ -21,6 +24,9 @@ func (c Config) Validate() error {
 		bad("database.url: required")
 	}
 	for name, e := range c.Embedders {
+		if !nameRe.MatchString(name) {
+			bad("embedders.%s: name must match [a-z0-9_-] (lowercase, so ENV overrides can address it)", name)
+		}
 		oneOf("embedders."+name+".kind", e.Kind, "openai", "local")
 		if e.Model == "" {
 			bad("embedders.%s.model: required", name)
@@ -30,6 +36,9 @@ func (c Config) Validate() error {
 	for i, col := range c.Collections {
 		if col.Name == "" || seen[col.Name] {
 			bad("collections[%d].name: %q is empty or duplicated", i, col.Name)
+		}
+		if col.Name != "" && !nameRe.MatchString(col.Name) {
+			bad("collections[%d].name: %q must match [a-z0-9_-] (lowercase)", i, col.Name)
 		}
 		seen[col.Name] = true
 		if _, ok := c.Embedders[col.Embedder]; !ok {

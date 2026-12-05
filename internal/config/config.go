@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -175,13 +176,32 @@ func (c Config) Redacted() Redacted {
 		if e.APIKey != "" {
 			e.APIKey = redacted
 		}
+		e.BaseURL = redactURL(e.BaseURL)
+		e.ExtraBody = maskValues(e.ExtraBody)
 		out.Embedders[k] = e
 	}
 	if out.UI.SessionKey != "" {
 		out.UI.SessionKey = redacted
 	}
 	out.Database.URL = redactURL(c.Database.URL)
+	out.Remote.URL = redactURL(c.Remote.URL)
 	return Redacted{cfg: out}
+}
+
+// maskValues copies m with every leaf value masked and the keys kept.
+func maskValues(m map[string]any) map[string]any {
+	if m == nil {
+		return nil
+	}
+	out := make(map[string]any, len(m))
+	for k, v := range m {
+		if sub, ok := v.(map[string]any); ok {
+			out[k] = maskValues(sub)
+		} else {
+			out[k] = redacted
+		}
+	}
+	return out
 }
 
 func redactURL(raw string) string {
@@ -192,7 +212,7 @@ func redactURL(raw string) string {
 	if _, has := u.User.Password(); has {
 		u.User = url.UserPassword(u.User.Username(), redacted)
 	}
-	return u.String()
+	return strings.Replace(u.String(), url.QueryEscape(redacted), redacted, 1)
 }
 
 // Redacted is a secret-free view of a Config.

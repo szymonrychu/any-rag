@@ -1,6 +1,8 @@
 package config_test
 
 import (
+	"bytes"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -143,6 +145,74 @@ func TestRedactedHidesSecrets(t *testing.T) {
 		t.Errorf("redaction should keep non-secret URL parts: %s", out.String())
 	}
 	if cfg.UI.SessionKey != "session-secret" {
+		t.Error("Redacted must not mutate the original")
+	}
+}
+
+func TestLoadWarnsOnIgnoredEnvNamesWithoutValue(t *testing.T) {
+	path := writeYAML(t, "embedders:\n  e:\n    kind: openai\n    model: m\n    api_key: ${ANY_RAG_KEY_SRC}\n")
+	t.Setenv("ANY_RAG_LOG_LEVEL", "topsecretvalue")
+	t.Setenv("ANY_RAG_UI_SESSION_KEY", "also-secret")
+	t.Setenv("ANY_RAG_KEY_SRC", "src-secret")
+	var buf bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&buf, nil))
+
+	if _, err := config.Load(config.Options{Path: path, Logger: logger}); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	out := buf.String()
+	if !strings.Contains(out, "ANY_RAG_LOG_LEVEL") {
+		t.Errorf("want warning naming ANY_RAG_LOG_LEVEL, got %q", out)
+	}
+	for _, bad := range []string{"topsecretvalue", "also-secret", "src-secret", "ANY_RAG_UI_SESSION_KEY", "ANY_RAG_KEY_SRC"} {
+		if strings.Contains(out, bad) {
+			t.Errorf("warning output contains %q: %q", bad, out)
+		}
+	}
+}
+
+func TestValidateRejectsNonLowercaseNames(t *testing.T) {
+	path := writeYAML(t, `
+embedders:
+  Big:
+    kind: openai
+    model: m
+collections:
+  - name: Docs
+    embedder: Big
+`)
+	_, err := config.Load(config.Options{Path: path})
+	if err == nil {
+		t.Fatal("want validation error")
+	}
+	for _, want := range []string{"embedders.Big", "collections[0].name", "[a-z0-9_-]"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q missing %q", err, want)
+		}
+	}
+}
+
+func TestRedactedMasksExtraBodyAndURLPasswords(t *testing.T) {
+	cfg := config.Default()
+	cfg.Database.URL = "postgres://u:dbpass@h.example.com/db"
+	cfg.Remote.URL = "https://u:rempass@r.example.com"
+	cfg.Embedders = map[string]config.Embedder{"e": {
+		Kind:      "openai",
+		BaseURL:   "https://k:basepass@api.example.com/v1",
+		ExtraBody: map[string]any{"token": "bodysecret", "nested": map[string]any{"x": "deepsecret"}},
+	}}
+	out := cfg.Redacted().String()
+	for _, leaked := range []string{"dbpass", "rempass", "basepass", "bodysecret", "deepsecret"} {
+		if strings.Contains(out, leaked) {
+			t.Errorf("redacted output leaks %q: %s", leaked, out)
+		}
+	}
+	for _, want := range []string{"postgres://u:***@h.example.com/db", "token", "nested"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("redacted output missing %q: %s", want, out)
+		}
+	}
+	if cfg.Embedders["e"].ExtraBody["token"] != "bodysecret" {
 		t.Error("Redacted must not mutate the original")
 	}
 }

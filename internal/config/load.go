@@ -3,9 +3,11 @@ package config
 import (
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/go-viper/mapstructure/v2"
@@ -18,7 +20,9 @@ import (
 const (
 	envPrefix = "ANY_RAG_"
 	envPath   = "ANY_RAG_CONFIG"
-	fileName  = "any-rag.yaml"
+	// envSessionKey is a documented non-key variable read as a ${VAR} source.
+	envSessionKey = "ANY_RAG_UI_SESSION_KEY"
+	fileName      = "any-rag.yaml"
 )
 
 // Options controls Load.
@@ -27,6 +31,8 @@ type Options struct {
 	Path string
 	// Flags holds the command-line overrides keyed by flag name, see FlagKeys.
 	Flags map[string]string
+	// Logger receives warnings (ignored ENV names); nil means a text logger on stderr.
+	Logger *slog.Logger
 }
 
 // FlagKeys maps override flag names to config key paths.
@@ -42,10 +48,21 @@ func Load(opts Options) (*Config, error) {
 	if err := k.Load(structs.Provider(Default(), "koanf"), nil); err != nil {
 		return nil, err
 	}
-	if err := loadFile(k, opts.Path); err != nil {
+	sources, err := loadFile(k, opts.Path)
+	if err != nil {
 		return nil, err
 	}
-	if err := k.Load(confmap.Provider(envOverrides(os.Environ()), "."), nil); err != nil {
+	env, ignored := envOverrides(os.Environ(), sources)
+	if len(ignored) > 0 {
+		logger := opts.Logger
+		if logger == nil {
+			logger = slog.New(slog.NewTextHandler(os.Stderr, nil))
+		}
+		for _, name := range ignored {
+			logger.Warn("ignoring ENV variable: config keys need a __ nesting separator, e.g. ANY_RAG_LOG__LEVEL", "name", name)
+		}
+	}
+	if err := k.Load(confmap.Provider(env, "."), nil); err != nil {
 		return nil, err
 	}
 	flags := map[string]any{}
@@ -59,7 +76,7 @@ func Load(opts Options) (*Config, error) {
 	}
 
 	var cfg Config
-	err := k.UnmarshalWithConf("", &cfg, koanf.UnmarshalConf{
+	err = k.UnmarshalWithConf("", &cfg, koanf.UnmarshalConf{
 		Tag: "koanf",
 		DecoderConfig: &mapstructure.DecoderConfig{
 			Result:           &cfg,
@@ -81,7 +98,8 @@ func Load(opts Options) (*Config, error) {
 	return &cfg, nil
 }
 
-func loadFile(k *koanf.Koanf, explicit string) error {
+// loadFile merges the config file and returns the variable names its ${VAR} references use.
+func loadFile(k *koanf.Koanf, explicit string) (map[string]bool, error) {
 	path, required := explicit, explicit != ""
 	if path == "" {
 		path, required = os.Getenv(envPath), os.Getenv(envPath) != ""
@@ -90,21 +108,25 @@ func loadFile(k *koanf.Koanf, explicit string) error {
 		path = findFile()
 	}
 	if path == "" {
-		return nil
+		return nil, nil
 	}
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		if !required && errors.Is(err, os.ErrNotExist) {
-			return nil
+			return nil, nil
 		}
-		return fmt.Errorf("read config: %w", err)
+		return nil, fmt.Errorf("read config: %w", err)
 	}
 	var doc map[string]any
 	if err := yaml.Unmarshal(raw, &doc); err != nil {
-		return fmt.Errorf("parse %s: %w", path, err)
+		return nil, fmt.Errorf("parse %s: %w", path, err)
+	}
+	sources := map[string]bool{}
+	for _, m := range varRe.FindAllSubmatch(raw, -1) {
+		sources[string(m[1])] = true
 	}
 	expandAll(doc)
-	return k.Load(confmap.Provider(doc, "."), nil)
+	return sources, k.Load(confmap.Provider(doc, "."), nil)
 }
 
 // findFile returns ./any-rag.yaml, else the one in the user config dir, else "".
@@ -122,18 +144,28 @@ func findFile() string {
 }
 
 // envOverrides turns ANY_RAG_A__B=v into a.b=v. Only names with a "__" nesting
-// separator are config keys, so ANY_RAG_CONFIG and ${ANY_RAG_X} sources are ignored.
-func envOverrides(environ []string) map[string]any {
+// separator are config keys. Other ANY_RAG_* names are not keys when they are
+// ANY_RAG_CONFIG, ANY_RAG_UI_SESSION_KEY or a ${VAR} source in the config file;
+// the rest are returned as ignored (sorted), so typos can be reported.
+func envOverrides(environ []string, sources map[string]bool) (map[string]any, []string) {
 	out := map[string]any{}
+	var ignored []string
 	for _, kv := range environ {
 		name, val, _ := strings.Cut(kv, "=")
-		if !strings.HasPrefix(name, envPrefix) || !strings.Contains(name, "__") {
+		if !strings.HasPrefix(name, envPrefix) {
+			continue
+		}
+		if !strings.Contains(name, "__") {
+			if name != envPath && name != envSessionKey && !sources[name] {
+				ignored = append(ignored, name)
+			}
 			continue
 		}
 		key := strings.ReplaceAll(strings.ToLower(strings.TrimPrefix(name, envPrefix)), "__", ".")
 		out[key] = val
 	}
-	return out
+	slices.Sort(ignored)
+	return out, ignored
 }
 
 var varRe = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}`)
