@@ -17,7 +17,12 @@ const (
 	defaultChangeLimit = 100
 	modeRead           = "read"
 	modeWrite          = "write"
+	statusPending      = "pending"
 )
+
+// Read paths below (GetDocument, GetChunk, ListChunks, Changes) filter by
+// tenant only. Read-group ACL filtering is deferred to M13 (access rules),
+// which adds the document_groups read join in SQL for both stores.
 
 func now() string { return time.Now().UTC().Format(timeLayout) }
 
@@ -36,13 +41,10 @@ func (s *Store) PutDocument(ctx context.Context, p rag.Principal, w store.Docume
 		if err != nil {
 			return err
 		}
-		var id rag.DocumentID
-		var version int64
-		err = tx.QueryRowContext(ctx,
-			"SELECT id, version FROM documents WHERE tenant_id = ? AND collection_id = ? AND path = ?",
-			p.TenantID, col, w.Ref.Path).Scan(&id, &version)
+		found, err := lookupDoc(ctx, tx, p, col, w.Ref)
+		id, version := found.id, found.version
 		switch {
-		case errors.Is(err, sql.ErrNoRows):
+		case errors.Is(err, store.ErrNotFound):
 			u, err := uuid.NewV7()
 			if err != nil {
 				return err
@@ -60,9 +62,9 @@ func (s *Store) PutDocument(ctx context.Context, p rag.Principal, w store.Docume
 		default:
 			version++
 			if _, err := tx.ExecContext(ctx, `UPDATE documents SET content_hash = ?, parent_hash = ?, version = ?,
-				origin_instance_id = ?, size_bytes = ?, front_matter = ?, status = 'pending', deleted_at = NULL, updated_at = ?
+				origin_instance_id = ?, size_bytes = ?, front_matter = ?, status = ?, deleted_at = NULL, updated_at = ?
 				WHERE tenant_id = ? AND id = ?`,
-				w.ContentHash, w.ParentHash, version, w.OriginInstanceID, w.SizeBytes, string(fm), now(), p.TenantID, id); err != nil {
+				w.ContentHash, w.ParentHash, version, w.OriginInstanceID, w.SizeBytes, string(fm), statusPending, now(), p.TenantID, id); err != nil {
 				return err
 			}
 		}
@@ -72,11 +74,14 @@ func (s *Store) PutDocument(ctx context.Context, p rag.Principal, w store.Docume
 		if _, err := tx.ExecContext(ctx, "DELETE FROM document_groups WHERE tenant_id = ? AND document_id = ?", p.TenantID, id); err != nil {
 			return err
 		}
-		for mode, groups := range map[string][]string{modeRead: w.ReadGroups, modeWrite: w.WriteGroups} {
-			for _, g := range groups {
+		for _, set := range []struct {
+			mode   string
+			groups []string
+		}{{modeRead, w.ReadGroups}, {modeWrite, w.WriteGroups}} {
+			for _, g := range set.groups {
 				if _, err := tx.ExecContext(ctx,
 					"INSERT INTO document_groups (tenant_id, document_id, group_name, mode) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING",
-					p.TenantID, id, g, mode); err != nil {
+					p.TenantID, id, g, set.mode); err != nil {
 					return err
 				}
 			}
@@ -99,6 +104,24 @@ func (s *Store) PutDocument(ctx context.Context, p rag.Principal, w store.Docume
 	return doc, err
 }
 
+type docRow struct {
+	id      rag.DocumentID
+	version int64
+	deleted bool
+}
+
+// lookupDoc finds the document row by path; store.ErrNotFound when absent.
+func lookupDoc(ctx context.Context, q queryer, p rag.Principal, col rag.CollectionID, ref rag.DocRef) (docRow, error) {
+	var d docRow
+	err := q.QueryRowContext(ctx,
+		"SELECT id, version, deleted_at IS NOT NULL FROM documents WHERE tenant_id = ? AND collection_id = ? AND path = ?",
+		p.TenantID, col, ref.Path).Scan(&d.id, &d.version, &d.deleted)
+	if errors.Is(err, sql.ErrNoRows) {
+		return docRow{}, fmt.Errorf("document %s/%s: %w", ref.Collection, ref.Path, store.ErrNotFound)
+	}
+	return d, err
+}
+
 func dropChunks(ctx context.Context, tx *sql.Tx, p rag.Principal, id rag.DocumentID) error {
 	_, err := tx.ExecContext(ctx, "DELETE FROM chunks WHERE tenant_id = ? AND document_id = ?", p.TenantID, id)
 	return err
@@ -113,18 +136,13 @@ func addChange(ctx context.Context, tx *sql.Tx, p rag.Principal, col rag.Collect
 
 // GetDocument returns the document or its tombstone.
 func (s *Store) GetDocument(ctx context.Context, p rag.Principal, ref rag.DocRef) (rag.Document, error) {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return rag.Document{}, err
-	}
-	defer func() { _ = tx.Rollback() }()
-	return getDocument(ctx, tx, p, ref)
+	return getDocument(ctx, s.ro, p, ref)
 }
 
-func getDocument(ctx context.Context, tx *sql.Tx, p rag.Principal, ref rag.DocRef) (rag.Document, error) {
+func getDocument(ctx context.Context, q queryer, p rag.Principal, ref rag.DocRef) (rag.Document, error) {
 	d := rag.Document{Collection: ref.Collection, Path: ref.Path}
 	var fm, updated string
-	err := tx.QueryRowContext(ctx, `SELECT d.id, d.content_hash, d.parent_hash, d.version, d.origin_instance_id,
+	err := q.QueryRowContext(ctx, `SELECT d.id, d.content_hash, d.parent_hash, d.version, d.origin_instance_id,
 		d.size_bytes, d.front_matter, d.status, d.deleted_at IS NOT NULL, d.updated_at
 		FROM documents d JOIN collections c ON c.tenant_id = d.tenant_id AND c.id = d.collection_id
 		WHERE d.tenant_id = ? AND c.name = ? AND d.path = ?`, p.TenantID, ref.Collection, ref.Path).
@@ -144,7 +162,7 @@ func getDocument(ctx context.Context, tx *sql.Tx, p rag.Principal, ref rag.DocRe
 	if d.UpdatedAt, err = time.Parse(timeLayout, updated); err != nil {
 		return rag.Document{}, err
 	}
-	rows, err := tx.QueryContext(ctx,
+	rows, err := q.QueryContext(ctx,
 		"SELECT mode, group_name FROM document_groups WHERE tenant_id = ? AND document_id = ? ORDER BY group_name", p.TenantID, d.ID)
 	if err != nil {
 		return rag.Document{}, err
@@ -171,19 +189,14 @@ func (s *Store) DeleteDocument(ctx context.Context, p rag.Principal, ref rag.Doc
 		if err != nil {
 			return err
 		}
-		var id rag.DocumentID
-		var version int64
-		var deleted bool
-		err = tx.QueryRowContext(ctx,
-			"SELECT id, version, deleted_at IS NOT NULL FROM documents WHERE tenant_id = ? AND collection_id = ? AND path = ?",
-			p.TenantID, col, ref.Path).Scan(&id, &version, &deleted)
-		if errors.Is(err, sql.ErrNoRows) || (err == nil && deleted) {
-			return fmt.Errorf("document %s/%s: %w", ref.Collection, ref.Path, store.ErrNotFound)
-		}
+		found, err := lookupDoc(ctx, tx, p, col, ref)
 		if err != nil {
 			return err
 		}
-		version++
+		if found.deleted {
+			return fmt.Errorf("document %s/%s: %w", ref.Collection, ref.Path, store.ErrNotFound)
+		}
+		id, version := found.id, found.version+1
 		if _, err := tx.ExecContext(ctx, "UPDATE documents SET version = ?, deleted_at = ?, updated_at = ? WHERE tenant_id = ? AND id = ?",
 			version, now(), now(), p.TenantID, id); err != nil {
 			return err
@@ -206,7 +219,7 @@ func scanChunk(sc interface{ Scan(...any) error }) (rag.Chunk, error) {
 
 // GetChunk returns one chunk of the principal's tenant.
 func (s *Store) GetChunk(ctx context.Context, p rag.Principal, id rag.ChunkID) (rag.Chunk, error) {
-	c, err := scanChunk(s.db.QueryRowContext(ctx, "SELECT "+chunkColumns+" FROM chunks WHERE tenant_id = ? AND id = ?", p.TenantID, id))
+	c, err := scanChunk(s.ro.QueryRowContext(ctx, "SELECT "+chunkColumns+" FROM chunks WHERE tenant_id = ? AND id = ?", p.TenantID, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return rag.Chunk{}, fmt.Errorf("chunk %s: %w", id, store.ErrNotFound)
 	}
@@ -215,9 +228,9 @@ func (s *Store) GetChunk(ctx context.Context, p rag.Principal, id rag.ChunkID) (
 
 // ListChunks returns the chunks of one document in ordinal order.
 func (s *Store) ListChunks(ctx context.Context, p rag.Principal, ref rag.DocRef) ([]rag.Chunk, error) {
-	rows, err := s.db.QueryContext(ctx, "SELECT "+chunkColumns+` FROM chunks WHERE tenant_id = ? AND document_id =
+	rows, err := s.ro.QueryContext(ctx, "SELECT "+chunkColumns+` FROM chunks WHERE tenant_id = ? AND document_id =
 		(SELECT d.id FROM documents d JOIN collections c ON c.tenant_id = d.tenant_id AND c.id = d.collection_id
-		 WHERE d.tenant_id = ? AND c.name = ? AND d.path = ?) ORDER BY ordinal`, p.TenantID, p.TenantID, ref.Collection, ref.Path)
+		 WHERE d.tenant_id = chunks.tenant_id AND c.name = ? AND d.path = ?) ORDER BY ordinal`, p.TenantID, ref.Collection, ref.Path)
 	if err != nil {
 		return nil, err
 	}
@@ -238,11 +251,11 @@ func (s *Store) Changes(ctx context.Context, p rag.Principal, collection string,
 	if limit <= 0 {
 		limit = defaultChangeLimit
 	}
-	col, err := collectionID(ctx, s.db, p, collection)
+	col, err := collectionID(ctx, s.ro, p, collection)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT seq, document_id, version, op, at FROM changes
+	rows, err := s.ro.QueryContext(ctx, `SELECT seq, document_id, version, op, at FROM changes
 		WHERE tenant_id = ? AND collection_id = ? AND seq > ? ORDER BY seq LIMIT ?`, p.TenantID, col, after, limit)
 	if err != nil {
 		return nil, err
