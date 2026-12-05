@@ -413,7 +413,10 @@ type shortEmbedder struct{ stub }
 
 func (s shortEmbedder) EmbedDocuments(ctx context.Context, ts []string) ([][]float32, error) {
 	out, err := s.stub.EmbedDocuments(ctx, ts)
-	return out[:len(out)-1], err
+	if len(out) > 0 {
+		out = out[:len(out)-1]
+	}
+	return out, err
 }
 
 func TestEmbedderReturningTooFewVectorsFailsTheJob(t *testing.T) {
@@ -425,8 +428,19 @@ func TestEmbedderReturningTooFewVectorsFailsTheJob(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = e.Close() })
-	_, err = e.Ingest(context.Background(), e.LocalPrincipal(), rag.IngestRequest{Collection: "docs", Files: birds, Wait: true})
-	if err == nil || !strings.Contains(err.Error(), "vectors") {
-		t.Fatalf("ingest = %v, want an error about the vector count", err)
+	res, err := e.Ingest(context.Background(), e.LocalPrincipal(), rag.IngestRequest{Collection: "docs", Files: birds, Wait: true})
+	if err == nil {
+		t.Fatal("ingest succeeded, want the embed job to fail")
+	}
+	if len(res.JobIDs) != 1 {
+		t.Fatalf("job ids = %v, want one", res.JobIDs)
+	}
+	j, jerr := e.Job(context.Background(), e.LocalPrincipal(), res.JobIDs[0])
+	if jerr != nil {
+		t.Fatal(jerr)
+	}
+	// Permanent: failed at once, not retried or dead-lettered.
+	if j.Status != rag.JobFailed || j.Attempts != 1 {
+		t.Fatalf("job = %s after %d attempts, want %s after 1", j.Status, j.Attempts, rag.JobFailed)
 	}
 }

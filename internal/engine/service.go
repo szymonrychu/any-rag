@@ -61,8 +61,8 @@ func (e *Engine) Ingest(ctx context.Context, p rag.Principal, req rag.IngestRequ
 		if err != nil {
 			// Files already written still need their embedding.
 			if len(changed) > 0 {
-				if _, qerr := e.enqueueEmbed(ctx, p, rag.JobEmbedDocument, req.Collection); qerr != nil {
-					err = errors.Join(err, qerr)
+				if _, enqueueErr := e.enqueueEmbed(ctx, p, rag.JobEmbedDocument, req.Collection); enqueueErr != nil {
+					err = errors.Join(err, enqueueErr)
 				}
 			}
 			return res, err
