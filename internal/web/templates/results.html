@@ -1,0 +1,4 @@
+{{define "results"}}{{if .Searched}}{{if .Hits}}{{range .Hits}}<div class="hit">
+<a href="{{.URL}}">{{.Collection}}/{{.Path}}</a> <span class="muted">{{.Heading}} - score {{printf "%.4f" .Score}}</span>
+<p>{{range .Snippet}}{{if .Match}}<mark>{{.Text}}</mark>{{else}}{{.Text}}{{end}}{{end}}</p>
+</div>{{end}}{{else}}<p class="muted">No results.</p>{{end}}{{end}}{{end}}

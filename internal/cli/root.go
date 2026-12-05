@@ -10,6 +10,7 @@ import (
 	"github.com/szymonrychu/any-rag/internal/config"
 	"github.com/szymonrychu/any-rag/internal/engine"
 	"github.com/szymonrychu/any-rag/internal/models"
+	"github.com/szymonrychu/any-rag/internal/rag"
 )
 
 // Process exit codes.
@@ -54,6 +55,14 @@ type rootDeps struct {
 	modelManager func(cacheDir string) *models.Manager
 	engineOpts   []engine.Option
 	onListen     func(net.Addr)
+	// remote opens the service of a configured remote.url; nil until the
+	// remote client lands (M19).
+	remote func(cfg *config.Config) (rag.Service, rag.Principal, error)
+}
+
+// WithRemote sets how a configured remote.url becomes a rag.Service (tests inject one).
+func WithRemote(f func(cfg *config.Config) (rag.Service, rag.Principal, error)) RootOption {
+	return func(d *rootDeps) { d.remote = f }
 }
 
 // WithOnListen registers a callback that serve calls with the bound address
@@ -91,6 +100,6 @@ func NewRootCmd(opts ...RootOption) *cobra.Command {
 		addOutputFlag(c)
 		root.AddCommand(c)
 	}
-	root.AddCommand(newVersionCmd(), newConfigCmd(), newModelsCmd(deps), newWhoamiCmd(), newServeCmd(deps))
+	root.AddCommand(newVersionCmd(), newConfigCmd(), newModelsCmd(deps), newWhoamiCmd(), newServeCmd(deps), newUICmd(deps))
 	return root
 }

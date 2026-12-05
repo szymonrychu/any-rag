@@ -1,0 +1,4 @@
+{{define "jobbox"}}<div id="job"{{if .Active}} hx-get="{{jobURL .Job.ID}}" hx-trigger="every 2s" hx-swap="outerHTML"{{end}}>
+<p>{{.Job.Kind}}: <strong>{{.Job.Status}}</strong>, attempts {{.Job.Attempts}}, updated {{.Job.UpdatedAt.Format "2006-01-02 15:04:05"}}</p>
+{{if .Job.LastError}}<p class="err">{{.Job.LastError}}</p>{{end}}
+</div>{{end}}

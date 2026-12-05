@@ -1,0 +1,7 @@
+{{template "head" .}}
+<h1>Jobs</h1>
+{{if .Jobs}}<table>
+<tr><th>Id</th><th>Kind</th><th>Status</th><th>Attempts</th><th>Updated</th></tr>
+{{range .Jobs}}<tr><td><a href="{{jobURL .ID}}">{{.ID}}</a></td><td>{{.Kind}}</td><td>{{.Status}}</td><td>{{.Attempts}}</td><td>{{.UpdatedAt.Format "2006-01-02 15:04:05"}}</td></tr>
+{{end}}</table>{{else}}<p class="muted">No jobs.</p>{{end}}
+{{template "foot" .}}

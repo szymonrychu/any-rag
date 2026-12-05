@@ -41,7 +41,9 @@ type Options struct {
 	// Resource, when set (token authentication), is served as RFC 9728
 	// protected resource metadata and named in the WWW-Authenticate header
 	// of every 401.
-	Resource  *ProtectedResource
+	Resource *ProtectedResource
+	// UI, when set, serves every path the API does not claim (mounted at "/").
+	UI        http.Handler
 	MaxUpload int64
 	Grace     time.Duration
 	Log       *slog.Logger
@@ -93,6 +95,9 @@ func New(o Options) *Server {
 			continue
 		}
 		s.mux.HandleFunc(rt.pattern, rt.h)
+	}
+	if o.UI != nil {
+		s.mux.Handle("/", o.UI)
 	}
 	return s
 }
