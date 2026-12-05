@@ -42,7 +42,7 @@ func newServeCmd(deps *rootDeps) *cobra.Command {
 			}
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
-			return serve(ctx, cmd, cfg, deps)
+			return runServe(ctx, cmd, cfg, deps)
 		},
 	}
 	cmd.Flags().StringVar(&listen, "listen", "", "listen address (overrides server.listen)")
@@ -50,7 +50,7 @@ func newServeCmd(deps *rootDeps) *cobra.Command {
 	return cmd
 }
 
-func serve(ctx context.Context, cmd *cobra.Command, cfg *config.Config, deps *rootDeps) (err error) {
+func runServe(ctx context.Context, cmd *cobra.Command, cfg *config.Config, deps *rootDeps) (err error) {
 	log := NewLogger(cmd.ErrOrStderr(), cfg.Log.Level, cfg.Log.Format)
 	e, err := engine.New(ctx, cfg, deps.engineOpts...)
 	if err != nil {

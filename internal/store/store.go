@@ -156,8 +156,8 @@ type Store interface {
 	// Reads (GetDocument, GetChunk, ListChunks, Changes) see only documents
 	// with a read group in common with the principal, admins excepted; the
 	// join is inside the SQL. Writes to an existing document (PutDocument,
-	// DeleteDocument) need one of its stamped write groups: ErrNotFound when
-	// the principal cannot read it either, ErrForbidden when it can.
+	// DeleteDocument) need one of its stamped write groups: rag.ErrNotFound when
+	// the principal cannot read it either, rag.ErrForbidden when it can.
 	//
 	// StaleACL reports whether any document of the tenant carries another
 	// rules hash; RestampACL rewrites the groups of those documents from
