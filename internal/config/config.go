@@ -68,9 +68,9 @@ type Access struct {
 
 // AccessRule grants read and write groups on a collection and path glob.
 type AccessRule struct {
-	Collection string   `koanf:"collection" yaml:"collection"` // Collection the rule applies to; * matches all.
-	Path       string   `koanf:"path" yaml:"path"`             // Document path glob; ** matches any depth.
-	Read       []string `koanf:"read" yaml:"read"`             // Groups allowed to read matching documents.
+	Collection string   `koanf:"collection" yaml:"collection"` // Collection glob the rule applies to; * matches all. Case-sensitive.
+	Path       string   `koanf:"path" yaml:"path"`             // Document path glob; ** matches any depth, zero or more segments, so docs/** also matches docs itself. Case-sensitive.
+	Read       []string `koanf:"read" yaml:"read"`             // Groups allowed to read matching documents; empty hides them from everyone but admins.
 	Write      []string `koanf:"write" yaml:"write"`           // Groups allowed to write matching documents.
 }
 

@@ -434,3 +434,11 @@ func TestValidateRequiresPositiveDimensionsForOpenAI(t *testing.T) {
 		})
 	}
 }
+
+func TestValidateRejectsMalformedAccessGlob(t *testing.T) {
+	cfg := config.Default()
+	cfg.Access.Rules = []config.AccessRule{{Collection: "*", Path: "docs/[x"}}
+	if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "access.rules[0]") {
+		t.Fatalf("error %v, want mention of access.rules[0]", err)
+	}
+}

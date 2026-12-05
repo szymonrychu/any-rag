@@ -25,9 +25,9 @@ Load order: defaults, YAML file (`--config`, `ANY_RAG_CONFIG`, `./any-rag.yaml`,
 | `collections[].embedder` | YAML only | string |  | Name of the embedder (key under embedders) used by the collection. |
 | `collections[].fts_language` | YAML only | string |  | Full-text search language; simple when empty. |
 | `access.admins` | `ANY_RAG_ACCESS__ADMINS` | list of string |  | Groups with full access to every collection. |
-| `access.rules[].collection` | YAML only | string |  | Collection the rule applies to; * matches all. |
-| `access.rules[].path` | YAML only | string |  | Document path glob; ** matches any depth. |
-| `access.rules[].read` | YAML only | list of string |  | Groups allowed to read matching documents. |
+| `access.rules[].collection` | YAML only | string |  | Collection glob the rule applies to; * matches all. Case-sensitive. |
+| `access.rules[].path` | YAML only | string |  | Document path glob; ** matches any depth, zero or more segments, so docs/** also matches docs itself. Case-sensitive. |
+| `access.rules[].read` | YAML only | list of string |  | Groups allowed to read matching documents; empty hides them from everyone but admins. |
 | `access.rules[].write` | YAML only | list of string |  | Groups allowed to write matching documents. |
 | `auth.oidc.issuer` | `ANY_RAG_AUTH__OIDC__ISSUER` | string |  | OIDC issuer URL; empty disables token authentication. |
 | `auth.oidc.audience` | `ANY_RAG_AUTH__OIDC__AUDIENCE` | string |  | Expected token audience. |

@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 
+	"github.com/szymonrychu/any-rag/internal/access"
 	"github.com/szymonrychu/any-rag/internal/embed"
 	"github.com/szymonrychu/any-rag/internal/rag"
 )
@@ -25,15 +26,9 @@ var (
 )
 
 // GroupsJSON encodes the principal's groups for the SQL read-group join.
-func GroupsJSON(p rag.Principal) string {
-	b, _ := json.Marshal(append([]string{}, p.Groups...))
-	return string(b)
-}
-
-// ACLStamp is the access groups a rule stamps onto a document.
-type ACLStamp struct {
-	RuleID      string
-	Read, Write []string
+func GroupsJSON(p rag.Principal) (string, error) {
+	b, err := json.Marshal(append([]string{}, p.Groups...))
+	return string(b), err
 }
 
 // DocumentWrite is one new version of a document: the caller computes hashes
@@ -85,7 +80,7 @@ type Store interface {
 	// rules hash; RestampACL rewrites the groups of those documents from
 	// stamp (without a new version or change row) and returns how many.
 	StaleACL(ctx context.Context, p rag.Principal, hash string) (bool, error)
-	RestampACL(ctx context.Context, p rag.Principal, hash string, stamp func(rag.DocRef) ACLStamp) (int, error)
+	RestampACL(ctx context.Context, p rag.Principal, hash string, stamp func(rag.DocRef) access.Stamp) (int, error)
 
 	// GetDocument also returns tombstones (Deleted is set).
 	GetDocument(ctx context.Context, p rag.Principal, ref rag.DocRef) (rag.Document, error)

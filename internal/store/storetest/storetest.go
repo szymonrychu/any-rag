@@ -11,6 +11,8 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/szymonrychu/any-rag/internal/access"
+	"github.com/szymonrychu/any-rag/internal/config"
 	"github.com/szymonrychu/any-rag/internal/embed"
 	"github.com/szymonrychu/any-rag/internal/rag"
 	"github.com/szymonrychu/any-rag/internal/store"
@@ -261,6 +263,28 @@ func Run(t *testing.T, open Opener) {
 		}
 	})
 
+	t.Run("TenantsStayIsolatedForNonAdminsWithTheSameGroups", func(t *testing.T) {
+		f := setup(t, open)
+		f.collection(t, f.a, "docs")
+		f.collection(t, f.b, "docs")
+		if _, err := f.s.PutDocument(ctx, f.a, write(ref, "h1", chunk("c1", 0, "secret"))); err != nil {
+			t.Fatal(err)
+		}
+		other := reader(f.b.TenantID, "r1", "r2", "w1")
+		if _, err := f.s.GetDocument(ctx, other, ref); !errors.Is(err, store.ErrNotFound) {
+			t.Errorf("GetDocument with matching groups in another tenant: %v", err)
+		}
+		if _, err := f.s.GetChunk(ctx, other, "c1"); !errors.Is(err, store.ErrNotFound) {
+			t.Errorf("GetChunk with matching groups in another tenant: %v", err)
+		}
+		if err := f.s.DeleteDocument(ctx, other, ref); !errors.Is(err, store.ErrNotFound) {
+			t.Errorf("DeleteDocument with matching groups in another tenant: %v", err)
+		}
+		if feed, _ := f.s.Changes(ctx, other, "docs", 0, 0); len(feed) != 0 {
+			t.Errorf("feed leaked %d entries", len(feed))
+		}
+	})
+
 	t.Run("TenantsMayUseTheSameChunkID", func(t *testing.T) {
 		f := setup(t, open)
 		f.collection(t, f.a, "docs")
@@ -414,9 +438,9 @@ func Run(t *testing.T, open Opener) {
 			t.Fatalf("StaleACL = %v, %v", ok, err)
 		}
 		var seen []string
-		n, err := f.s.RestampACL(ctx, f.a, "new", func(r rag.DocRef) store.ACLStamp {
+		n, err := f.s.RestampACL(ctx, f.a, "new", func(r rag.DocRef) access.Stamp {
 			seen = append(seen, r.Path)
-			return store.ACLStamp{RuleID: "rule-2", Read: []string{"newr"}, Write: []string{"neww"}}
+			return access.Stamp{RuleID: "rule-2", Read: []string{"newr"}, Write: []string{"neww"}}
 		})
 		if err != nil || n != 1 || len(seen) != 1 || seen[0] != "a.md" {
 			t.Fatalf("restamped %d (%v), %v", n, seen, err)
@@ -433,6 +457,58 @@ func Run(t *testing.T, open Opener) {
 		}
 		if ok, _ := f.s.StaleACL(ctx, f.b, "new"); !ok {
 			t.Error("other tenant's stamps were touched")
+		}
+	})
+
+	t.Run("ConfigChangeRestampsDocuments", func(t *testing.T) {
+		f := setup(t, open)
+		f.collection(t, f.a, "docs")
+		oldRules, err := access.New(config.Access{Rules: []config.AccessRule{
+			{Collection: "*", Path: "**", Read: []string{"staff"}, Write: []string{"staff"}}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		newRules, err := access.New(config.Access{Rules: []config.AccessRule{
+			{Collection: "*", Path: "public/**", Read: []string{"staff", "guest"}, Write: []string{"staff"}},
+			{Collection: "*", Path: "**", Read: []string{"staff"}, Write: []string{"staff"}}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, path := range []string{"public/a.md", "private/b.md"} {
+			dref := rag.DocRef{Collection: "docs", Path: path}
+			st, _ := oldRules.Match(dref)
+			w := write(dref, "h-"+path, chunk("c-"+path, 0, "x"))
+			w.ACLRuleID, w.ACLConfigHash, w.ReadGroups, w.WriteGroups = st.RuleID, oldRules.Hash(), st.Read, st.Write
+			if _, err := f.s.PutDocument(ctx, f.a, w); err != nil {
+				t.Fatal(err)
+			}
+		}
+		guest := reader(f.a.TenantID, "guest")
+		pub, priv := rag.DocRef{Collection: "docs", Path: "public/a.md"}, rag.DocRef{Collection: "docs", Path: "private/b.md"}
+		if _, err := f.s.GetDocument(ctx, guest, pub); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("guest before restamp: %v", err)
+		}
+		if ok, err := f.s.StaleACL(ctx, f.a, newRules.Hash()); err != nil || !ok {
+			t.Fatalf("StaleACL under new rules = %v, %v", ok, err)
+		}
+		if ok, err := f.s.StaleACL(ctx, f.a, oldRules.Hash()); err != nil || ok {
+			t.Fatalf("StaleACL under old rules = %v, %v", ok, err)
+		}
+		n, err := f.s.RestampACL(ctx, f.a, newRules.Hash(), func(r rag.DocRef) access.Stamp {
+			st, _ := newRules.Match(r)
+			return st
+		})
+		if err != nil || n != 2 {
+			t.Fatalf("restamped %d, %v", n, err)
+		}
+		if _, err := f.s.GetDocument(ctx, guest, pub); err != nil {
+			t.Errorf("guest after restamp, public: %v", err)
+		}
+		if _, err := f.s.GetDocument(ctx, guest, priv); !errors.Is(err, store.ErrNotFound) {
+			t.Errorf("guest after restamp, private: %v", err)
+		}
+		if ok, _ := f.s.StaleACL(ctx, f.a, newRules.Hash()); ok {
+			t.Error("still stale after restamp")
 		}
 	})
 }

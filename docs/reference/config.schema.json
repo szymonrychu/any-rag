@@ -28,18 +28,18 @@
       "properties": {
         "collection": {
           "type": "string",
-          "description": "Collection the rule applies to; * matches all."
+          "description": "Collection glob the rule applies to; * matches all. Case-sensitive."
         },
         "path": {
           "type": "string",
-          "description": "Document path glob; ** matches any depth."
+          "description": "Document path glob; ** matches any depth, zero or more segments, so docs/** also matches docs itself. Case-sensitive."
         },
         "read": {
           "items": {
             "type": "string"
           },
           "type": "array",
-          "description": "Groups allowed to read matching documents."
+          "description": "Groups allowed to read matching documents; empty hides them from everyone but admins."
         },
         "write": {
           "items": {

@@ -32,16 +32,16 @@ type Rules struct {
 // New validates the globs and computes the rules hash. The hash covers the
 // rules only: admins bypass at check time and are never stamped.
 func New(c config.Access) (*Rules, error) {
-	for i, r := range c.Rules {
-		for _, g := range []string{r.Collection, r.Path} {
-			for seg := range strings.SplitSeq(g, "/") {
-				if _, err := path.Match(seg, ""); err != nil {
-					return nil, fmt.Errorf("access.rules[%d]: glob %q: %w", i, g, err)
-				}
-			}
-		}
+	if err := c.ValidateGlobs(); err != nil {
+		return nil, err
 	}
-	b, err := json.Marshal(c.Rules)
+	// Omitted (nil) and empty group lists are the same rule: hash a canonical form.
+	canon := slices.Clone(c.Rules)
+	for i := range canon {
+		canon[i].Read = append([]string{}, canon[i].Read...)
+		canon[i].Write = append([]string{}, canon[i].Write...)
+	}
+	b, err := json.Marshal(canon)
 	if err != nil {
 		return nil, err
 	}
@@ -95,7 +95,7 @@ func globMatch(pat, segs []string) bool {
 		}
 		return false
 	}
-	if len(segs) == 0 {
+	if len(segs) == 0 || segs[0] == "" { // only ** crosses an empty segment
 		return false
 	}
 	if ok, _ := path.Match(pat[0], segs[0]); !ok {

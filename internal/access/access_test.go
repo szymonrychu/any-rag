@@ -30,6 +30,13 @@ func TestMatchGlobs(t *testing.T) {
 		{"single star matches file", "*", "*.md", rag.DocRef{Collection: "d", Path: "b.md"}, true},
 		{"double star any depth", "*", "guides/**", rag.DocRef{Collection: "d", Path: "guides/x/y/z.md"}, true},
 		{"double star zero segments", "*", "guides/**/z.md", rag.DocRef{Collection: "d", Path: "guides/z.md"}, true},
+		{"case sensitive path", "*", "Docs/**", rag.DocRef{Collection: "d", Path: "docs/a.md"}, false},
+		{"case sensitive collection", "Docs", "**", rag.DocRef{Collection: "docs", Path: "a.md"}, false},
+		{"trailing double star matches own directory", "*", "docs/**", rag.DocRef{Collection: "d", Path: "docs"}, true},
+		{"double star suffix is not recursive", "*", "**.md", rag.DocRef{Collection: "d", Path: "a/b.md"}, false},
+		{"double star suffix matches top level", "*", "**.md", rag.DocRef{Collection: "d", Path: "b.md"}, true},
+		{"empty segment does not match star", "*", "docs/*/a.md", rag.DocRef{Collection: "d", Path: "docs//a.md"}, false},
+		{"leading slash is a distinct path", "*", "docs/**", rag.DocRef{Collection: "d", Path: "/docs/a.md"}, false},
 		{"prefix mismatch", "*", "guides/**", rag.DocRef{Collection: "d", Path: "other/z.md"}, false},
 	}
 	for _, tt := range tests {
@@ -93,6 +100,14 @@ func TestHashChangesWithRulesNotAdmins(t *testing.T) {
 	changed.Read = []string{"b"}
 	if rules(t, nil, changed).Hash() == base {
 		t.Error("changed read groups kept the hash")
+	}
+}
+
+func TestHashTreatsOmittedAndEmptyGroupsAlike(t *testing.T) {
+	omitted := rules(t, nil, config.AccessRule{Collection: "*", Path: "**"}).Hash()
+	empty := rules(t, nil, config.AccessRule{Collection: "*", Path: "**", Read: []string{}, Write: []string{}}).Hash()
+	if omitted != empty {
+		t.Error("omitted and empty group lists hash differently")
 	}
 }
 
