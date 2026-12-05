@@ -27,11 +27,12 @@ Full walk-throughs: [local CLI](docs/quickstart/local-cli.md), [service and cont
 
 ## Examples
 
-Each directory has its own validated config: [local-cli](examples/local-cli), [mcp-stdio](examples/mcp-stdio), [mcp-http](examples/mcp-http), [remote-client](examples/remote-client).
+Each directory has its own validated config: [local-cli](examples/local-cli), [mcp-stdio](examples/mcp-stdio), [mcp-http](examples/mcp-http), [remote-client](examples/remote-client), [oidc](examples/oidc), [sync](examples/sync).
 
 ## Documentation
 
 - [Concepts](docs/concepts.md): collections, paragraphs, spaces, jobs
+- Guides: [OIDC and access](docs/guides/oidc-and-access.md), [sync](docs/guides/sync.md), [embedders](docs/guides/embedders.md), [operations](docs/guides/operations.md)
 - [Configuration reference](docs/reference/config.md) and [JSON schema](docs/reference/config.schema.json)
 - [CLI reference](docs/reference/cli/any-rag.md), [HTTP API (OpenAPI)](docs/reference/openapi.yaml)
 

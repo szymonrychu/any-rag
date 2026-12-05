@@ -1,0 +1,25 @@
+# Laptop side of a sync: a local SQLite database. It has no remote.url, so
+# ingest and search stay local; push and pull name the other instance with
+# --remote. Add remote.url (and a login) to run every command remotely instead.
+database:
+  driver: sqlite
+  url: file:./local.db
+
+embedders:
+  minilm:
+    kind: local
+    model: sentence-transformers/all-MiniLM-L6-v2
+
+collections:
+  - name: notes
+    embedder: minilm
+
+access:
+  rules:
+    - collection: "*"
+      path: "**"
+      read: [users]
+      write: [users]
+
+sync:
+  tombstone_retention: 2160h

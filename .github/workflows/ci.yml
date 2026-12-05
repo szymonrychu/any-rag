@@ -65,8 +65,12 @@ jobs:
           for d in examples/*/; do
             (cd "$d" && "$RUNNER_TEMP/any-rag" config validate)
           done
+      - name: Relative links in README and docs resolve
+        run: scripts/check-links.sh
       - name: Run the local CLI and MCP stdio quickstarts verbatim
         run: scripts/docs-quickstart.sh "$RUNNER_TEMP/any-rag" docs/quickstart/local-cli.md docs/quickstart/mcp-stdio.md
+      - name: Run the sync and OIDC guides verbatim
+        run: scripts/docs-quickstart.sh "$RUNNER_TEMP/any-rag" docs/guides/sync.md docs/guides/oidc-and-access.md
 
   # Optional: runs the real MiniLM embedding test (skipped in the normal test job).
   # Triggered manually or on the "local-model" PR label; the model files are cached.
@@ -115,6 +119,15 @@ jobs:
         run: go test -count=1 -v ./internal/store/postgres/...
       - name: Engine on Postgres
         run: go test -count=1 -v ./internal/engine/...
+      - name: Operations guide, CLI on Postgres from an empty database
+        env:
+          ANY_RAG_DATABASE__DRIVER: postgres
+          ANY_RAG_DATABASE__URL: ${{ env.ANY_RAG_TEST_POSTGRES_URL }}
+        run: |
+          go build -o "$RUNNER_TEMP/any-rag" ./cmd/any-rag
+          cd examples/oidc
+          "$RUNNER_TEMP/any-rag" collections list
+          "$RUNNER_TEMP/any-rag" jobs list
 
   build:
     if: github.event.action != 'labeled'

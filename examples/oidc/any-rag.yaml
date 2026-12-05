@@ -1,0 +1,58 @@
+# A shared service behind any OIDC provider (Keycloak, Auth0, Dex, Cognito).
+# Replace the example.com hosts. Secrets come from the environment:
+#   ANY_RAG_DATABASE__URL   the same URL with the password, overriding the one below
+#   ANY_RAG_UI__SESSION_KEY at least 32 random characters (web UI cookie key)
+database:
+  driver: postgres
+  url: postgres://anyrag@db.example.com:5432/anyrag?sslmode=require
+
+embedders:
+  api:
+    kind: openai
+    base_url: https://embeddings.example.com/v1
+    model: text-embedding-3-small
+    dimensions: 1536
+    api_key: ${EMBEDDINGS_API_KEY}
+
+collections:
+  - name: handbook
+    embedder: api
+  - name: engineering
+    embedder: api
+
+auth:
+  oidc:
+    issuer: https://idp.example.com/realms/example
+    audience: any-rag
+    client_id: any-rag-cli
+  claims:
+    groups: realm_access.roles     # dotted path; "groups" for most providers
+    groups_prefix: "rag-"          # stripped first: rag-staff becomes staff
+    groups_map:
+      staff: employees             # then renamed to the group used in rules
+    tenant: org                    # omit for a single tenant
+
+tenancy:
+  default_tenant: default
+  require_claim: false             # true: a token without the claim gets 403
+
+access:
+  admins: [admins]
+  rules:                           # ordered, the first match wins
+    - collection: handbook
+      path: "**"
+      read: [employees]
+      write: [editors]
+    - collection: engineering
+      path: "private/**"
+      read: [engineers]
+      write: [engineers]
+    - collection: "*"
+      path: "**"
+      read: [employees]
+      write: [editors]
+
+server:
+  listen: 0.0.0.0:8080
+  public_url: https://rag.example.com
+  roles: [api, mcp, ui, worker]
