@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Usage: docker image ls --format '{{.Repository}}:{{.Tag}}' | scripts/assert-snapshot-images.sh VERSION
-# Asserts the single-target snapshot (no Docker Hub namespace, no floating tags)
-# built ghcr.io/szymonrychu/any-rag:VERSION and nothing else any-rag.
+# Asserts the snapshot built without a Docker Hub namespace or floating tags (all platforms)
+# produced ghcr.io/szymonrychu/any-rag:VERSION and no other any-rag image.
 set -euo pipefail
 version=${1:?usage: assert-snapshot-images.sh VERSION}
 want=ghcr.io/szymonrychu/any-rag
