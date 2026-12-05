@@ -69,12 +69,13 @@ func Load(opts Options) (*Config, []string, error) {
 	}
 
 	var cfg Config
+	var md mapstructure.Metadata
 	err = k.UnmarshalWithConf("", &cfg, koanf.UnmarshalConf{
 		Tag: "koanf",
 		DecoderConfig: &mapstructure.DecoderConfig{
-			Result:      &cfg,
-			TagName:     "koanf",
-			ErrorUnused: true,
+			Result:   &cfg,
+			TagName:  "koanf",
+			Metadata: &md,
 			DecodeHook: mapstructure.ComposeDecodeHookFunc(
 				mapstructure.StringToTimeDurationHookFunc(),
 				mapstructure.StringToSliceHookFunc(","),
@@ -83,7 +84,11 @@ func Load(opts Options) (*Config, []string, error) {
 		},
 	})
 	if err != nil {
-		return nil, nil, fmt.Errorf("decode config: %w", fullKeyPaths(err))
+		return nil, nil, fmt.Errorf("decode config: %w", err)
+	}
+	if len(md.Unused) > 0 {
+		unused := slices.Sorted(slices.Values(md.Unused))
+		return nil, nil, fmt.Errorf("decode config: unknown config key(s): %s", strings.Join(unused, ", "))
 	}
 	if err := cfg.Validate(); err != nil {
 		return nil, nil, err
@@ -192,15 +197,12 @@ func strictScalars(_, to reflect.Type, data any) (any, error) {
 	return data, nil
 }
 
-// varOpen is the length of the "${" that opens a variable reference.
-const varOpen = len("${")
-
 var varRe = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}`)
 
 // expand replaces ${VAR} and ${VAR:-default}; the default applies when VAR is unset or empty.
 func expand(s string) string {
 	return varRe.ReplaceAllStringFunc(s, func(m string) string {
-		name, def, _ := strings.Cut(m[varOpen:len(m)-1], ":-")
+		name, def, _ := strings.Cut(m[2:len(m)-1], ":-")
 		if v := os.Getenv(name); v != "" {
 			return v
 		}
@@ -224,25 +226,4 @@ func expandAll(v any) any {
 		}
 	}
 	return v
-}
-
-// mapKeyRe matches mapstructure's "[name]" map-key notation; "[0]" list indexes stay (names start with a non-digit).
-var mapKeyRe = regexp.MustCompile(`\[(\D[^\]]*)\]`)
-
-var invalidKeysRe = regexp.MustCompile(`'([^']*)' has invalid keys: ([^\n]+)`)
-
-// fullKeyPaths rewrites mapstructure's "'queue' has invalid keys: wrokers" to name
-// the full key path ("unknown key queue.wrokers"); other errors pass through.
-func fullKeyPaths(err error) error {
-	msg := err.Error()
-	if !invalidKeysRe.MatchString(msg) {
-		return err
-	}
-	var paths []string
-	for _, m := range invalidKeysRe.FindAllStringSubmatch(msg, -1) {
-		for _, key := range strings.Split(m[2], ", ") {
-			paths = append(paths, strings.TrimPrefix(mapKeyRe.ReplaceAllString(m[1], ".$1")+"."+key, "."))
-		}
-	}
-	return fmt.Errorf("unknown config key(s): %s", strings.Join(paths, ", "))
 }

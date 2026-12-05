@@ -214,22 +214,33 @@ var dsnSecretRe = regexp.MustCompile(`(?i)((?:^|\s)(?:password|passfile|sslpassw
 // queryTokenRe splits a query into pairs and their "&" or ";" separators.
 var queryTokenRe = regexp.MustCompile(`[^&;]+|[&;]`)
 
-// redactURL masks structurally, not by key name: the whole userinfo, every query
-// value (keys kept) and the fragment. The path is kept, so secrets must not be
-// embedded in paths. A keyword DSN has its libpq secret keys masked. An
+// schemeRe matches a URL scheme prefix.
+var schemeRe = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.-]*:`)
+
+// redactURL masks structurally, not by key name: the whole userinfo (also inside
+// an opaque URL), every query value (keys kept) and the fragment. The path is
+// kept, so secrets must not be embedded in paths. A value without a scheme that
+// holds "=" is a keyword DSN and has its libpq secret keys masked. An
 // unparseable value is fully masked.
 func redactURL(raw string) string {
-	if !strings.Contains(raw, "://") && strings.Contains(raw, "=") {
+	if !schemeRe.MatchString(raw) && strings.Contains(raw, "=") {
 		return dsnSecretRe.ReplaceAllString(raw, "${1}"+redacted)
 	}
 	u, err := url.Parse(raw)
 	if err != nil {
 		return redacted
 	}
-	hasUser := u.User != nil
-	hasFragment := strings.Contains(raw, "#")
-	u.User = nil
-	u.Fragment, u.RawFragment = "", ""
+	userinfo := ""
+	if u.User != nil {
+		u.User = url.User(redacted)
+		userinfo = u.User.String() + "@" // url escapes "*"; restore the plain mask below
+	}
+	if i := strings.LastIndex(strings.SplitN(u.Opaque, "/", 2)[0], "@"); i >= 0 {
+		u.Opaque = redacted + u.Opaque[i:]
+	}
+	if u.Fragment != "" {
+		u.Fragment, u.RawFragment = redacted, ""
+	}
 	u.RawQuery = queryTokenRe.ReplaceAllStringFunc(u.RawQuery, func(p string) string {
 		if rawKey, _, hasVal := strings.Cut(p, "="); hasVal {
 			return rawKey + "=" + redacted
@@ -237,16 +248,8 @@ func redactURL(raw string) string {
 		return p
 	})
 	out := u.String()
-	if hasUser {
-		scheme := u.Scheme + "://"
-		if strings.HasPrefix(out, scheme) {
-			out = scheme + redacted + "@" + out[len(scheme):]
-		} else {
-			out = redacted + "@" + out
-		}
-	}
-	if hasFragment {
-		out += "#" + redacted
+	if userinfo != "" {
+		out = strings.Replace(out, userinfo, redacted+"@", 1)
 	}
 	return out
 }

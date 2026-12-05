@@ -215,6 +215,12 @@ func TestRedactURLMasksSecrets(t *testing.T) {
 		{"fragment dropped", "https://h.example.com/x#tok3n", "https://h.example.com/x#***"},
 		{"path kept", "https://h.example.com/some/path", "https://h.example.com/some/path"},
 		{"plain url", "https://h.example.com/db", "https://h.example.com/db"},
+		{"opaque file url query", "file:/x/a.db?_key=abc", "file:/x/a.db?_key=***"},
+		{"opaque file url relative", "file:a.db?_pragma_key=abc&mode=rw", "file:a.db?_pragma_key=***&mode=***"},
+		{"opaque userinfo", "postgres:u:p@h/db", "postgres:***@h/db"},
+		{"opaque userinfo and query", "postgres:u:p@h/db?x=s", "postgres:***@h/db?x=***"},
+		{"ipv6 host", "postgres://u:p@[::1]:5432/db?x=s", "postgres://***@[::1]:5432/db?x=***"},
+		{"empty password userinfo", "postgres://u:@h.example.com/db", "postgres://***@h.example.com/db"},
 		{"keyword dsn", "host=h.example.com user=u password=hunter2 dbname=d", "host=h.example.com user=u password=*** dbname=d"},
 		{"keyword dsn quoted", "host=h password='a b' sslpassword=x", "host=h password=*** sslpassword=***"},
 		{"keyword dsn passfile and sslkey", "host=h passfile=/p sslkey=/k user=u", "host=h passfile=*** sslkey=*** user=u"},
@@ -281,22 +287,22 @@ func TestLoadStrictTypes(t *testing.T) {
 		wantErr string
 		check   func(*testing.T, *config.Config)
 	}{
-		{name: "fractional yaml number for int", yaml: "queue:\n  workers: 3.7\n", wantErr: "workers"},
-		{name: "yaml number for string", yaml: "log:\n  level: 5\n", wantErr: "level"},
+		{name: "fractional yaml number for int", yaml: "queue:\n  workers: 3.7\n", wantErr: "queue.workers"},
+		{name: "yaml number for string", yaml: "log:\n  level: 5\n", wantErr: "log.level"},
 		{name: "env string for int", env: map[string]string{"ANY_RAG_QUEUE__WORKERS": "7"},
 			check: func(t *testing.T, c *config.Config) {
 				if c.Queue.Workers != 7 {
 					t.Errorf("workers = %d", c.Queue.Workers)
 				}
 			}},
-		{name: "env fractional for int", env: map[string]string{"ANY_RAG_QUEUE__WORKERS": "3.7"}, wantErr: "workers"},
+		{name: "env fractional for int", env: map[string]string{"ANY_RAG_QUEUE__WORKERS": "3.7"}, wantErr: "queue.workers"},
 		{name: "env string for bool", env: map[string]string{"ANY_RAG_TENANCY__REQUIRE_CLAIM": "true"},
 			check: func(t *testing.T, c *config.Config) {
 				if !c.Tenancy.RequireClaim {
 					t.Error("require_claim not true")
 				}
 			}},
-		{name: "env bad bool", env: map[string]string{"ANY_RAG_TENANCY__REQUIRE_CLAIM": "maybe"}, wantErr: "require_claim"},
+		{name: "env bad bool", env: map[string]string{"ANY_RAG_TENANCY__REQUIRE_CLAIM": "maybe"}, wantErr: "tenancy.require_claim"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -323,7 +329,8 @@ func TestLoadUnknownKeyPaths(t *testing.T) {
 	cases := []struct{ name, yaml, want string }{
 		{"top level", "wrokers: 1\n", "wrokers"},
 		{"nested struct", "queue:\n  wrokers: 3\n", "queue.wrokers"},
-		{"under embedders map", "embedders:\n  default:\n    kind: openai\n    model: m\n    typo: 1\n", "embedders.default.typo"},
+		{"under embedders map", "embedders:\n  default:\n    kind: openai\n    model: m\n    typo: 1\n", "embedders[default].typo"},
+		{"digit-leading map key", "embedders:\n  \"1x\":\n    kind: openai\n    model: m\n    typo: 1\n", "embedders[1x].typo"},
 		{"under collections list", "collections:\n  - name: a\n    embedder: e\n    typo: 1\n", "collections[0].typo"},
 	}
 	for _, tc := range cases {
