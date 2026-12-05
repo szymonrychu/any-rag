@@ -2,6 +2,7 @@ package rag
 
 import (
 	"errors"
+	"slices"
 	"time"
 )
 
@@ -222,6 +223,9 @@ const (
 
 // JobStatuses lists every job status.
 var JobStatuses = []JobStatus{JobQueued, JobRunning, JobDone, JobFailed, JobDead}
+
+// Valid reports whether s is one of JobStatuses.
+func (s JobStatus) Valid() bool { return slices.Contains(JobStatuses, s) }
 
 // JobKind names what a job does.
 type JobKind string

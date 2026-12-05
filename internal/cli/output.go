@@ -14,8 +14,8 @@ const (
 	formatJSON = "json"
 )
 
-func addOutputFlag(root *cobra.Command) {
-	root.PersistentFlags().StringP("output", "o", formatText, "output format: text or json")
+func addOutputFlag(cmd *cobra.Command) {
+	cmd.PersistentFlags().StringP("output", "o", formatText, "output format: text or json")
 }
 
 // printResult writes v as indented JSON with --output json, else calls text.
