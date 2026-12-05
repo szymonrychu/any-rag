@@ -2,8 +2,7 @@
 //
 // Every data method takes the Principal and reads the tenant from
 // Principal.TenantID, so isolation is enforced below the engine and there is no
-// second tenant argument to get out of step. LexicalIndex arrives with the
-// lexical-search milestone (M12).
+// second tenant argument to get out of step.
 package store
 
 import (
@@ -84,10 +83,37 @@ type VectorIndex interface {
 	KNN(ctx context.Context, p rag.Principal, q VectorQuery) ([]VectorHit, error)
 }
 
-// Store is the persistence seam. Jobs and the lexical index extend it in later
-// milestones.
+// LexicalQuery asks for the K chunks best matching the words of Query among
+// the named collections.
+type LexicalQuery struct {
+	Collections []string
+	Query       string
+	K           int
+}
+
+// LexicalHit is a chunk scored by full-text relevance (higher is better; the
+// scale is the store's own, only the order is meaningful).
+type LexicalHit struct {
+	ChunkID    rag.ChunkID
+	DocumentID rag.DocumentID
+	Score      float64
+}
+
+// LexicalIndex answers full-text queries over chunk text: SQLite FTS5 bm25,
+// Postgres tsvector ts_rank_cd. All words of the query must match (AND), so
+// identifiers and error codes find exactly their chunks.
+type LexicalIndex interface {
+	// Lexical returns up to K chunks of live documents the principal may read
+	// (a read group in Principal.Groups, or BypassACL), best first, ties by
+	// chunk id. Unlike KNN it does not wait for embeddings: a pending document
+	// is searchable. The read-group filter runs inside the query.
+	Lexical(ctx context.Context, p rag.Principal, q LexicalQuery) ([]LexicalHit, error)
+}
+
+// Store is the persistence seam. Jobs extend it in a later milestone.
 type Store interface {
 	VectorIndex
+	LexicalIndex
 	// InstanceID returns the id of this database (origin for sync).
 	InstanceID(ctx context.Context) (rag.InstanceID, error)
 	// EnsureTenant creates the tenant when it does not exist yet.
