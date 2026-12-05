@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -134,8 +135,28 @@ func TestE2ELocalCLI(t *testing.T) {
 	if out := run("", "jobs", "get", jobs[0].ID); !strings.Contains(out, jobs[0].ID) {
 		t.Fatalf("jobs get: %s", out)
 	}
+	var re struct {
+		Files     int      `json:"files"`
+		Unchanged []string `json:"unchanged"`
+	}
+	if err := json.Unmarshal([]byte(run("", "ingest", docs, "--collection", "notes", "-o", "json")), &re); err != nil || !slices.Contains(re.Unchanged, "alpha.md") {
+		t.Fatalf("re-ingest json unchanged = %+v, %v", re, err)
+	}
 	if out := run("", "ingest", docs, "--collection", "notes"); !strings.Contains(out, "unchanged alpha.md") {
 		t.Fatalf("re-ingest does not report unchanged: %s", out)
+	}
+	run("", "collections", "create", "globbed", "--embedder", "stub")
+	var gl struct {
+		Files int `json:"files"`
+	}
+	if err := json.Unmarshal([]byte(run("", "ingest", filepath.Join(docs, "sub", "*.md"), "--collection", "globbed", "-o", "json")), &gl); err != nil || gl.Files != 1 {
+		t.Fatalf("glob ingest = %+v, %v; want only sub/beta.md", gl, err)
+	}
+	if out := run("", "get", "globbed/beta.md"); !strings.Contains(out, "status: ready") {
+		t.Fatalf("glob doc beta.md not named below the pattern prefix: %s", out)
+	}
+	if out := run("", "search", "giraffe acacia", "--collection", "globbed", "-o", "json"); strings.Contains(out, "alpha.md") {
+		t.Fatalf("glob ingested a non-matching file: %s", out)
 	}
 	run("", "delete", "notes/alpha.md")
 	if out := run("", "search", "giraffe acacia", "--collection", "notes", "-o", "json"); strings.Contains(out, "alpha.md") {

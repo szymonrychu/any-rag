@@ -39,17 +39,17 @@ documents are named by their path below the glob's fixed directory prefix.
 			if len(files) == 0 {
 				return usagef("no markdown files match %s", strings.Join(args, " "))
 			}
-			return withService(cmd, func(ctx context.Context, svc rag.Service, p rag.Principal) error {
+			return serve(cmd, func(ctx context.Context, svc rag.Service, p rag.Principal) (result, error) {
 				res, err := svc.Ingest(ctx, p, rag.IngestRequest{Collection: col, Files: files, Wait: wait})
 				if err != nil {
-					return err
+					return result{}, err
 				}
 				out := struct {
 					Files     int         `json:"files"`
 					JobIDs    []rag.JobID `json:"job_ids"`
 					Unchanged []string    `json:"unchanged,omitempty"`
 				}{len(files), res.JobIDs, res.Unchanged}
-				return printResult(cmd, out, func(w io.Writer) error {
+				return result{out, func(w io.Writer) error {
 					if _, err := fmt.Fprintf(w, "ingested %d files into %s, %d jobs\n", len(files), col, len(res.JobIDs)); err != nil {
 						return err
 					}
@@ -59,7 +59,7 @@ documents are named by their path below the glob's fixed directory prefix.
 						}
 					}
 					return nil
-				})
+				}}, nil
 			})
 		},
 	}

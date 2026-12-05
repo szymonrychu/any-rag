@@ -213,6 +213,9 @@ const (
 	JobDead    JobStatus = "dead"
 )
 
+// JobStatuses lists every job status.
+var JobStatuses = []JobStatus{JobQueued, JobRunning, JobDone, JobFailed, JobDead}
+
 // JobKind names what a job does.
 type JobKind string
 

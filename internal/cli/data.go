@@ -209,7 +209,14 @@ func newDeleteCmd() *cobra.Command {
 	}
 }
 
-var jobStatuses = []rag.JobStatus{rag.JobQueued, rag.JobRunning, rag.JobDone, rag.JobFailed, rag.JobDead}
+// jobStatusNames lists the valid --status values, derived from rag.JobStatuses.
+func jobStatusNames() string {
+	names := make([]string, len(rag.JobStatuses))
+	for i, s := range rag.JobStatuses {
+		names[i] = string(s)
+	}
+	return strings.Join(names, ", ")
+}
 
 func newJobsCmd() *cobra.Command {
 	list := &cobra.Command{
@@ -220,8 +227,8 @@ func newJobsCmd() *cobra.Command {
 			status, _ := cmd.Flags().GetString("status")
 			kind, _ := cmd.Flags().GetString("kind")
 			limit, _ := cmd.Flags().GetInt("limit")
-			if status != "" && !slices.Contains(jobStatuses, rag.JobStatus(status)) {
-				return usagef("--status: %q is not one of queued, running, done, failed, dead", status)
+			if status != "" && !slices.Contains(rag.JobStatuses, rag.JobStatus(status)) {
+				return usagef("--status: %q is not one of %s", status, jobStatusNames())
 			}
 			return serve(cmd, func(ctx context.Context, svc rag.Service, p rag.Principal) (result, error) {
 				jobs, err := svc.ListJobs(ctx, p, rag.JobFilter{Status: rag.JobStatus(status), Kind: rag.JobKind(kind), Limit: limit})
@@ -239,7 +246,7 @@ func newJobsCmd() *cobra.Command {
 			})
 		},
 	}
-	list.Flags().String("status", "", "only jobs in this status (queued, running, done, failed, dead)")
+	list.Flags().String("status", "", "only jobs in this status ("+jobStatusNames()+")")
 	list.Flags().String("kind", "", "only jobs of this kind")
 	list.Flags().Int("limit", 0, "maximum jobs (0 for the default)")
 	cmd := &cobra.Command{Use: "jobs", Short: "Inspect queue jobs"}
