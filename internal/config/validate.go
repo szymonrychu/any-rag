@@ -39,9 +39,12 @@ func (c Config) Validate() error {
 	for _, name := range names {
 		e := c.Embedders[name]
 		checkName("embedders."+name, name)
-		oneOf("embedders."+name+".kind", e.Kind, "openai", "local")
+		oneOf("embedders."+name+".kind", e.Kind, EmbedderKindOpenAI, EmbedderKindLocal)
 		if e.Model == "" {
 			bad("embedders.%s.model: required", name)
+		}
+		if e.Kind == EmbedderKindOpenAI && e.Dimensions <= 0 {
+			bad("embedders.%s.dimensions: must be > 0 for kind openai", name)
 		}
 	}
 	seen := map[string]bool{}

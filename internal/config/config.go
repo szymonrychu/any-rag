@@ -46,6 +46,15 @@ type Embedder struct {
 	BatchSize  int            `koanf:"batch_size" yaml:"batch_size"`
 	MaxTokens  int            `koanf:"max_tokens" yaml:"max_tokens"`
 	ExtraBody  map[string]any `koanf:"extra_body" yaml:"extra_body"`
+	// Concurrency is the number of batches in flight at once (default 4).
+	Concurrency int `koanf:"concurrency" yaml:"concurrency"`
+	// DocPrefix and QueryPrefix are prepended to document and query texts.
+	DocPrefix   string `koanf:"doc_prefix" yaml:"doc_prefix"`
+	QueryPrefix string `koanf:"query_prefix" yaml:"query_prefix"`
+	// Normalise L2-normalises returned vectors.
+	Normalise bool `koanf:"normalise" yaml:"normalise"`
+	// Revision pins a model revision; it is part of the embedding-space identity.
+	Revision string `koanf:"revision" yaml:"revision"`
 }
 
 // Collection declares a named collection bound to an embedder.
@@ -253,3 +262,9 @@ func (r Redacted) String() string {
 	}
 	return string(b)
 }
+
+// Embedder kinds accepted in embedders.<name>.kind.
+const (
+	EmbedderKindOpenAI = "openai"
+	EmbedderKindLocal  = "local"
+)
