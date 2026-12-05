@@ -1,0 +1,286 @@
+package embed
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"math"
+	"math/rand/v2"
+	"net/http"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/szymonrychu/any-rag/internal/config"
+)
+
+const (
+	defaultBatchSize   = 64
+	defaultConcurrency = 4
+	maxAttempts        = 5
+	baseBackoff        = 500 * time.Millisecond
+	maxBackoff         = 30 * time.Second
+	maxRetryAfter      = 2 * time.Minute
+)
+
+// OpenAIOption customises the OpenAI-compatible client.
+type OpenAIOption func(*openAI)
+
+// WithSleep replaces the backoff wait (tests); it must return ctx.Err() when cancelled.
+func WithSleep(f func(context.Context, time.Duration) error) OpenAIOption {
+	return func(o *openAI) { o.sleep = f }
+}
+
+// WithHTTPClient replaces the HTTP client.
+func WithHTTPClient(c *http.Client) OpenAIOption {
+	return func(o *openAI) { o.client = c }
+}
+
+type openAI struct {
+	url         string
+	model       string
+	apiKey      string
+	extra       map[string]any
+	batch       int
+	concurrency int
+	maxTokens   int
+	normalise   bool
+	space       Space
+	client      *http.Client
+	sleep       func(context.Context, time.Duration) error
+}
+
+// NewOpenAI builds an embedder for any OpenAI-compatible /embeddings endpoint
+// (OpenAI, Ollama, vLLM, LM Studio, Voyage).
+func NewOpenAI(c config.Embedder, opts ...OpenAIOption) (Embedder, error) {
+	if c.BaseURL == "" || c.Model == "" {
+		return nil, errors.New("openai embedder needs base_url and model")
+	}
+	if c.Dimensions <= 0 {
+		return nil, errors.New("openai embedder needs dimensions > 0 (it is part of the space identity)")
+	}
+	o := &openAI{
+		url:         strings.TrimRight(c.BaseURL, "/") + "/embeddings",
+		model:       c.Model,
+		apiKey:      c.APIKey,
+		extra:       c.ExtraBody,
+		batch:       orDefault(c.BatchSize, defaultBatchSize),
+		concurrency: orDefault(c.Concurrency, defaultConcurrency),
+		maxTokens:   c.MaxTokens,
+		normalise:   c.Normalise,
+		client:      &http.Client{Timeout: 2 * time.Minute},
+		sleep:       sleepCtx,
+		space: Space{
+			Provider: "openai", Model: c.Model, Dims: c.Dimensions, Normalised: c.Normalise,
+			DocPrefix: c.DocPrefix, QueryPrefix: c.QueryPrefix,
+		},
+	}
+	for _, f := range opts {
+		f(o)
+	}
+	return o, nil
+}
+
+func orDefault(v, d int) int {
+	if v > 0 {
+		return v
+	}
+	return d
+}
+
+func sleepCtx(ctx context.Context, d time.Duration) error {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
+}
+
+func (o *openAI) Space() Space   { return o.space }
+func (o *openAI) MaxTokens() int { return o.maxTokens }
+
+func (o *openAI) EmbedQuery(ctx context.Context, text string) ([]float32, error) {
+	v, err := o.embed(ctx, []string{text}, o.space.QueryPrefix)
+	if err != nil {
+		return nil, err
+	}
+	return v[0], nil
+}
+
+func (o *openAI) EmbedDocuments(ctx context.Context, texts []string) ([][]float32, error) {
+	return o.embed(ctx, texts, o.space.DocPrefix)
+}
+
+// embed splits texts into batches, runs up to o.concurrency of them at once
+// and returns the vectors in input order. The first error cancels the rest.
+func (o *openAI) embed(ctx context.Context, texts []string, prefix string) ([][]float32, error) {
+	out := make([][]float32, len(texts))
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var (
+		wg       sync.WaitGroup
+		mu       sync.Mutex
+		firstErr error
+		sem      = make(chan struct{}, o.concurrency)
+	)
+	for start := 0; start < len(texts); start += o.batch {
+		end := min(start+o.batch, len(texts))
+		sem <- struct{}{}
+		wg.Add(1)
+		go func(start, end int) {
+			defer wg.Done()
+			defer func() { <-sem }()
+			vecs, err := o.embedBatch(ctx, texts[start:end], prefix)
+			mu.Lock()
+			defer mu.Unlock()
+			if err != nil {
+				if firstErr == nil {
+					firstErr = err
+					cancel()
+				}
+				return
+			}
+			copy(out[start:end], vecs)
+		}(start, end)
+	}
+	wg.Wait()
+	if firstErr != nil {
+		return nil, firstErr
+	}
+	return out, nil
+}
+
+func (o *openAI) embedBatch(ctx context.Context, texts []string, prefix string) ([][]float32, error) {
+	input := make([]string, len(texts))
+	for i, t := range texts {
+		input[i] = prefix + t
+	}
+	body := make(map[string]any, len(o.extra)+2)
+	for k, v := range o.extra {
+		body[k] = v
+	}
+	body["model"] = o.model
+	body["input"] = input
+	payload, err := json.Marshal(body)
+	if err != nil {
+		return nil, fmt.Errorf("encode embeddings request: %w", err)
+	}
+	var lastErr error
+	for attempt := 1; attempt <= maxAttempts; attempt++ {
+		vecs, wait, retry, err := o.post(ctx, payload, len(texts))
+		if err == nil {
+			return vecs, nil
+		}
+		lastErr = err
+		if !retry || attempt == maxAttempts {
+			break
+		}
+		if wait <= 0 {
+			wait = backoff(attempt)
+		}
+		if serr := o.sleep(ctx, wait); serr != nil {
+			return nil, fmt.Errorf("embeddings: %w", serr)
+		}
+	}
+	return nil, lastErr
+}
+
+// backoff is exponential (500ms, 1s, 2s, ...) capped, with up to 20% jitter added.
+func backoff(attempt int) time.Duration {
+	d := min(baseBackoff<<(attempt-1), maxBackoff)
+	return d + time.Duration(rand.Int64N(int64(d)/5+1))
+}
+
+// post makes one request. retry reports whether the failure is transient; wait
+// is the server's Retry-After when it sent one.
+func (o *openAI) post(ctx context.Context, payload []byte, n int) (vecs [][]float32, wait time.Duration, retry bool, err error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, o.url, bytes.NewReader(payload))
+	if err != nil {
+		return nil, 0, false, fmt.Errorf("embeddings request: %w", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if o.apiKey != "" {
+		req.Header.Set("Authorization", "Bearer "+o.apiKey)
+	}
+	resp, err := o.client.Do(req)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, 0, false, fmt.Errorf("embeddings: %w", ctx.Err())
+		}
+		// url.Error text carries the URL only, never headers or the key.
+		return nil, 0, true, fmt.Errorf("embeddings: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 256<<20))
+	if err != nil {
+		return nil, 0, true, fmt.Errorf("embeddings: read response: %w", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		// The status is reported; the body is never echoed (it may repeat credentials).
+		transient := resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500
+		return nil, parseRetryAfter(resp.Header.Get("Retry-After")), transient,
+			fmt.Errorf("embeddings: server returned status %d", resp.StatusCode)
+	}
+	var parsed struct {
+		Data []struct {
+			Index     int       `json:"index"`
+			Embedding []float32 `json:"embedding"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &parsed); err != nil {
+		return nil, 0, false, fmt.Errorf("embeddings: decode response: %w", err)
+	}
+	if len(parsed.Data) != n {
+		return nil, 0, false, fmt.Errorf("embeddings: got %d vectors for %d inputs", len(parsed.Data), n)
+	}
+	sort.Slice(parsed.Data, func(i, j int) bool { return parsed.Data[i].Index < parsed.Data[j].Index })
+	vecs = make([][]float32, n)
+	for i, d := range parsed.Data {
+		if len(d.Embedding) != o.space.Dims {
+			return nil, 0, false, fmt.Errorf("embeddings: got %d dimensions, config says %d", len(d.Embedding), o.space.Dims)
+		}
+		if o.normalise {
+			normalise(d.Embedding)
+		}
+		vecs[i] = d.Embedding
+	}
+	return vecs, 0, false, nil
+}
+
+// parseRetryAfter reads delta-seconds or an HTTP date; unparsable or negative
+// values give 0 (use backoff). The wait is capped so a hostile server cannot stall us.
+func parseRetryAfter(v string) time.Duration {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return 0
+	}
+	var d time.Duration
+	if secs, err := strconv.Atoi(v); err == nil {
+		d = time.Duration(secs) * time.Second
+	} else if t, err := http.ParseTime(v); err == nil {
+		d = time.Until(t)
+	}
+	return max(0, min(d, maxRetryAfter))
+}
+
+func normalise(v []float32) {
+	var sum float64
+	for _, x := range v {
+		sum += float64(x) * float64(x)
+	}
+	if sum == 0 {
+		return
+	}
+	inv := float32(1 / math.Sqrt(sum))
+	for i := range v {
+		v[i] *= inv
+	}
+}
