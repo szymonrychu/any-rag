@@ -5,7 +5,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -208,67 +207,36 @@ func maskValues(m map[string]any) map[string]any {
 	return out
 }
 
-// dsnStartRe recognises a keyword DSN: the value starts with key=value.
-var dsnStartRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*\s*=`)
-
-// dsnKeyRe finds the keys of a keyword DSN.
-var dsnKeyRe = regexp.MustCompile(`(?:^|\s)([A-Za-z_][A-Za-z0-9_]*)\s*=`)
-
-// redactURL rebuilds its output from non-secret parts only and never copies value
-// text, so no quoting or escaping trick can leak. A keyword DSN (key=value ...)
-// becomes its keys with "***" values. Anything else is parsed as a URL: userinfo,
-// every query value (keys kept) and the fragment are masked; scheme, host and
-// path are kept, so secrets must not be embedded in paths. An unparseable value,
-// or a key=value string that is not a URL, is fully masked.
+// redactURL rebuilds its output from a whitelist: only the scheme and the host are
+// copied; userinfo, path, query and fragment become fixed placeholders. Anything
+// that does not parse as scheme://host (keyword DSNs, opaque URLs, scheme-less
+// values) is fully masked, so no input shape can leak a secret.
 func redactURL(raw string) string {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
 		return raw
 	}
-	if dsnStartRe.MatchString(raw) {
-		var pairs []string
-		for _, m := range dsnKeyRe.FindAllStringSubmatch(raw, -1) {
-			pairs = append(pairs, m[1]+"="+redacted)
-		}
-		return strings.Join(pairs, " ")
-	}
 	u, err := url.Parse(raw)
-	if err != nil || (strings.Contains(raw, "=") && u.RawQuery == "" && u.Host == "") {
+	if err != nil || u.Scheme == "" || u.Host == "" {
 		return redacted
 	}
 	var b strings.Builder
-	rest := raw
-	if u.Scheme != "" {
-		b.WriteString(u.Scheme + ":")
-		rest = raw[len(u.Scheme)+1:]
+	b.WriteString(u.Scheme + "://")
+	if u.User != nil {
+		b.WriteString(redacted + "@")
 	}
-	if u.Opaque != "" {
-		if strings.ContainsAny(u.Opaque, "@?") {
-			b.WriteString(redacted)
-		} else {
-			b.WriteString(u.Opaque)
-		}
-	} else {
-		if strings.HasPrefix(rest, "//") {
-			b.WriteString("//")
-		}
-		if u.User != nil {
-			b.WriteString(redacted + "@")
-		}
-		b.WriteString(u.Host + u.EscapedPath())
+	b.WriteString(u.Host)
+	switch u.Path {
+	case "":
+	case "/":
+		b.WriteString("/")
+	default:
+		b.WriteString("/" + redacted)
 	}
-	if u.RawQuery != "" {
-		var pieces []string
-		for _, p := range strings.FieldsFunc(u.RawQuery, func(r rune) bool { return r == '&' || r == ';' }) {
-			if key, _, ok := strings.Cut(p, "="); ok {
-				pieces = append(pieces, key+"="+redacted)
-			} else {
-				pieces = append(pieces, redacted)
-			}
-		}
-		b.WriteString("?" + strings.Join(pieces, "&"))
+	if u.RawQuery != "" || u.ForceQuery {
+		b.WriteString("?" + redacted)
 	}
-	if strings.Contains(raw, "#") {
+	if u.Fragment != "" || strings.Contains(raw, "#") {
 		b.WriteString("#" + redacted)
 	}
 	return b.String()

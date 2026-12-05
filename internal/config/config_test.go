@@ -1,6 +1,7 @@
 package config_test
 
 import (
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -222,7 +223,7 @@ func TestRedactedMasksExtraBodyAndURLPasswords(t *testing.T) {
 			t.Errorf("redacted output leaks %q: %s", leaked, out)
 		}
 	}
-	for _, want := range []string{"postgres://***@h.example.com/db", "token", "nested"} {
+	for _, want := range []string{"postgres://***@h.example.com/***", "token", "nested"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("redacted output missing %q: %s", want, out)
 		}
@@ -232,42 +233,33 @@ func TestRedactedMasksExtraBodyAndURLPasswords(t *testing.T) {
 	}
 }
 
-func TestRedactURLMasksSecrets(t *testing.T) {
+func TestRedactURLKeepsOnlySchemeAndHost(t *testing.T) {
 	cases := []struct{ name, in, want string }{
 		{"unparseable", "postgres://u:p@%zz/db", "***"},
-		{"userinfo with password", "postgres://u:pw@h.example.com/db", "postgres://***@h.example.com/db"},
-		{"username only userinfo", "https://TOKEN@h.example.com/x", "https://***@h.example.com/x"},
-		{"every query value", "postgres://h.example.com/db?sslmode=require&anything=hunter2", "postgres://h.example.com/db?sslmode=***&anything=***"},
-		{"userinfo and query", "postgres://u:pw@h.example.com/db?x=s", "postgres://***@h.example.com/db?x=***"},
-		{"key without value kept", "https://h.example.com/x?flag&a=b", "https://h.example.com/x?***&a=***"},
-		{"semicolon separator", "https://h.example.com/x?a=b;c=d", "https://h.example.com/x?a=***&c=***"},
-		{"escaped key kept", "https://h.example.com/x?pass%77ord=zz", "https://h.example.com/x?pass%77ord=***"},
-		{"fragment dropped", "https://h.example.com/x#tok3n", "https://h.example.com/x#***"},
-		{"path kept", "https://h.example.com/some/path", "https://h.example.com/some/path"},
-		{"plain url", "https://h.example.com/db", "https://h.example.com/db"},
-		{"opaque file url query", "file:/x/a.db?_key=abc", "file:/x/a.db?_key=***"},
-		{"opaque file url relative", "file:a.db?_pragma_key=abc&mode=rw", "file:a.db?_pragma_key=***&mode=***"},
-		{"opaque userinfo", "postgres:u:p@h/db", "postgres:***"},
-		{"opaque userinfo and query", "postgres:u:p@h/db?x=s", "postgres:***?x=***"},
-		{"ipv6 host", "postgres://u:p@[::1]:5432/db?x=s", "postgres://***@[::1]:5432/db?x=***"},
-		{"empty password userinfo", "postgres://u:@h.example.com/db", "postgres://***@h.example.com/db"},
-		{"keyword dsn", "host=h.example.com user=u password=hunter2 dbname=d", "host=*** user=*** password=*** dbname=***"},
-		{"keyword dsn quoted", "host=h password='a b' sslpassword=x", "host=*** password=*** sslpassword=***"},
-		{"keyword dsn escaped space", `host=h password=a\ SECRET`, "host=*** password=***"},
-		{"keyword dsn double quotes", `password="a SECRET"`, "password=***"},
-		{"leading whitespace userinfo", " //u:SECRET@h/db", "//***@h/db"},
-		{"semicolon tail in value", "?password=SEC;RET", "?password=***&***"},
-		{"non-url key value", "my-key=SECRET", "***"},
-		{"digit-leading key value", "1k=SECRET", "***"},
-		{"keyword dsn quoted first", "password='a b' host=h", "password=*** host=***"},
-		{"keyword dsn unterminated quote", "host=h password='a SECRET", "host=*** password=***"},
-		{"keyword dsn other keys masked", "host=h apikey=k1 user=u", "host=*** apikey=*** user=***"},
-		{"keyword dsn secret first", "host=h password=SECRET dbname=d", "host=*** password=*** dbname=***"},
-		{"schemeless relative query", "a.db?_key=SECRET", "a.db?_key=***"},
-		{"schemeless absolute query", "/data/a.db?_pragma_key=SECRET", "/data/a.db?_pragma_key=***"},
-		{"schemeless two params", "x.db?mode=rw&_key=SECRET", "x.db?mode=***&_key=***"},
-		{"scheme-relative userinfo", "//u:SECRET@h/db?x=y", "//***@h/db?x=***"},
-		{"schemeless host query", "postgres.example/db?password=SECRET", "postgres.example/db?password=***"},
+		{"userinfo with password", "postgres://u:pw@h.example.com/db", "postgres://***@h.example.com/***"},
+		{"username only userinfo", "https://TOKEN@h.example.com/x", "https://***@h.example.com/***"},
+		{"query masked", "postgres://h.example.com/db?sslmode=require&a=b", "postgres://h.example.com/***?***"},
+		{"fragment masked", "https://h.example.com/x#tok3n", "https://h.example.com/***#***"},
+		{"empty fragment marker", "https://h.example.com#", "https://h.example.com#***"},
+		{"force query", "https://h.example.com?", "https://h.example.com?***"},
+		{"root path kept", "https://h.example.com/", "https://h.example.com/"},
+		{"no path", "https://h.example.com", "https://h.example.com"},
+		{"ipv6 host", "postgres://u:p@[::1]:5432/db?x=s", "postgres://***@[::1]:5432/***?***"},
+		{"leading whitespace", " //u:SECRET@h/db", "***"},
+		{"surrounding whitespace trimmed", "  https://h.example.com/  ", "https://h.example.com/"},
+		{"keyword dsn", "host=h.example.com user=u password=hunter2 dbname=d", "***"},
+		{"keyword dsn quoted", "password='x SECRET=1'", "***"},
+		{"keyword dsn escaped space", `password=a\ SECRET=1`, "***"},
+		{"keyword dsn spaced value", "host=h password=pa ss=word", "***"},
+		{"single slash", "postgres:/u:SECRET@h/db", "***"},
+		{"missing colon", "postgres//u:SECRET@h/db", "***"},
+		{"no scheme userinfo", "u@h/db", "***"},
+		{"schemeless query", "a.db?_key=SECRET", "***"},
+		{"scheme-relative", "//u:SECRET@h/db?x=y", "***"},
+		{"opaque file url", "file:/x/a.db?_key=SECRET", "***"},
+		{"opaque", "https:h:SECRET", "***"},
+		{"query only", "?password=SEC;RET", "***"},
+		{"opaque userinfo", "postgres:u:SECRET@h/db", "***"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -282,6 +274,31 @@ func TestRedactURLMasksSecrets(t *testing.T) {
 			}
 		})
 	}
+}
+
+// FuzzRedactURL plants a token anywhere in a URL-like string; unless the token
+// lands in the scheme or host, the redacted output must never contain it.
+func FuzzRedactURL(f *testing.F) {
+	for _, s := range []string{
+		"postgres://u:", "postgres://h/", "file:/x/a.db?_key=", "password='", "//u:",
+		"https:h:", "?password=", "u@h/", "postgres:/u:", "host=h password=", " //u:",
+	} {
+		f.Add(s, "@h/db?x=y#z")
+		f.Add(s, "")
+	}
+	const token = "SECRETTOKEN"
+	f.Fuzz(func(t *testing.T, pre, post string) {
+		in := pre + token + post
+		if u, err := url.Parse(strings.TrimSpace(in)); err == nil &&
+			strings.Contains(strings.ToLower(u.Scheme+u.Host), strings.ToLower(token)) {
+			t.Skip()
+		}
+		cfg := config.Default()
+		cfg.Database.URL = in
+		if out := cfg.Redacted().String(); strings.Contains(out, token) {
+			t.Fatalf("input %q leaks the token:\n%s", in, out)
+		}
+	})
 }
 
 func TestLoadEnvBeatsFileAndFlagBeatsEnvForSameKey(t *testing.T) {
