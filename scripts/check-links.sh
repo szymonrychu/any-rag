@@ -25,7 +25,10 @@ slugs() {
         s = substr(s, 1, RSTART - 1) t substr(s, RSTART + RLENGTH)
       }
       s = tolower(s)
-      gsub(/[^a-z0-9 _-]/, "", s)
+      # Drop ASCII punctuation only: GitHub keeps non-ASCII letters. tolower()
+      # lowercases them only in gawk; mawk leaves non-ASCII capitals as is, so
+      # the anchor comparison below is case-insensitive to make up for it.
+      gsub(/[!-,.\/:-@[-^`{-~]/, "", s)
       gsub(/ /, "-", s)
       n = seen[s]++
       print (n ? s "-" n : s)
@@ -42,12 +45,10 @@ while IFS= read -r md; do
     links=$((links + 1))
     target=${raw#\](}
     target=${target%)}
-    target=${target#<}
     case "$target" in
       \<*) target=${target#<}; target=${target%%>*} ;;
       *) target=${target%% *} ;;
     esac
-    target=${target%%>*}
     case "$target" in *:* | //*) continue ;; esac
     path=${target%%#*}
     anchor=""
@@ -66,7 +67,7 @@ while IFS= read -r md; do
       if [ -d "$file" ] || [ "${file##*.}" != md ]; then
         echo "$md: anchor on a non-Markdown target: $target" >&2
         bad=1
-      elif ! slugs "$file" | grep -qxF -- "$anchor"; then
+      elif ! slugs "$file" | grep -qixF -- "$anchor"; then
         echo "$md: broken anchor: $target" >&2
         bad=1
       fi
