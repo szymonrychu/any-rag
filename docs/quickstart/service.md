@@ -1,6 +1,6 @@
 # Quickstart: service and container
 
-The release image `ghcr.io/szymonrychu/any-rag` (multi-arch, non-root, MiniLM baked in) runs `any-rag serve` on port 8080. The root `docker-compose.yml` that wraps it arrives with milestone M31; until then this page is not runnable end to end (CI only checks the local and stdio quickstarts).
+The release image `ghcr.io/szymonrychu/any-rag` (multi-arch, non-root, MiniLM baked in) runs `any-rag serve` on port 8080. The `docker-compose.yml` used below is not in the repository yet, so the compose steps cannot be run as written until it is added; the `docker run` command needs only the image (CI only checks the local and stdio quickstarts).
 
 With compose (SQLite on a volume by default, `docker compose --profile postgres up` adds a pgvector Postgres):
 
