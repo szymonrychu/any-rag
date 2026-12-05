@@ -19,6 +19,8 @@ type Entry struct {
 	AccessToken  string    `json:"access_token"`
 	RefreshToken string    `json:"refresh_token,omitempty"`
 	Expiry       time.Time `json:"expiry,omitzero"`
+	// Issuer minted the refresh token; it is never sent to another issuer.
+	Issuer string `json:"issuer,omitempty"`
 }
 
 // Cache is the token file, keyed by remote URL.
@@ -38,7 +40,30 @@ func DefaultCache() (*Cache, error) {
 
 func key(remote string) string { return strings.TrimRight(remote, "/") }
 
+// tighten makes the token file 0600 and its directory 0700 when they exist
+// and are looser (a no-op on Windows, where modes carry no meaning).
+func (c *Cache) tighten() error {
+	for p, want := range map[string]fs.FileMode{filepath.Dir(c.path): 0o700, c.path: 0o600} {
+		st, err := os.Stat(p)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("token cache: %w", err)
+		}
+		if st.Mode().Perm()&^want != 0 {
+			if err := os.Chmod(p, want); err != nil {
+				return fmt.Errorf("token cache: %w", err)
+			}
+		}
+	}
+	return nil
+}
+
 func (c *Cache) read() (map[string]Entry, error) {
+	if err := c.tighten(); err != nil {
+		return nil, err
+	}
 	b, err := os.ReadFile(c.path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return map[string]Entry{}, nil
@@ -91,6 +116,9 @@ func (c *Cache) write(m map[string]Entry) error {
 	dir := filepath.Dir(c.path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("token cache: %w", err)
+	}
+	if err := c.tighten(); err != nil {
+		return err
 	}
 	b, err := json.MarshalIndent(m, "", "  ")
 	if err != nil {

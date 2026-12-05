@@ -77,9 +77,11 @@ func (p Params) config(ctx context.Context, redirect string) (*oauth2.Config, er
 	}, nil
 }
 
-func entry(t *oauth2.Token) Entry {
-	return Entry{AccessToken: t.AccessToken, RefreshToken: t.RefreshToken, Expiry: t.Expiry}
+func (p Params) entry(t *oauth2.Token) Entry {
+	return Entry{AccessToken: t.AccessToken, RefreshToken: t.RefreshToken, Expiry: t.Expiry, Issuer: issuerKey(p.Issuer)}
 }
+
+func issuerKey(s string) string { return strings.TrimRight(s, "/") }
 
 // Device runs the device authorization grant (RFC 8628). The verification URL
 // and user code are written to out; they are not secrets.
@@ -105,7 +107,7 @@ func Device(ctx context.Context, p Params, out io.Writer) (Entry, error) {
 	if err != nil {
 		return Entry{}, fmt.Errorf("device login: %w", err)
 	}
-	return entry(t), nil
+	return p.entry(t), nil
 }
 
 // Browser runs the authorization code grant with PKCE (S256) and a redirect
@@ -137,9 +139,12 @@ func Browser(ctx context.Context, p Params, out io.Writer, open func(string) err
 	mux.HandleFunc("GET /callback", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
 		var rs result
+		if subtle.ConstantTimeCompare([]byte(q.Get("state")), []byte(state)) != 1 {
+			// Not from our authorization request: answer it, keep waiting for the real one.
+			http.Error(w, "login failed, see the terminal", http.StatusBadRequest)
+			return
+		}
 		switch {
-		case subtle.ConstantTimeCompare([]byte(q.Get("state")), []byte(state)) != 1:
-			rs.err = errors.New("login callback: state mismatch")
 		case q.Get("error") != "":
 			rs.err = fmt.Errorf("login refused by the identity provider: %s", q.Get("error"))
 		case q.Get("code") == "":
@@ -177,7 +182,7 @@ func Browser(ctx context.Context, p Params, out io.Writer, open func(string) err
 		if err != nil {
 			return Entry{}, fmt.Errorf("code exchange: %w", err)
 		}
-		return entry(t), nil
+		return p.entry(t), nil
 	}
 }
 
@@ -192,7 +197,9 @@ func Token(ctx context.Context, c *Cache, remote string, p Params) (string, erro
 	if e.Expiry.IsZero() || time.Until(e.Expiry) > refreshSkew {
 		return e.AccessToken, nil
 	}
-	if e.RefreshToken == "" || p.Issuer == "" || p.ClientID == "" {
+	// A refresh token goes only to the issuer that minted it, never to
+	// whatever the config names now.
+	if e.RefreshToken == "" || p.Issuer == "" || p.ClientID == "" || e.Issuer != issuerKey(p.Issuer) {
 		return "", ErrLoginRequired
 	}
 	cfg, err := p.config(ctx, "")
@@ -207,7 +214,7 @@ func Token(ctx context.Context, c *Cache, remote string, p Params) (string, erro
 		}
 		return "", fmt.Errorf("token refresh: %w", err)
 	}
-	n := entry(t)
+	n := p.entry(t)
 	if n.RefreshToken == "" {
 		n.RefreshToken = e.RefreshToken
 	}

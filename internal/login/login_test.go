@@ -6,10 +6,13 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -78,14 +81,32 @@ func TestBrowserFlowUsesPKCE(t *testing.T) {
 	}
 }
 
-func TestBrowserFlowRejectsForgedState(t *testing.T) {
+func TestBrowserFlowIgnoresForgedStateAndStillCompletes(t *testing.T) {
 	f := authtest.New(t)
-	f.Tune(func(i *authtest.Issuer) { i.ForgeState = true })
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	_, err := login.Browser(ctx, params(f), io.Discard, follow)
-	if err == nil || !strings.Contains(err.Error(), "state") {
-		t.Fatalf("err = %v, want a state mismatch", err)
+	forged := 0
+	open := func(authURL string) error {
+		u, err := url.Parse(authURL)
+		if err != nil {
+			return err
+		}
+		resp, err := http.Get(u.Query().Get("redirect_uri") + "?state=forged&code=evil")
+		if err != nil {
+			return err
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode == http.StatusBadRequest {
+			forged++
+		}
+		return follow(authURL)
+	}
+	e, err := login.Browser(ctx, params(f), io.Discard, open)
+	if err != nil || e.AccessToken == "" {
+		t.Fatalf("login = %+v %v, want it to complete after the forged request", e, err)
+	}
+	if forged != 1 {
+		t.Fatalf("forged request answered 400 %d times, want 1", forged)
 	}
 }
 
@@ -202,4 +223,69 @@ func TestTokenEmptyWhenNotLoggedIn(t *testing.T) {
 	if err != nil || got != "" {
 		t.Fatalf("got %q %v", got, err)
 	}
+}
+
+func TestTokenNeverSendsRefreshTokenToAnotherIssuer(t *testing.T) {
+	a := authtest.New(t)
+	var hits atomic.Int32
+	b := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		http.NotFound(w, nil)
+	}))
+	defer b.Close()
+	e, err := login.Device(context.Background(), params(a), io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.Expiry = time.Now().Add(-time.Minute)
+	c := login.NewCache(filepath.Join(t.TempDir(), "tokens.json"))
+	if err := c.Save(remote, e); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := login.Token(context.Background(), c, remote, login.Params{Issuer: b.URL, ClientID: clientID}); !errors.Is(err, login.ErrLoginRequired) {
+		t.Fatalf("err = %v, want ErrLoginRequired", err)
+	}
+	if n := hits.Load(); n != 0 {
+		t.Fatalf("the other issuer received %d requests", n)
+	}
+}
+
+func TestCacheTightensLooseModes(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no unix modes")
+	}
+	dir := filepath.Join(t.TempDir(), "any-rag")
+	path := filepath.Join(dir, "tokens.json")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(`{"https://rag.example.com":{"access_token":"one"}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	c := login.NewCache(path)
+	if _, ok, err := c.Load(remote); err != nil || !ok {
+		t.Fatalf("Load = %v %v", ok, err)
+	}
+	check := func(when string) {
+		for p, want := range map[string]os.FileMode{path: 0o600, dir: 0o700} {
+			st, err := os.Stat(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if st.Mode().Perm() != want {
+				t.Errorf("after %s: %s mode = %o, want %o", when, p, st.Mode().Perm(), want)
+			}
+		}
+	}
+	check("Load")
+	if err := os.Chmod(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Save(remote, login.Entry{AccessToken: "two"}); err != nil {
+		t.Fatal(err)
+	}
+	check("Save")
 }
