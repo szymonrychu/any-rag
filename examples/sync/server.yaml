@@ -1,0 +1,30 @@
+# The other side of a sync: a service on loopback with its own database.
+# Start it with: any-rag serve --config server.yaml
+# For a shared deployment add auth.oidc (see examples/oidc) and put it
+# behind TLS.
+database:
+  driver: sqlite
+  url: file:./server.db
+
+embedders:
+  minilm:
+    kind: local
+    model: sentence-transformers/all-MiniLM-L6-v2
+
+collections:
+  - name: notes
+    embedder: minilm
+
+access:
+  rules:
+    - collection: "*"
+      path: "**"
+      read: [users]
+      write: [users]
+
+sync:
+  tombstone_retention: 2160h
+
+server:
+  listen: 127.0.0.1:7979
+  roles: [api, worker]

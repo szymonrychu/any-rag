@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Docs part 2 (M28): guides for OIDC and access, sync, embedders and operations under `docs/guides/`, examples `examples/oidc` and `examples/sync`, and `scripts/check-links.sh` (relative links of README and docs). CI runs the sync guide (a loopback service, conflict, pull, bundle) and the OIDC guide (a stub discovery document, bad and missing tokens get 401) verbatim, and the link check, in the `quickstarts` job.
 - Docs part 1 (M27): README sections, `docs/quickstart/` (local CLI, service and container, MCP stdio, MCP HTTP, remote client), `docs/concepts.md` and validated example configs under `examples/`. CI job `quickstarts` runs `config validate` on every example and the local CLI and MCP stdio quickstarts verbatim (`scripts/docs-quickstart.sh`).
 - `any-rag mcp` answers every request read before stdin closes: piping requests and closing stdin (`printf ... | any-rag mcp`) no longer loses the replies of calls still running at EOF (new `mcpserver.StdioTransport`).
 - `pull --full` mirrors the remote: it removes local copies the feed no longer returns, including documents the remote principal lost read access to (run `--dry-run` first). It now exits non-zero, naming the count, when copies could not be removed (forbidden); a copy already gone counts as removed.
