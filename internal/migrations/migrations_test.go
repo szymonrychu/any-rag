@@ -88,16 +88,59 @@ func TestRunAppliesAllTablesFromEmpty(t *testing.T) {
 				t.Errorf("table %s missing", tbl)
 			}
 		}
+	})
+}
+
+func TestRunCreatesDefaultTenant(t *testing.T) {
+	eachDriver(t, func(t *testing.T, db *sql.DB, driver migrations.Driver) {
+		if _, err := migrations.Run(context.Background(), db, driver); err != nil {
+			t.Fatal(err)
+		}
 		var name string
 		if err := db.QueryRow("SELECT name FROM tenants WHERE id = 'default'").Scan(&name); err != nil {
-			t.Errorf("default tenant: %v", err)
+			t.Fatalf("default tenant: %v", err)
+		}
+		if name != "default" {
+			t.Errorf("default tenant name = %q", name)
+		}
+	})
+}
+
+func TestRunCreatesFullTextSearchStructures(t *testing.T) {
+	eachDriver(t, func(t *testing.T, db *sql.DB, driver migrations.Driver) {
+		if _, err := migrations.Run(context.Background(), db, driver); err != nil {
+			t.Fatal(err)
+		}
+		q := "SELECT count(*) FROM sqlite_master WHERE name = 'chunks_fts'"
+		if driver == migrations.Postgres {
+			q = `SELECT (SELECT count(*) FROM information_schema.columns
+				WHERE table_name = 'chunks' AND column_name = 'tsv')
+				+ (SELECT count(*) FROM pg_indexes
+				WHERE tablename = 'chunks' AND indexdef LIKE '%USING gin (tsv)%')`
+		}
+		var n int
+		if err := db.QueryRow(q).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		want := 1
+		if driver == migrations.Postgres {
+			want = 2
+		}
+		if n != want {
+			t.Errorf("full-text structures found = %d, want %d", n, want)
 		}
 	})
 }
 
 func TestRunKeepsOneStableInstanceIDAcrossRunsAndConcurrentStarts(t *testing.T) {
 	eachDriver(t, func(t *testing.T, db *sql.DB, driver migrations.Driver) {
-		ids := make([]string, 4)
+		// Concurrent starts on one SQLite handle add nothing over the separate
+		// handles test below; only Postgres (advisory lock) needs them here.
+		starts := 1
+		if driver == migrations.Postgres {
+			starts = 4
+		}
+		ids := make([]string, starts)
 		var wg sync.WaitGroup
 		for i := range ids {
 			wg.Add(1)
@@ -169,14 +212,14 @@ func TestRunFromSeparateHandlesOnOneFileAllSucceed(t *testing.T) {
 }
 
 func TestRunOpensFileWhoseNameHoldsURISpecialCharacters(t *testing.T) {
-	// "?" is not a legal Windows file name character.
+	// "?" is not a legal Windows file name character, so it is only used elsewhere.
 	name := "a#c%d.db"
 	if runtime.GOOS != "windows" {
 		name = "a?b#c%d.db"
 	}
 	dir := t.TempDir()
 	path := filepath.Join(dir, name)
-	dsn := path // modernc treats a plain path literally unless it holds "?"
+	dsn := path // a plain path with no "?" is opened literally
 	if runtime.GOOS != "windows" {
 		dsn = (&url.URL{Scheme: "file", Path: path}).String()
 	}
@@ -190,9 +233,6 @@ func TestRunOpensFileWhoseNameHoldsURISpecialCharacters(t *testing.T) {
 	}
 	if !exists(t, db, migrations.SQLite, "chunks") {
 		t.Error("schema missing from the named file")
-	}
-	if _, err := os.Stat(path); err != nil {
-		t.Errorf("database file %q not created: %v", name, err)
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
