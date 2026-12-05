@@ -13,14 +13,17 @@ import (
 	"testing"
 	"time"
 
+	"github.com/szymonrychu/any-rag/internal/auth/authtest"
 	"github.com/szymonrychu/any-rag/internal/login"
-	"github.com/szymonrychu/any-rag/internal/login/logintest"
 )
 
-const remote = "https://rag.example.com"
+const (
+	remote   = "https://rag.example.com"
+	clientID = "any-rag-cli"
+)
 
-func params(f *logintest.IdP) login.Params {
-	return login.Params{Issuer: f.URL, ClientID: logintest.ClientID}
+func params(f *authtest.Issuer) login.Params {
+	return login.Params{Issuer: f.URL, ClientID: clientID}
 }
 
 // follow opens the authorization URL like a browser: the IdP approves and redirects to the loopback listener.
@@ -34,8 +37,8 @@ func follow(url string) error {
 }
 
 func TestDeviceFlowPollsUntilApproved(t *testing.T) {
-	f := logintest.New(t)
-	f.Tune(func(f *logintest.IdP) { f.Pending = 1 })
+	f := authtest.New(t)
+	f.Tune(func(i *authtest.Issuer) { i.DevicePending = 1 })
 	var out bytes.Buffer
 	e, err := login.Device(context.Background(), params(f), &out)
 	if err != nil {
@@ -56,7 +59,7 @@ func TestDeviceFlowPollsUntilApproved(t *testing.T) {
 }
 
 func TestBrowserFlowUsesPKCE(t *testing.T) {
-	f := logintest.New(t)
+	f := authtest.New(t)
 	var out bytes.Buffer
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -76,8 +79,8 @@ func TestBrowserFlowUsesPKCE(t *testing.T) {
 }
 
 func TestBrowserFlowRejectsForgedState(t *testing.T) {
-	f := logintest.New(t)
-	f.Tune(func(f *logintest.IdP) { f.SkipState = true })
+	f := authtest.New(t)
+	f.Tune(func(i *authtest.Issuer) { i.ForgeState = true })
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	_, err := login.Browser(ctx, params(f), io.Discard, follow)
@@ -87,7 +90,7 @@ func TestBrowserFlowRejectsForgedState(t *testing.T) {
 }
 
 func TestBrowserFlowStopsWhenContextEnds(t *testing.T) {
-	f := logintest.New(t)
+	f := authtest.New(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
 	_, err := login.Browser(ctx, params(f), io.Discard, nil)
@@ -140,8 +143,8 @@ func TestCacheIsPrivateAndPerRemote(t *testing.T) {
 }
 
 func TestTokenRefreshesWhenExpired(t *testing.T) {
-	f := logintest.New(t)
-	f.Tune(func(f *logintest.IdP) { f.Rotate = true })
+	f := authtest.New(t)
+	f.Tune(func(i *authtest.Issuer) { i.RotateRefresh = true })
 	first, err := login.Device(context.Background(), params(f), io.Discard)
 	if err != nil {
 		t.Fatal(err)
@@ -171,7 +174,7 @@ func TestTokenRefreshesWhenExpired(t *testing.T) {
 }
 
 func TestTokenNeedsLoginWhenRefreshImpossible(t *testing.T) {
-	f := logintest.New(t)
+	f := authtest.New(t)
 	e, err := login.Device(context.Background(), params(f), io.Discard)
 	if err != nil {
 		t.Fatal(err)
@@ -181,7 +184,7 @@ func TestTokenNeedsLoginWhenRefreshImpossible(t *testing.T) {
 	if err := c.Save(remote, e); err != nil {
 		t.Fatal(err)
 	}
-	f.Revoke()
+	f.RevokeRefresh()
 	if _, err := login.Token(context.Background(), c, remote, params(f)); !errors.Is(err, login.ErrLoginRequired) {
 		t.Fatalf("revoked refresh token: err = %v", err)
 	}

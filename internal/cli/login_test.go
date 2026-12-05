@@ -12,8 +12,8 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/szymonrychu/any-rag/internal/auth/authtest"
 	"github.com/szymonrychu/any-rag/internal/cli"
-	"github.com/szymonrychu/any-rag/internal/login/logintest"
 )
 
 // idpRemote answers whoami only to a bearer token minted by the test IdP and
@@ -60,16 +60,19 @@ func isolateUserConfig(t *testing.T) string {
 	return dir
 }
 
-func loginCfg(t *testing.T, remote string, idp *logintest.IdP) string {
+const clientID = "any-rag-cli"
+
+func loginCfg(t *testing.T, remote string, idp *authtest.Issuer) string {
 	return cfgFile(t, "remote:\n  url: "+remote+"\nserver:\n  public_url: https://rag.example.com\n"+
-		"auth:\n  oidc: {issuer: '"+idp.URL+"', audience: any-rag, client_id: "+logintest.ClientID+"}\n")
+		"auth:\n  oidc: {issuer: '"+idp.URL+"', audience: any-rag, client_id: "+clientID+"}\n"+
+		"ui:\n  session_key: "+strings.Repeat("s", 32)+"\n")
 }
 
 func TestLoginWhoamiLogoutCycle(t *testing.T) {
 	for _, mode := range []string{"--device", "--browser"} {
 		t.Run(mode, func(t *testing.T) {
 			dir := isolateUserConfig(t)
-			idp := logintest.New(t)
+			idp := authtest.New(t)
 			remote := newIdpRemote(t)
 			cfg := loginCfg(t, remote.URL, idp)
 			run := func(args ...string) (string, error) {
@@ -131,7 +134,7 @@ func TestLoginWhoamiLogoutCycle(t *testing.T) {
 
 func TestLoginRefusals(t *testing.T) {
 	isolateUserConfig(t)
-	idp := logintest.New(t)
+	idp := authtest.New(t)
 	cases := map[string]struct {
 		args []string
 		cfg  string
