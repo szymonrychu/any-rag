@@ -9,6 +9,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 
 	"github.com/szymonrychu/any-rag/internal/rag"
@@ -270,6 +271,9 @@ func (s *Server) search(p rag.Principal, w http.ResponseWriter, r *http.Request)
 func (s *Server) listJobs(p rag.Principal, w http.ResponseWriter, r *http.Request) error {
 	q := r.URL.Query()
 	f := rag.JobFilter{Status: rag.JobStatus(q.Get("status")), Kind: rag.JobKind(q.Get("kind"))}
+	if f.Status != "" && !slices.Contains(rag.JobStatuses, f.Status) {
+		return badRequest{fmt.Sprintf("unknown status %q", f.Status)}
+	}
 	var err error
 	if f.Limit, err = intParam(q, "limit", 1); err != nil {
 		return err

@@ -119,6 +119,7 @@ func TestOpenAPIContractHoldsForEveryRoute(t *testing.T) {
 	c.call("GET", "/api/v1/jobs/"+string(res.JobIDs[0]), "", nil, 200)
 	c.call("GET", "/api/v1/jobs/nope", "", nil, 404)
 	c.call("GET", "/api/v1/jobs", "", nil, 200)
+	c.call("GET", "/api/v1/jobs?status=bogus", "", nil, 400)
 	c.call("GET", "/api/v1/collections/notes/documents/a.md", "", nil, 200)
 
 	raw = c.call("POST", "/api/v1/search", js, []byte(`{"query":"birds","collections":["notes"],"mode":"lexical"}`), 200)
