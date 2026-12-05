@@ -3,7 +3,7 @@
 /any-rag.exe
 *.test
 *.migrate-lock
-file:*
+/internal/store/sqlite/file:*
 *.db
 *.db-wal
 *.db-shm

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Postgres store (`internal/store/postgres`, pgx v5 through database/sql): same surface as the SQLite store and the same `storetest` conformance part 1; the CI `postgres` job runs it against a pgvector container (each test gets its own database). Change-row inserts take a transaction advisory lock so feed sequence numbers become visible in order. Review nits: keyed `changeRow` fields, `.gitignore` `file:*` anchored to `internal/store/sqlite/`.
 - SQLite pure reads use a read-only pool so they do not wait behind an open write transaction; read-group ACL filtering on read paths is deferred to M13.
 - Store review fixes: `sqlite.Open` rejects in-memory paths; chunk id uniqueness is per tenant (migration 00002, both dialects); storetest covers cross-tenant chunk ids and PutDocument/change-row atomicity.
 - SQLite store (`internal/store/sqlite`): collections, documents with chunks and groups, change feed, embedding spaces; WAL, busy_timeout, one connection, BEGIN IMMEDIATE. `Store` methods take the tenant from the `Principal` only; named id types in `rag`. `storetest` conformance part 1 (CRUD, tenant isolation, change feed, concurrent writers) is reusable by the Postgres store.
