@@ -227,6 +227,11 @@ func TestServeWithIssuerRequiresTokens(t *testing.T) {
 		}
 	}
 	globex := tok("globex", "admins", "w", "r")
+	// A tombstone and a document aimed at acme's collection: were the tenant
+	// guard missing, the first would delete a.md and the second overwrite it.
+	syncForeign := `{"type":"manifest","format":1,"collection":"notes"}` + "\n" +
+		`{"type":"tombstone","path":"a.md","version":99,"deleted_at":"2030-01-01T00:00:00Z"}` + "\n" +
+		`{"type":"document","path":"a.md","version":100,"content":"# Pwned\n\nowned\n"}` + "\n"
 	for _, st := range []struct {
 		name, method, path, body string
 		want                     int
@@ -236,14 +241,21 @@ func TestServeWithIssuerRequiresTokens(t *testing.T) {
 		{"cross-tenant chunk", "GET", "/api/v1/chunks/" + hits[0].Chunk.ID, "", 404, ""},
 		{"cross-tenant job list", "GET", "/api/v1/jobs", "", 200, "[]"},
 		{"cross-tenant job", "GET", "/api/v1/jobs/" + jobs.JobIDs[0], "", 404, ""},
-		// Sync arrives with M22; until then both routes answer 501 for every
-		// tenant, so a foreign tenant gets no change feed and applies nothing.
-		{"cross-tenant sync changes", "GET", "/api/v1/sync/changes?collection=notes", "", 501, ""},
-		{"cross-tenant sync apply", "POST", "/api/v1/sync/apply?collection=notes", "{}", 501, ""},
+		{"cross-tenant sync changes", "GET", "/api/v1/sync/changes?collection=notes", "", 404, ""},
+		{"cross-tenant sync apply", "POST", "/api/v1/sync/apply?collection=notes", syncForeign, 404, ""},
 	} {
 		code, _, body := call(st.method, st.path, globex, st.body)
 		if code != st.want || !strings.Contains(body, st.has) || strings.Contains(body, "a.md") {
 			t.Errorf("%s: %s %s = %d %s, want %d containing %q", st.name, st.method, st.path, code, body, st.want, st.has)
 		}
+	}
+	// The owner still sees its feed, with the document intact, so the 404s
+	// above denied foreign access rather than the route failing for everyone.
+	code, _, feed := call("GET", "/api/v1/sync/changes?collection=notes", acme, "")
+	if code != 200 || !strings.Contains(feed, `"path":"a.md"`) || !strings.Contains(feed, "hello") || strings.Contains(feed, "owned") {
+		t.Errorf("acme change feed = %d %s, want its untouched a.md", code, feed)
+	}
+	if code, _, body := call("GET", "/api/v1/collections/notes/documents/a.md", acme, ""); code != 200 || strings.Contains(body, "owned") {
+		t.Errorf("acme a.md after foreign apply = %d %s, want it unchanged", code, body)
 	}
 }
