@@ -153,8 +153,9 @@ func TestAppliesPrefixesAndReportsSpace(t *testing.T) {
 func TestRejectsUnknownModelAndRevisionMismatch(t *testing.T) {
 	f := newFixture(t)
 	cases := map[string]func(*config.Embedder){
-		"unknown model":     func(c *config.Embedder) { c.Model = "org/other" },
-		"revision mismatch": func(c *config.Embedder) { c.Revision = "deadbeef" },
+		"unknown model":       func(c *config.Embedder) { c.Model = "org/other" },
+		"revision mismatch":   func(c *config.Embedder) { c.Revision = "deadbeef" },
+		"dimensions mismatch": func(c *config.Embedder) { c.Dimensions = 512 },
 	}
 	for name, mut := range cases {
 		c := config.Embedder{Kind: config.EmbedderKindLocal, Model: repo}

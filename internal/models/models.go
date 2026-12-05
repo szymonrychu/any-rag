@@ -48,6 +48,9 @@ const DefaultBaseURL = "https://huggingface.co"
 //go:embed checksums.json
 var checksumData []byte
 
+// mustChecksums returns the pinned files of repo. It runs at package init and
+// panics when checksums.json is malformed or lacks the repo: that is a build
+// defect (the file is embedded), so any test run catches it before release.
 func mustChecksums(repo string) []File {
 	var all map[string][]File
 	if err := json.Unmarshal(checksumData, &all); err != nil || len(all[repo]) == 0 {
@@ -118,13 +121,18 @@ func (m *Manager) Lookup(repo string) (Model, bool) {
 	return Model{}, false
 }
 
-// Dir is the directory holding the model's files (it may not exist yet).
-func (m *Manager) Dir(repo string) (string, error) {
-	c, ok := m.Lookup(repo)
-	if !ok {
-		return "", fmt.Errorf("unknown model %q", repo)
+// Repos lists the repository names of the catalog.
+func (m *Manager) Repos() []string {
+	out := make([]string, 0, len(m.catalog))
+	for _, c := range m.catalog {
+		out = append(out, c.Repo)
 	}
-	return filepath.Join(m.root, strings.ReplaceAll(c.Repo, "/", "_"), c.Revision), nil
+	return out
+}
+
+// Dir is the directory holding the model's files (it may not exist yet).
+func (m *Manager) Dir(c Model) string {
+	return filepath.Join(m.root, strings.ReplaceAll(c.Repo, "/", "_"), c.Revision)
 }
 
 // Status is one row of List.
@@ -139,8 +147,7 @@ type Status struct {
 func (m *Manager) List() []Status {
 	out := make([]Status, 0, len(m.catalog))
 	for _, c := range m.catalog {
-		dir, _ := m.Dir(c.Repo)
-		out = append(out, Status{Repo: c.Repo, Revision: c.Revision, Dir: dir, Pulled: m.Ready(c.Repo)})
+		out = append(out, Status{Repo: c.Repo, Revision: c.Revision, Dir: m.Dir(c), Pulled: m.Ready(c.Repo)})
 	}
 	return out
 }
@@ -151,7 +158,7 @@ func (m *Manager) Ready(repo string) bool {
 	if !ok {
 		return false
 	}
-	dir, _ := m.Dir(repo)
+	dir := m.Dir(c)
 	for _, f := range c.Files {
 		if !fileMatches(filepath.Join(dir, filepath.FromSlash(f.Path)), f.SHA256) {
 			return false
@@ -168,7 +175,7 @@ func (m *Manager) Pull(ctx context.Context, repo string) error {
 	if !ok {
 		return fmt.Errorf("unknown model %q", repo)
 	}
-	dir, _ := m.Dir(repo)
+	dir := m.Dir(c)
 	for _, f := range c.Files {
 		dst := filepath.Join(dir, filepath.FromSlash(f.Path))
 		if fileMatches(dst, f.SHA256) {

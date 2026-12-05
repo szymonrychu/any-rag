@@ -54,6 +54,9 @@ func New(c config.Embedder, mgr *models.Manager, opts ...Option) (*Embedder, err
 	if c.Revision != "" && c.Revision != m.Revision {
 		return nil, fmt.Errorf("local model %q is pinned to revision %s, config asks for %s", c.Model, m.Revision, c.Revision)
 	}
+	if c.Dimensions != 0 && c.Dimensions != m.Dims {
+		return nil, fmt.Errorf("local model %q has %d dimensions, config dimensions is %d", c.Model, m.Dims, c.Dimensions)
+	}
 	e := &Embedder{cfg: c, model: m, mgr: mgr, factory: newHugot}
 	for _, o := range opts {
 		o(e)
@@ -132,11 +135,7 @@ func (e *Embedder) load(ctx context.Context) (Runner, error) {
 	if err := e.mgr.Pull(ctx, e.model.Repo); err != nil {
 		return nil, err
 	}
-	dir, err := e.mgr.Dir(e.model.Repo)
-	if err != nil {
-		return nil, err
-	}
-	r, err := e.factory(dir, e.model.OnnxFile)
+	r, err := e.factory(e.mgr.Dir(e.model), e.model.OnnxFile)
 	if err != nil {
 		return nil, fmt.Errorf("load local model: %w", err)
 	}
