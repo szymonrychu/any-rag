@@ -17,7 +17,9 @@ RAG service, CLI and MCP server in a single binary
 * [any-rag collections](any-rag_collections.md)	 - List, create and delete collections
 * [any-rag config](any-rag_config.md)	 - Inspect the effective configuration
 * [any-rag delete](any-rag_delete.md)	 - Delete a document
+* [any-rag export](any-rag_export.md)	 - Write collections (documents, tombstones, embeddings) to a .tar.gz bundle
 * [any-rag get](any-rag_get.md)	 - Show a document's metadata or one chunk
+* [any-rag import](any-rag_import.md)	 - Apply a bundle through the ingest path; "-" reads it from stdin
 * [any-rag ingest](any-rag_ingest.md)	 - Ingest markdown files, directories or globs; "-" reads one document from stdin
 * [any-rag jobs](any-rag_jobs.md)	 - Inspect queue jobs
 * [any-rag models](any-rag_models.md)	 - Manage the local embedding model cache

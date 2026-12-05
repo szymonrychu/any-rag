@@ -140,9 +140,9 @@ func (s *Store) PutDocument(ctx context.Context, p rag.Principal, w store.Docume
 			}
 			id, version = rag.DocumentID(u.String()), 1
 			_, err = tx.ExecContext(ctx, `INSERT INTO documents
-				(id, tenant_id, collection_id, path, content_hash, parent_hash, version, origin_instance_id, size_bytes, front_matter, acl_rule_id, acl_config_hash, updated_at)
-				VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11, $12, $13)`,
-				id, p.TenantID, col, w.Ref.Path, w.ContentHash, w.ParentHash, version, w.OriginInstanceID, w.SizeBytes, string(fm), w.ACLRuleID, w.ACLConfigHash, now())
+				(id, tenant_id, collection_id, path, content_hash, parent_hash, version, origin_instance_id, size_bytes, content, front_matter, acl_rule_id, acl_config_hash, updated_at)
+				VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12, $13, $14)`,
+				id, p.TenantID, col, w.Ref.Path, w.ContentHash, w.ParentHash, version, w.OriginInstanceID, w.SizeBytes, w.Content, string(fm), w.ACLRuleID, w.ACLConfigHash, now())
 			if err != nil {
 				return err
 			}
@@ -154,10 +154,10 @@ func (s *Store) PutDocument(ctx context.Context, p rag.Principal, w store.Docume
 			}
 			version++
 			if _, err := tx.ExecContext(ctx, `UPDATE documents SET content_hash = $1, parent_hash = $2, version = $3,
-				origin_instance_id = $4, size_bytes = $5, front_matter = $6::jsonb, acl_rule_id = $7, acl_config_hash = $8,
-				status = $9, deleted_at = NULL, updated_at = $10
-				WHERE tenant_id = $11 AND id = $12`,
-				w.ContentHash, w.ParentHash, version, w.OriginInstanceID, w.SizeBytes, string(fm), w.ACLRuleID, w.ACLConfigHash,
+				origin_instance_id = $4, size_bytes = $5, content = $6, front_matter = $7::jsonb, acl_rule_id = $8, acl_config_hash = $9,
+				status = $10, deleted_at = NULL, updated_at = $11
+				WHERE tenant_id = $12 AND id = $13`,
+				w.ContentHash, w.ParentHash, version, w.OriginInstanceID, w.SizeBytes, w.Content, string(fm), w.ACLRuleID, w.ACLConfigHash,
 				store.StatusPending, now(), p.TenantID, id); err != nil {
 				return err
 			}
@@ -390,4 +390,20 @@ func (s *Store) Changes(ctx context.Context, p rag.Principal, collection string,
 		out = append(out, c)
 	}
 	return out, rows.Err()
+}
+
+// DocumentContent returns the stored Markdown of a live, readable document.
+func (s *Store) DocumentContent(ctx context.Context, p rag.Principal, ref rag.DocRef) (string, error) {
+	args, err := withACL(p, p.TenantID, ref.Collection, ref.Path)
+	if err != nil {
+		return "", err
+	}
+	var content string
+	err = s.db.QueryRowContext(ctx, `SELECT d.content FROM documents d
+		JOIN collections c ON c.tenant_id = d.tenant_id AND c.id = d.collection_id
+		WHERE d.tenant_id = $1 AND c.name = $2 AND d.path = $3 AND d.deleted_at IS NULL AND `+readACL(4), args...).Scan(&content)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", fmt.Errorf("document %s/%s: %w", ref.Collection, ref.Path, rag.ErrNotFound)
+	}
+	return content, err
 }

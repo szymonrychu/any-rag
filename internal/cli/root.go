@@ -87,7 +87,7 @@ func NewRootCmd(opts ...RootOption) *cobra.Command {
 	root.SetFlagErrorFunc(func(_ *cobra.Command, err error) error { return &UsageError{Err: err} })
 	addConfigFlags(root)
 	// Only the data commands print a result, so only they take -o/--output.
-	for _, c := range []*cobra.Command{newCollectionsCmd(), newIngestCmd(), newSearchCmd(), newGetCmd(), newDeleteCmd(), newJobsCmd()} {
+	for _, c := range []*cobra.Command{newCollectionsCmd(), newIngestCmd(), newSearchCmd(), newGetCmd(), newDeleteCmd(), newJobsCmd(), newExportCmd(), newImportCmd()} {
 		addOutputFlag(c)
 		root.AddCommand(c)
 	}

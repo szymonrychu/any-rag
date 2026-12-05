@@ -143,9 +143,9 @@ func (s *Store) PutDocument(ctx context.Context, p rag.Principal, w store.Docume
 			}
 			id, version = rag.DocumentID(u.String()), 1
 			_, err = tx.ExecContext(ctx, `INSERT INTO documents
-				(id, tenant_id, collection_id, path, content_hash, parent_hash, version, origin_instance_id, size_bytes, front_matter, acl_rule_id, acl_config_hash, updated_at)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-				id, p.TenantID, col, w.Ref.Path, w.ContentHash, w.ParentHash, version, w.OriginInstanceID, w.SizeBytes, string(fm), w.ACLRuleID, w.ACLConfigHash, now())
+				(id, tenant_id, collection_id, path, content_hash, parent_hash, version, origin_instance_id, size_bytes, content, front_matter, acl_rule_id, acl_config_hash, updated_at)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				id, p.TenantID, col, w.Ref.Path, w.ContentHash, w.ParentHash, version, w.OriginInstanceID, w.SizeBytes, w.Content, string(fm), w.ACLRuleID, w.ACLConfigHash, now())
 			if err != nil {
 				return err
 			}
@@ -157,9 +157,9 @@ func (s *Store) PutDocument(ctx context.Context, p rag.Principal, w store.Docume
 			}
 			version++
 			if _, err := tx.ExecContext(ctx, `UPDATE documents SET content_hash = ?, parent_hash = ?, version = ?,
-				origin_instance_id = ?, size_bytes = ?, front_matter = ?, acl_rule_id = ?, acl_config_hash = ?, status = ?, deleted_at = NULL, updated_at = ?
+				origin_instance_id = ?, size_bytes = ?, content = ?, front_matter = ?, acl_rule_id = ?, acl_config_hash = ?, status = ?, deleted_at = NULL, updated_at = ?
 				WHERE tenant_id = ? AND id = ?`,
-				w.ContentHash, w.ParentHash, version, w.OriginInstanceID, w.SizeBytes, string(fm), w.ACLRuleID, w.ACLConfigHash, store.StatusPending, now(), p.TenantID, id); err != nil {
+				w.ContentHash, w.ParentHash, version, w.OriginInstanceID, w.SizeBytes, w.Content, string(fm), w.ACLRuleID, w.ACLConfigHash, store.StatusPending, now(), p.TenantID, id); err != nil {
 				return err
 			}
 		}
@@ -383,4 +383,20 @@ func (s *Store) Changes(ctx context.Context, p rag.Principal, collection string,
 		out = append(out, c)
 	}
 	return out, rows.Err()
+}
+
+// DocumentContent returns the stored Markdown of a live, readable document.
+func (s *Store) DocumentContent(ctx context.Context, p rag.Principal, ref rag.DocRef) (string, error) {
+	args, err := withACL(p, p.TenantID, ref.Collection, ref.Path)
+	if err != nil {
+		return "", err
+	}
+	var content string
+	err = s.ro.QueryRowContext(ctx, `SELECT d.content FROM documents d
+		JOIN collections c ON c.tenant_id = d.tenant_id AND c.id = d.collection_id
+		WHERE d.tenant_id = ? AND c.name = ? AND d.path = ? AND d.deleted_at IS NULL AND `+readACL(4), args...).Scan(&content)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", fmt.Errorf("document %s/%s: %w", ref.Collection, ref.Path, rag.ErrNotFound)
+	}
+	return content, err
 }

@@ -1,0 +1,234 @@
+package engine_test
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"maps"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/szymonrychu/any-rag/internal/config"
+	"github.com/szymonrychu/any-rag/internal/embed"
+	"github.com/szymonrychu/any-rag/internal/engine"
+	"github.com/szymonrychu/any-rag/internal/rag"
+	"github.com/szymonrychu/any-rag/internal/store"
+	"github.com/szymonrychu/any-rag/internal/sync"
+)
+
+// exportAll reads the whole change feed of docs.
+func exportAll(t *testing.T, e *engine.Engine) []byte {
+	t.Helper()
+	rc, err := e.Changes(context.Background(), e.LocalPrincipal(), rag.ChangesRequest{Collection: "docs"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := io.ReadAll(rc)
+	if err != nil || rc.Close() != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+// TestExportImportRoundTrip moves a collection between two databases of every
+// driver pair: documents arrive searchable and a tombstone does not resurrect;
+// vectors travel when the embedding space matches and are recomputed when it
+// does not.
+func TestExportImportRoundTrip(t *testing.T) {
+	dbs := databases(t)
+	pairs := []struct{ from, to string }{{"sqlite", "sqlite"}, {"postgres", "sqlite"}, {"sqlite", "postgres"}}
+	for _, pair := range pairs {
+		for _, tc := range []struct {
+			name, toModel string
+			reembeds      bool
+		}{{"same space", "a", false}, {"mismatched space", "b", true}} {
+			t.Run(pair.from+" to "+pair.to+" "+tc.name, func(t *testing.T) {
+				ctx := context.Background()
+				var embeddedSrc, embeddedDst atomic.Int64
+				src := open(t, stubConfig(dbs[pair.from](t), "a"), &embeddedSrc)
+				sp := src.LocalPrincipal()
+				files := append([]rag.IngestFile{{Path: "gone.md", Content: []byte("# Gone\n\nTemporary note.\n")}}, corpus...)
+				if _, err := src.Ingest(ctx, sp, rag.IngestRequest{Collection: "docs", Files: files, Wait: true}); err != nil {
+					t.Fatal(err)
+				}
+				if err := src.DeleteDocument(ctx, sp, rag.DocRef{Collection: "docs", Path: "gone.md"}); err != nil {
+					t.Fatal(err)
+				}
+
+				dst := open(t, stubConfig(dbs[pair.to](t), tc.toModel), &embeddedDst)
+				dp := dst.LocalPrincipal()
+				rep, err := dst.Apply(ctx, dp, io.NopCloser(bytes.NewReader(exportAll(t, src))), rag.ApplyOptions{Collection: "docs", Wait: true})
+				if err != nil || rep.Applied != 2 || rep.Skipped != 1 {
+					t.Fatalf("Apply = %+v, %v; want 2 applied (documents) and 1 skipped (tombstone of an unknown document)", rep, err)
+				}
+				for _, mode := range []rag.SearchMode{rag.SearchLexical, rag.SearchVector} {
+					hits, err := dst.Search(ctx, dp, rag.SearchRequest{Query: "postman bark", Mode: mode})
+					if err != nil || len(hits) == 0 || hits[0].Path != "dogs.md" {
+						t.Fatalf("%s search after import = %+v, %v; want dogs.md first", mode, hits, err)
+					}
+				}
+				want, _ := src.GetDocument(ctx, sp, rag.DocRef{Collection: "docs", Path: "cats.md"})
+				got, err := dst.GetDocument(ctx, dp, rag.DocRef{Collection: "docs", Path: "cats.md"})
+				if err != nil || got.ContentHash != want.ContentHash || got.Status != rag.DocReady {
+					t.Fatalf("imported cats.md = %+v, %v; want ready with hash %s", got, err, want.ContentHash)
+				}
+				if _, err := dst.GetDocument(ctx, dp, rag.DocRef{Collection: "docs", Path: "gone.md"}); !errors.Is(err, rag.ErrNotFound) {
+					t.Fatalf("tombstoned gone.md arrived: %v", err)
+				}
+				if reembedded := embeddedDst.Load() > 0; reembedded != tc.reembeds {
+					t.Fatalf("destination embedded %d texts, want re-embedding = %v", embeddedDst.Load(), tc.reembeds)
+				}
+			})
+		}
+	}
+}
+
+func TestApplyTombstoneDeletesAndRerunIsIdempotent(t *testing.T) {
+	ctx := context.Background()
+	var n atomic.Int64
+	a := open(t, stubConfig(databases(t)["sqlite"](t), "a"), &n)
+	b := open(t, stubConfig(databases(t)["sqlite"](t), "a"), &n)
+	ap, bp := a.LocalPrincipal(), b.LocalPrincipal()
+	if _, err := a.Ingest(ctx, ap, rag.IngestRequest{Collection: "docs", Files: corpus, Wait: true}); err != nil {
+		t.Fatal(err)
+	}
+	apply := func(feed []byte) rag.ApplyReport {
+		t.Helper()
+		rep, err := b.Apply(ctx, bp, io.NopCloser(bytes.NewReader(feed)), rag.ApplyOptions{Collection: "docs", Wait: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rep
+	}
+	first := exportAll(t, a)
+	apply(first)
+	if rep := apply(first); rep.Applied != 0 || rep.Skipped != 2 {
+		t.Fatalf("re-applying the same records = %+v, want all skipped", rep)
+	}
+	if err := a.DeleteDocument(ctx, ap, rag.DocRef{Collection: "docs", Path: "cats.md"}); err != nil {
+		t.Fatal(err)
+	}
+	if rep := apply(exportAll(t, a)); rep.Applied != 1 {
+		t.Fatalf("applying the delete = %+v, want 1 applied", rep)
+	}
+	if d, err := b.GetDocument(ctx, bp, rag.DocRef{Collection: "docs", Path: "cats.md"}); err != nil || !d.Deleted {
+		t.Fatalf("cats.md after delete = %+v, %v; want a tombstone", d, err)
+	}
+}
+
+func TestApplyRejectsRecordsWithoutManifest(t *testing.T) {
+	var n atomic.Int64
+	e := open(t, stubConfig(databases(t)["sqlite"](t), "a"), &n)
+	_, err := e.Apply(context.Background(), e.LocalPrincipal(), io.NopCloser(bytes.NewBufferString("{\"type\":\"document\",\"path\":\"x.md\"}\n")), rag.ApplyOptions{Collection: "docs"})
+	if !errors.Is(err, rag.ErrInvalid) {
+		t.Fatalf("err = %v, want ErrInvalid", err)
+	}
+}
+
+// TestApplyTombstoneDeletesDestinationDocument: a tombstone for a document the
+// destination holds deletes it there, for every driver pair.
+func TestApplyTombstoneDeletesDestinationDocument(t *testing.T) {
+	dbs := databases(t)
+	for _, pair := range []struct{ from, to string }{{"sqlite", "sqlite"}, {"postgres", "sqlite"}, {"sqlite", "postgres"}} {
+		t.Run(pair.from+" to "+pair.to, func(t *testing.T) {
+			ctx := context.Background()
+			var n atomic.Int64
+			src := open(t, stubConfig(dbs[pair.from](t), "a"), &n)
+			dst := open(t, stubConfig(dbs[pair.to](t), "a"), &n)
+			sp, dp := src.LocalPrincipal(), dst.LocalPrincipal()
+			ref := rag.DocRef{Collection: "docs", Path: "cats.md"}
+			if _, err := src.Ingest(ctx, sp, rag.IngestRequest{Collection: "docs", Files: corpus, Wait: true}); err != nil {
+				t.Fatal(err)
+			}
+			opt := rag.ApplyOptions{Collection: "docs", Wait: true}
+			if _, err := dst.Apply(ctx, dp, io.NopCloser(bytes.NewReader(exportAll(t, src))), opt); err != nil {
+				t.Fatal(err)
+			}
+			if d, err := dst.GetDocument(ctx, dp, ref); err != nil || d.Deleted {
+				t.Fatalf("cats.md before the tombstone = %+v, %v", d, err)
+			}
+			if err := src.DeleteDocument(ctx, sp, ref); err != nil {
+				t.Fatal(err)
+			}
+			rep, err := dst.Apply(ctx, dp, io.NopCloser(bytes.NewReader(exportAll(t, src))), opt)
+			if err != nil || rep.Applied != 1 {
+				t.Fatalf("Apply = %+v, %v; want the tombstone applied", rep, err)
+			}
+			if d, err := dst.GetDocument(ctx, dp, ref); err != nil && !errors.Is(err, rag.ErrNotFound) || err == nil && !d.Deleted {
+				t.Fatalf("cats.md on the destination = %+v, %v; want deleted", d, err)
+			}
+		})
+	}
+}
+
+// emptyContentStore reports no stored content, as documents ingested before
+// the content migration do.
+type emptyContentStore struct{ store.Store }
+
+func (emptyContentStore) DocumentContent(context.Context, rag.Principal, rag.DocRef) (string, error) {
+	return "", nil
+}
+
+func TestExportFailsForLiveDocumentWithoutContent(t *testing.T) {
+	ctx := context.Background()
+	var n atomic.Int64
+	cfg := stubConfig(databases(t)["sqlite"](t), "a")
+	e, err := engine.New(ctx, &cfg,
+		engine.WithLocalFactory(func(c config.Embedder) (embed.Embedder, error) { return stub{model: c.Model, embedded: &n}, nil }),
+		engine.WithStoreWrapper(func(s store.Store) store.Store { return emptyContentStore{s} }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = e.Close() })
+	p := e.LocalPrincipal()
+	if _, err := e.Ingest(ctx, p, rag.IngestRequest{Collection: "docs", Files: corpus, Wait: true}); err != nil {
+		t.Fatal(err)
+	}
+	_, err = e.Changes(ctx, p, rag.ChangesRequest{Collection: "docs"})
+	if err == nil || !strings.Contains(err.Error(), "docs/cats.md") || !strings.Contains(err.Error(), "re-ingest") {
+		t.Fatalf("Changes = %v; want an error naming the document and telling to re-ingest", err)
+	}
+}
+
+func TestApplyRejectsLiveDocumentWithEmptyContent(t *testing.T) {
+	var n atomic.Int64
+	e := open(t, stubConfig(databases(t)["sqlite"](t), "a"), &n)
+	feed := "{\"type\":\"manifest\",\"format\":1,\"collection\":\"docs\"}\n{\"type\":\"document\",\"path\":\"x.md\"}\n"
+	_, err := e.Apply(context.Background(), e.LocalPrincipal(), io.NopCloser(bytes.NewBufferString(feed)), rag.ApplyOptions{Collection: "docs"})
+	if !errors.Is(err, rag.ErrInvalid) {
+		t.Fatalf("err = %v, want ErrInvalid", err)
+	}
+}
+
+func TestImportBundleReturnsReportsAppliedBeforeFailure(t *testing.T) {
+	ctx := context.Background()
+	var n atomic.Int64
+	dbs := databases(t)
+	src := open(t, stubConfig(dbs["sqlite"](t), "a"), &n)
+	if _, err := src.Ingest(ctx, src.LocalPrincipal(), rag.IngestRequest{Collection: "docs", Files: corpus, Wait: true}); err != nil {
+		t.Fatal(err)
+	}
+	var bundle bytes.Buffer
+	if err := writeBundle(&bundle, map[string][]byte{"docs": exportAll(t, src), "zzz": []byte("not json\n")}); err != nil {
+		t.Fatal(err)
+	}
+	dst := open(t, stubConfig(dbs["sqlite"](t), "a"), &n)
+	reports, err := dst.ImportBundle(ctx, dst.LocalPrincipal(), &bundle, rag.ApplyOptions{Wait: true})
+	if err == nil || reports["docs"].Applied == 0 {
+		t.Fatalf("ImportBundle = %+v, %v; want the error and the reports of files applied before it", reports, err)
+	}
+}
+
+// writeBundle builds a bundle through the production BundleWriter.
+func writeBundle(w io.Writer, files map[string][]byte) error {
+	bw := sync.NewBundleWriter(w)
+	for _, name := range slices.Sorted(maps.Keys(files)) {
+		if err := bw.Add(name, int64(len(files[name])), bytes.NewReader(files[name])); err != nil {
+			return err
+		}
+	}
+	return bw.Close()
+}

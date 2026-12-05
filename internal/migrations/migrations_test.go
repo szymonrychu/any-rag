@@ -215,8 +215,8 @@ func TestRunFromSeparateHandlesOnOneFileAllSucceed(t *testing.T) {
 	if err := dbs[0].QueryRow("SELECT count(*) FROM goose_db_version WHERE version_id > 0").Scan(&applied); err != nil {
 		t.Fatal(err)
 	}
-	if applied != 3 {
-		t.Errorf("applied migrations = %d, want 3 (latest)", applied)
+	if applied != 4 {
+		t.Errorf("applied migrations = %d, want 4 (latest)", applied)
 	}
 }
 

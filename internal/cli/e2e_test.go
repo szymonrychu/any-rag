@@ -1,8 +1,11 @@
 package cli_test
 
 import (
+	"archive/tar"
 	"bytes"
+	"compress/gzip"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -62,12 +65,17 @@ func TestE2ELocalCLI(t *testing.T) {
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build: %v\n%s", err, out)
 	}
-	cfg := filepath.Join(dir, "c.yaml")
-	conf := fmt.Sprintf("database:\n  driver: sqlite\n  url: %s\nembedders:\n  stub:\n    kind: openai\n    base_url: %s\n    model: m\n    dimensions: 8\naccess:\n  rules:\n    - collection: \"*\"\n      path: \"**\"\n      read: [eng]\n      write: [eng]\n",
-		"file:"+filepath.ToSlash(filepath.Join(dir, "a.db")), embedStub(t))
-	if err := os.WriteFile(cfg, []byte(conf), 0o600); err != nil {
-		t.Fatal(err)
+	stubURL := embedStub(t)
+	writeCfg := func(name, db string) string {
+		conf := fmt.Sprintf("database:\n  driver: sqlite\n  url: %s\nembedders:\n  stub:\n    kind: openai\n    base_url: %s\n    model: m\n    dimensions: 8\naccess:\n  rules:\n    - collection: \"*\"\n      path: \"**\"\n      read: [eng]\n      write: [eng]\n",
+			"file:"+filepath.ToSlash(filepath.Join(dir, db)), stubURL)
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte(conf), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
 	}
+	cfg := writeCfg("c.yaml", "a.db")
 	docs := filepath.Join(dir, "docs")
 	if err := os.MkdirAll(filepath.Join(docs, "sub"), 0o750); err != nil {
 		t.Fatal(err)
@@ -83,7 +91,7 @@ func TestE2ELocalCLI(t *testing.T) {
 	write("sub/note.txt", "plain text beside beta")
 	write("sub/gamma.markdown", "# Gamma\n\nA different extension than the glob.\n")
 
-	run := func(stdin string, args ...string) string {
+	runWith := func(cfg, stdin string, args ...string) string {
 		t.Helper()
 		cmd := exec.Command(bin, append(args, "--config", cfg)...)
 		cmd.Stdin = strings.NewReader(stdin)
@@ -93,6 +101,10 @@ func TestE2ELocalCLI(t *testing.T) {
 			t.Fatalf("any-rag %v: %v\n%s", args, err, errb.String())
 		}
 		return out.String()
+	}
+	run := func(stdin string, args ...string) string {
+		t.Helper()
+		return runWith(cfg, stdin, args...)
 	}
 
 	run("", "collections", "create", "notes", "--embedder", "stub")
@@ -171,5 +183,60 @@ func TestE2ELocalCLI(t *testing.T) {
 	}
 	if out := run("", "search", "submarines ocean", "--collection", "notes", "-o", "json"); !strings.Contains(out, "sub/beta.md") {
 		t.Fatalf("beta.md lost after deleting alpha.md: %s", out)
+	}
+
+	// Export the instance to a bundle and import it into a fresh database.
+	bundle := filepath.Join(dir, "notes.tar.gz")
+	run("", "export", "--out", bundle)
+	cfg2 := writeCfg("c2.yaml", "b.db")
+	runWith(cfg2, "", "collections", "create", "notes", "--embedder", "stub")
+	runWith(cfg2, "", "collections", "create", "globbed", "--embedder", "stub")
+	runWith(cfg2, "", "import", bundle)
+	if out := runWith(cfg2, "", "search", "submarines ocean", "--collection", "notes", "-o", "json"); !strings.Contains(out, "sub/beta.md") {
+		t.Fatalf("imported instance cannot find sub/beta.md: %s", out)
+	}
+
+	// A failed export leaves a pre-existing --out file alone.
+	keep := filepath.Join(dir, "keep.tar.gz")
+	if err := os.WriteFile(keep, []byte("precious"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	failCmd := exec.Command(bin, "export", "--out", keep, "--collection", "nope", "--config", cfg)
+	if err := failCmd.Run(); err == nil {
+		t.Fatal("export of a missing collection succeeded")
+	}
+	if got, err := os.ReadFile(keep); err != nil || string(got) != "precious" {
+		t.Fatalf("pre-existing --out after failed export = %q, %v", got, err)
+	}
+
+	// A bundle whose second file is invalid: the first file's report is shown
+	// and the command fails.
+	var raw bytes.Buffer
+	gz := gzip.NewWriter(&raw)
+	tw := tar.NewWriter(gz)
+	for _, f := range []struct{ name, body string }{
+		{"notes.ndjson", `{"type":"manifest","format":1,"collection":"notes"}` + "\n" +
+			`{"type":"document","path":"fresh.md","content":"# Fresh\n\nA new page.\n"}` + "\n"},
+		{"zzz.ndjson", "not json\n"},
+	} {
+		if err := tw.WriteHeader(&tar.Header{Name: f.name, Mode: 0o600, Size: int64(len(f.body))}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write([]byte(f.body)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := errors.Join(tw.Close(), gz.Close()); err != nil {
+		t.Fatal(err)
+	}
+	bad := filepath.Join(dir, "bad.tar.gz")
+	if err := os.WriteFile(bad, raw.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	impCmd := exec.Command(bin, "import", bad, "--config", cfg2)
+	var impOut bytes.Buffer
+	impCmd.Stdout = &impOut
+	if err := impCmd.Run(); err == nil || !strings.Contains(impOut.String(), "notes: applied 1") {
+		t.Fatalf("import of a bundle with a bad second file: err = %v, output %q; want failure with the first file's report", err, impOut.String())
 	}
 }

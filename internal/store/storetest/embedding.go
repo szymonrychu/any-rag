@@ -2,6 +2,7 @@ package storetest
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"testing"
 
@@ -159,6 +160,43 @@ func RunEmbedding(t *testing.T, open Opener) {
 					t.Fatalf("%s: DocRefs = %v, want %v", name, got, tc.want)
 				}
 			}
+		}
+	})
+
+	t.Run("DocumentContentIsReadGroupAndTenantScoped", func(t *testing.T) {
+		f := vecSetup(t, open)
+		ref := rag.DocRef{Collection: "docs", Path: "a.md"}
+		w := store.DocumentWrite{Ref: ref, ContentHash: "a", OriginInstanceID: "origin", Content: "# A\n\nbody\n", ReadGroups: []string{"r1"}}
+		if _, err := f.s.PutDocument(ctx, f.a, w); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := f.s.DocumentContent(ctx, reader(f.a.TenantID, "r1"), ref); err != nil || got != w.Content {
+			t.Fatalf("reader content = %q, %v; want %q", got, err, w.Content)
+		}
+		for name, p := range map[string]rag.Principal{"other group": reader(f.a.TenantID, "r2"), "other tenant admin": f.b} {
+			if got, err := f.s.DocumentContent(ctx, p, ref); !errors.Is(err, rag.ErrNotFound) {
+				t.Fatalf("%s: content = %q, %v; want ErrNotFound", name, got, err)
+			}
+		}
+		if err := f.s.DeleteDocument(ctx, f.a, ref); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.s.DocumentContent(ctx, f.a, ref); !errors.Is(err, rag.ErrNotFound) {
+			t.Fatalf("tombstone content err = %v, want ErrNotFound", err)
+		}
+	})
+
+	t.Run("ListEmbeddingsReturnsTheTenantsVectorsOfTheHashes", func(t *testing.T) {
+		f := vecSetup(t, open)
+		f.embed(t, f.a, store.Embedding{ChunkHash: "h1", Vector: vec(1)}, store.Embedding{ChunkHash: "h1", Window: 1, Vector: vec(2)},
+			store.Embedding{ChunkHash: "h2", Vector: vec(3)})
+		f.embed(t, f.b, store.Embedding{ChunkHash: "h1", Vector: vec(9)})
+		got, err := f.s.ListEmbeddings(ctx, f.a, "docs", []string{"h1", "nope"})
+		if err != nil || len(got) != 2 {
+			t.Fatalf("ListEmbeddings = %v, %v; want the two windows of h1", got, err)
+		}
+		if got[0].ChunkHash != "h1" || got[0].Window != 0 || got[0].Vector[0] != 1 || got[1].Window != 1 || got[1].Vector[0] != 2 {
+			t.Fatalf("ListEmbeddings = %v, want h1 windows 0 and 1 in order", got)
 		}
 	})
 }

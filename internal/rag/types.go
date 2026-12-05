@@ -14,6 +14,8 @@ var (
 	ErrNotFound       = errors.New("not found")
 	ErrExists         = errors.New("already exists")
 	ErrNotImplemented = errors.New("not implemented yet")
+	// ErrInvalid marks malformed input (a bad sync record, for example).
+	ErrInvalid = errors.New("invalid input")
 )
 
 // Named identifiers keep the many string and integer ids from being mixed up.

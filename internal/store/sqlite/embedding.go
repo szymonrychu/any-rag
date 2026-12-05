@@ -96,3 +96,30 @@ func (s *Store) PendingCollections(ctx context.Context) ([]store.TenantCollectio
 	}
 	return out, rows.Err()
 }
+
+// ListEmbeddings returns the vectors of the chunk hashes in the collection's space.
+func (s *Store) ListEmbeddings(ctx context.Context, p rag.Principal, collection string, hashes []string) ([]store.Embedding, error) {
+	js, err := json.Marshal(hashes)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.ro.QueryContext(ctx, `SELECT e.chunk_hash, e.window, e.vector FROM embeddings e
+		JOIN collections col ON col.tenant_id = e.tenant_id AND col.space_id = e.space_id
+		WHERE e.tenant_id = ? AND col.name = ? AND e.chunk_hash IN (SELECT value FROM json_each(?))
+		ORDER BY e.chunk_hash, e.window`, p.TenantID, collection, string(js))
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []store.Embedding
+	for rows.Next() {
+		var e store.Embedding
+		var blob []byte
+		if err := rows.Scan(&e.ChunkHash, &e.Window, &blob); err != nil {
+			return nil, err
+		}
+		e.Vector = decodeVector(blob)
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}
