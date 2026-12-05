@@ -32,7 +32,7 @@
         },
         "path": {
           "type": "string",
-          "description": "Document path glob; ** matches any depth, zero or more segments, so docs/** also matches docs itself. Case-sensitive."
+          "description": "Document path glob; ** matches any depth, zero or more segments, so docs/** also matches docs itself; **.md is not recursive (only a whole ** segment is) and an empty path segment matches only **. Case-sensitive."
         },
         "read": {
           "items": {

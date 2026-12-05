@@ -394,6 +394,39 @@ func Run(t *testing.T, open Opener) {
 		}
 	})
 
+	t.Run("WildcardGroupHoldersMatchEveryStampedGroup", func(t *testing.T) {
+		f := setup(t, open)
+		f.collection(t, f.a, "docs")
+		if _, err := f.s.PutDocument(ctx, f.a, write(ref, "h1", chunk("c1", 0, "x"))); err != nil { // read r1,r2 write w1
+			t.Fatal(err)
+		}
+		star, other := reader("default", "*"), reader("default", "zz")
+		if _, err := f.s.GetDocument(ctx, star, ref); err != nil {
+			t.Errorf("wildcard GetDocument: %v", err)
+		}
+		if _, err := f.s.GetChunk(ctx, star, "c1"); err != nil {
+			t.Errorf("wildcard GetChunk: %v", err)
+		}
+		if got, _ := f.s.ListChunks(ctx, star, ref); len(got) != 1 {
+			t.Errorf("wildcard ListChunks = %+v", got)
+		}
+		if got, _ := f.s.Changes(ctx, star, "docs", 0, 0); len(got) != 1 {
+			t.Errorf("wildcard Changes = %+v", got)
+		}
+		if _, err := f.s.GetDocument(ctx, reader("other", "*"), ref); !errors.Is(err, store.ErrNotFound) {
+			t.Errorf("wildcard in another tenant: %v", err)
+		}
+		if _, err := f.s.PutDocument(ctx, star, write(ref, "h2")); err != nil {
+			t.Errorf("wildcard overwrite: %v", err)
+		}
+		if _, err := f.s.GetDocument(ctx, other, ref); !errors.Is(err, store.ErrNotFound) {
+			t.Errorf("non-wildcard reads another group: %v", err)
+		}
+		if err := f.s.DeleteDocument(ctx, star, ref); err != nil {
+			t.Errorf("wildcard delete: %v", err)
+		}
+	})
+
 	t.Run("WritesNeedAStampedWriteGroup", func(t *testing.T) {
 		f := setup(t, open)
 		f.collection(t, f.a, "docs")

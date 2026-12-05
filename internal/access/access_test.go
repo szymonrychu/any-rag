@@ -78,6 +78,8 @@ func TestAuthorizeWrite(t *testing.T) {
 		{"reader only", []string{"all"}, in, true},
 		{"no rule matches", []string{"ed"}, out, true},
 		{"admin without rule", []string{"root"}, out, false},
+		{"wildcard holder matches any write group", []string{"*"}, in, false},
+		{"wildcard holder still needs a matching rule", []string{"*"}, out, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -114,5 +116,13 @@ func TestHashTreatsOmittedAndEmptyGroupsAlike(t *testing.T) {
 func TestNewRejectsBadGlob(t *testing.T) {
 	if _, err := New(config.Access{Rules: []config.AccessRule{{Collection: "[", Path: "**"}}}); err == nil {
 		t.Error("bad collection glob accepted")
+	}
+}
+
+func TestDefaultLocalPrincipalCanWriteWhatRulesStamp(t *testing.T) {
+	r := rules(t, nil, config.AccessRule{Collection: "*", Path: "**", Read: []string{"team"}, Write: []string{"team"}})
+	p := r.Resolve(rag.Principal{TenantID: "default", Groups: config.Default().Local.Principal.Groups})
+	if _, err := r.AuthorizeWrite(p, rag.DocRef{Collection: "d", Path: "a.md"}); err != nil {
+		t.Errorf("default local principal denied: %v", err)
 	}
 }

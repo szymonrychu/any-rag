@@ -76,7 +76,7 @@ func (r *Rules) AuthorizeWrite(p rag.Principal, ref rag.DocRef) (Stamp, error) {
 	if p.Admin {
 		return s, nil
 	}
-	if !ok || !slices.ContainsFunc(p.Groups, func(g string) bool { return slices.Contains(s.Write, g) }) {
+	if !ok || (!p.Wildcard() && !slices.ContainsFunc(p.Groups, func(g string) bool { return slices.Contains(s.Write, g) })) {
 		return Stamp{}, fmt.Errorf("write %s/%s: %w", ref.Collection, ref.Path, rag.ErrForbidden)
 	}
 	return s, nil

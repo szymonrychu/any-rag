@@ -2,6 +2,7 @@ package rag
 
 import (
 	"errors"
+	"slices"
 	"time"
 )
 
@@ -32,6 +33,14 @@ type Principal struct {
 	Groups   []string `json:"groups"`
 	Admin    bool     `json:"admin"`
 }
+
+// WildcardGroup is the group that matches every rule group (the default local
+// principal holds it). It is not a stamp: a document stamped "*" is read by
+// nobody who lacks "*".
+const WildcardGroup = "*"
+
+// Wildcard reports whether p holds the wildcard group.
+func (p Principal) Wildcard() bool { return slices.Contains(p.Groups, WildcardGroup) }
 
 // CollectionSpec is the input to create a collection.
 type CollectionSpec struct {
