@@ -3,6 +3,7 @@ package mcpserver_test
 import (
 	"io"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -13,9 +14,13 @@ import (
 
 // chunkReader returns each chunk from its own Read call, then blocks on the
 // release channel (so the test controls when EOF arrives) and returns EOF.
+// drained is closed when Read is called with no chunks left: the transport has
+// then finished processing every earlier chunk, so all requests are registered.
 type chunkReader struct {
-	chunks []string
-	eof    chan struct{}
+	chunks  []string
+	eof     chan struct{}
+	drained chan struct{}
+	once    sync.Once
 }
 
 func (r *chunkReader) Read(b []byte) (int, error) {
@@ -28,6 +33,7 @@ func (r *chunkReader) Read(b []byte) (int, error) {
 		}
 		return n, nil
 	}
+	r.once.Do(func() { close(r.drained) })
 	<-r.eof
 	return 0, io.EOF
 }
@@ -54,7 +60,7 @@ func TestStdioTransportHoldsEOFWhilePending(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			in := &chunkReader{chunks: c.in, eof: make(chan struct{})}
+			in := &chunkReader{chunks: c.in, eof: make(chan struct{}), drained: make(chan struct{})}
 			var sink strings.Builder
 			tr := mcpserver.StdioTransport(in, &sink)
 			conn, err := tr.Connect(t.Context())
@@ -73,7 +79,11 @@ func TestStdioTransportHoldsEOFWhilePending(t *testing.T) {
 					}
 				}
 			}()
-			time.Sleep(100 * time.Millisecond)
+			select {
+			case <-in.drained:
+			case <-time.After(5 * time.Second):
+				t.Fatal("transport did not consume the input")
+			}
 			if c.out != "" {
 				msg, err := jsonrpc.DecodeMessage([]byte(c.out))
 				if err != nil {
@@ -84,12 +94,18 @@ func TestStdioTransportHoldsEOFWhilePending(t *testing.T) {
 				}
 			}
 			close(in.eof)
+			// A negative assertion needs only a short bound; a release must be
+			// given generous time under load.
+			wait := 5 * time.Second
+			if !c.wantEOF {
+				wait = 100 * time.Millisecond
+			}
 			select {
 			case <-done:
 				if !c.wantEOF {
 					t.Fatal("EOF reached while a request was still pending")
 				}
-			case <-time.After(500 * time.Millisecond):
+			case <-time.After(wait):
 				if c.wantEOF {
 					t.Fatal("EOF still held back, want it released")
 				}
