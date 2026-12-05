@@ -114,7 +114,8 @@ type Principal struct {
 
 // Remote points the CLI at a remote instance when URL is set.
 type Remote struct {
-	URL string `koanf:"url" yaml:"url"` // Base URL of a remote any-rag instance; when set, commands run against it.
+	URL   string `koanf:"url" yaml:"url"`     // Base URL of a remote any-rag instance; when set, commands run against it.
+	Token string `koanf:"token" yaml:"token"` // Bearer token sent to the remote; normally set through ANY_RAG_REMOTE__TOKEN.
 }
 
 // Has reports whether the server runs role r.
@@ -198,6 +199,9 @@ func (c Config) Redacted() Redacted {
 	}
 	out.Database.URL = redactURL(c.Database.URL)
 	out.Remote.URL = redactURL(c.Remote.URL)
+	if out.Remote.Token != "" {
+		out.Remote.Token = redacted
+	}
 	return Redacted{cfg: out}
 }
 

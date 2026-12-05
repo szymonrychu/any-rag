@@ -2,11 +2,13 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"net"
 
 	"github.com/spf13/cobra"
 
+	"github.com/szymonrychu/any-rag/internal/client"
 	"github.com/szymonrychu/any-rag/internal/config"
 	"github.com/szymonrychu/any-rag/internal/engine"
 	"github.com/szymonrychu/any-rag/internal/models"
@@ -55,10 +57,12 @@ type rootDeps struct {
 	modelManager func(cacheDir string) *models.Manager
 	engineOpts   []engine.Option
 	onListen     func(net.Addr)
-	// remote opens the service of a configured remote.url; nil until the
-	// remote client lands (M19).
+	// remote opens the service of a configured remote.url (client.Open unless a test injects one).
 	remote func(cfg *config.Config) (rag.Service, rag.Principal, error)
 }
+
+// depsKey carries the root dependencies to every command through its context.
+type depsKey struct{}
 
 // WithRemote sets how a configured remote.url becomes a rag.Service (tests inject one).
 func WithRemote(f func(cfg *config.Config) (rag.Service, rag.Principal, error)) RootOption {
@@ -83,7 +87,7 @@ func WithModelManager(f func(cacheDir string) *models.Manager) RootOption {
 
 // NewRootCmd builds the any-rag root command.
 func NewRootCmd(opts ...RootOption) *cobra.Command {
-	deps := &rootDeps{modelManager: func(dir string) *models.Manager { return models.NewManager(dir) }}
+	deps := &rootDeps{modelManager: func(dir string) *models.Manager { return models.NewManager(dir) }, remote: client.Open}
 	for _, o := range opts {
 		o(deps)
 	}
@@ -92,6 +96,9 @@ func NewRootCmd(opts ...RootOption) *cobra.Command {
 		Short:         "RAG service, CLI and MCP server in a single binary",
 		SilenceUsage:  true,
 		SilenceErrors: true,
+	}
+	root.PersistentPreRun = func(cmd *cobra.Command, _ []string) {
+		cmd.SetContext(context.WithValue(cmd.Context(), depsKey{}, deps))
 	}
 	root.SetFlagErrorFunc(func(_ *cobra.Command, err error) error { return &UsageError{Err: err} })
 	addConfigFlags(root)

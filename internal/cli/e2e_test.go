@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -16,6 +17,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // embedStub is an OpenAI-compatible embeddings server: a bag of words over 8
@@ -54,7 +56,13 @@ func embedStub(t *testing.T) string {
 
 // TestE2ELocalCLI drives the built binary: create, ingest (file, glob, dir,
 // stdin), search, get, delete, jobs. It runs on every CI OS.
-func TestE2ELocalCLI(t *testing.T) {
+func TestE2ELocalCLI(t *testing.T) { e2eScenario(t, false) }
+
+// TestE2ERemoteCLI runs the same scenario unchanged, but every command is
+// pointed at a `serve` process through remote.url.
+func TestE2ERemoteCLI(t *testing.T) { e2eScenario(t, true) }
+
+func e2eScenario(t *testing.T, remote bool) {
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "any-rag")
 	if runtime.GOOS == "windows" {
@@ -76,6 +84,9 @@ func TestE2ELocalCLI(t *testing.T) {
 		return path
 	}
 	cfg := writeCfg("c.yaml", "a.db")
+	if remote {
+		cfg = startRemote(t, bin, cfg, dir)
+	}
 	docs := filepath.Join(dir, "docs")
 	if err := os.MkdirAll(filepath.Join(docs, "sub"), 0o750); err != nil {
 		t.Fatal(err)
@@ -239,4 +250,39 @@ func TestE2ELocalCLI(t *testing.T) {
 	if err := impCmd.Run(); err == nil || !strings.Contains(impOut.String(), "notes: applied 1") {
 		t.Fatalf("import of a bundle with a bad second file: err = %v, output %q; want failure with the first file's report", err, impOut.String())
 	}
+}
+
+// startRemote runs `serve` on cfg and returns a config file whose remote.url
+// points at it.
+func startRemote(t *testing.T, bin, serverCfg, dir string) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := ln.Addr().String()
+	_ = ln.Close()
+	srv := exec.Command(bin, "serve", "--listen", addr, "--config", serverCfg)
+	var logs bytes.Buffer
+	srv.Stdout, srv.Stderr = &logs, &logs
+	if err := srv.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = srv.Process.Kill(); _ = srv.Wait() })
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		if resp, err := http.Get("http://" + addr + "/readyz"); err == nil {
+			_ = resp.Body.Close()
+			if resp.StatusCode == http.StatusOK {
+				break
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("serve never became ready: %s", logs.String())
+		}
+	}
+	path := filepath.Join(dir, "remote.yaml")
+	if err := os.WriteFile(path, []byte("remote:\n  url: http://"+addr+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
 }

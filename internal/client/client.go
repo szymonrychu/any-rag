@@ -1,0 +1,430 @@
+// Package client implements rag.Service by calling a remote any-rag instance
+// over its /api/v1 HTTP API. The principal passed to every method is ignored:
+// the remote derives the real one from the bearer token, so the client never
+// decides authorization or picks a tenant.
+package client
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"mime/multipart"
+	"net"
+	"net/http"
+	"net/textproto"
+	"net/url"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/szymonrychu/any-rag/internal/config"
+	"github.com/szymonrychu/any-rag/internal/rag"
+	"github.com/szymonrychu/any-rag/internal/sync"
+)
+
+const (
+	apiPrefix = "/api/v1"
+	// DefaultPollInterval is how often ingest --wait re-reads its jobs.
+	DefaultPollInterval = 250 * time.Millisecond
+	// maxJSON bounds one JSON response body.
+	maxJSON = 64 << 20
+)
+
+// Service is a rag.Service backed by a remote instance.
+type Service struct {
+	base  string // base URL without a trailing slash
+	token string
+	hc    *http.Client
+	poll  time.Duration
+}
+
+// Option customises New.
+type Option func(*Service)
+
+// WithHTTPClient replaces the HTTP client (tests, custom transports).
+func WithHTTPClient(hc *http.Client) Option { return func(s *Service) { s.hc = hc } }
+
+// WithPollInterval sets how often a waiting ingest re-reads its jobs.
+func WithPollInterval(d time.Duration) Option { return func(s *Service) { s.poll = d } }
+
+// New builds a client for the instance at rawURL. A non-empty token is sent
+// as a bearer token; it is refused over cleartext http to a non-loopback host.
+// Errors wrap config.ErrInvalid.
+func New(rawURL, token string, opts ...Option) (*Service, error) {
+	u, err := url.Parse(rawURL)
+	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+		return nil, fmt.Errorf("remote.url: want an http(s) URL with a host: %w", config.ErrInvalid)
+	}
+	if u.User != nil {
+		return nil, fmt.Errorf("remote.url: userinfo is not allowed, use remote.token: %w", config.ErrInvalid)
+	}
+	if token != "" && u.Scheme == "http" && !loopback(u.Hostname()) {
+		return nil, fmt.Errorf("remote.token: refusing to send a token over cleartext http to %s, use https: %w", u.Hostname(), config.ErrInvalid)
+	}
+	s := &Service{base: strings.TrimSuffix(u.String(), "/"), token: token, hc: defaultHTTPClient(), poll: DefaultPollInterval}
+	for _, o := range opts {
+		o(s)
+	}
+	// Never follow redirects: Go keeps Authorization on same-host redirects, so
+	// an https remote redirecting to http would leak the token.
+	hc := *s.hc
+	hc.CheckRedirect = func(req *http.Request, _ []*http.Request) error {
+		return fmt.Errorf("remote redirected to %s: redirects are refused", req.URL.Redacted())
+	}
+	s.hc = &hc
+	return s, nil
+}
+
+// connectTimeout bounds dialing and the TLS handshake. No overall
+// Client.Timeout is set: Changes and Ingest stream.
+const connectTimeout = 30 * time.Second
+
+// headerTimeout bounds the wait for response headers. It is longer than
+// connectTimeout because the server embeds a search query and applies large
+// bundles before it answers.
+const headerTimeout = 5 * time.Minute
+
+func defaultHTTPClient() *http.Client {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.DialContext = (&net.Dialer{Timeout: connectTimeout, KeepAlive: 30 * time.Second}).DialContext
+	t.TLSHandshakeTimeout = connectTimeout
+	t.ResponseHeaderTimeout = headerTimeout
+	return &http.Client{Transport: t}
+}
+
+// Open is how the CLI turns a configured remote.url into a service. The
+// returned principal is zero: the remote knows who the caller is.
+func Open(cfg *config.Config) (rag.Service, rag.Principal, error) {
+	s, err := New(cfg.Remote.URL, cfg.Remote.Token)
+	if err != nil {
+		return nil, rag.Principal{}, err
+	}
+	return s, rag.Principal{}, nil
+}
+
+func loopback(host string) bool {
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+// escape escapes a slash-separated path segment by segment.
+func escape(p string) string {
+	parts := strings.Split(p, "/")
+	for i, s := range parts {
+		parts[i] = url.PathEscape(s)
+	}
+	return strings.Join(parts, "/")
+}
+
+// request sends one call and returns the open response of a 2xx answer; any
+// other status is mapped to a service error and the body closed.
+func (s *Service) request(ctx context.Context, method, path string, q url.Values, body io.Reader, ctype string) (*http.Response, error) {
+	u := s.base + apiPrefix + path
+	if len(q) > 0 {
+		u += "?" + q.Encode()
+	}
+	req, err := http.NewRequestWithContext(ctx, method, u, body)
+	if err != nil {
+		return nil, err
+	}
+	if ctype != "" {
+		req.Header.Set("Content-Type", ctype)
+	}
+	if s.token != "" {
+		req.Header.Set("Authorization", "Bearer "+s.token)
+	}
+	resp, err := s.hc.Do(req)
+	if err != nil {
+		// url.Error carries the URL only, never headers.
+		return nil, err
+	}
+	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		return resp, nil
+	}
+	defer func() { _ = resp.Body.Close() }()
+	var e struct {
+		Error string `json:"error"`
+	}
+	_ = json.NewDecoder(io.LimitReader(resp.Body, 1<<16)).Decode(&e)
+	return nil, statusErr(resp.StatusCode, e.Error)
+}
+
+func statusErr(code int, msg string) error {
+	if msg == "" {
+		msg = http.StatusText(code)
+	}
+	switch code {
+	case http.StatusUnauthorized:
+		return rag.Unauthenticated{Reason: "the remote rejected the credentials (set remote.token or ANY_RAG_REMOTE__TOKEN)"}
+	case http.StatusForbidden:
+		return fmt.Errorf("%w: %s", rag.ErrForbidden, msg)
+	case http.StatusNotFound:
+		return fmt.Errorf("%w: %s", rag.ErrNotFound, msg)
+	case http.StatusConflict:
+		return fmt.Errorf("%w: %s", rag.ErrExists, msg)
+	case http.StatusBadRequest:
+		return fmt.Errorf("%w: %s", rag.ErrInvalid, msg)
+	case http.StatusNotImplemented:
+		return fmt.Errorf("%w: %s", rag.ErrNotImplemented, msg)
+	}
+	return fmt.Errorf("remote returned %d: %s", code, msg)
+}
+
+// call sends a JSON (or empty) request and decodes a JSON answer into out
+// (nil for none).
+func (s *Service) call(ctx context.Context, method, path string, q url.Values, in, out any) error {
+	var body io.Reader
+	ctype := ""
+	if in != nil {
+		b, err := json.Marshal(in)
+		if err != nil {
+			return err
+		}
+		body, ctype = bytes.NewReader(b), "application/json"
+	}
+	resp, err := s.request(ctx, method, path, q, body, ctype)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if out == nil {
+		return nil
+	}
+	return json.NewDecoder(io.LimitReader(resp.Body, maxJSON)).Decode(out)
+}
+
+// ListCollections implements rag.Service.
+func (s *Service) ListCollections(ctx context.Context, _ rag.Principal) (out []rag.Collection, err error) {
+	return out, s.call(ctx, http.MethodGet, "/collections", nil, nil, &out)
+}
+
+// CreateCollection implements rag.Service.
+func (s *Service) CreateCollection(ctx context.Context, _ rag.Principal, spec rag.CollectionSpec) (c rag.Collection, err error) {
+	return c, s.call(ctx, http.MethodPost, "/collections", nil, spec, &c)
+}
+
+// DeleteCollection implements rag.Service.
+func (s *Service) DeleteCollection(ctx context.Context, _ rag.Principal, name string) error {
+	return s.call(ctx, http.MethodDelete, "/collections/"+url.PathEscape(name), nil, nil, nil)
+}
+
+func docPath(ref rag.DocRef) string {
+	return "/collections/" + url.PathEscape(ref.Collection) + "/documents/" + escape(ref.Path)
+}
+
+// GetDocument implements rag.Service.
+func (s *Service) GetDocument(ctx context.Context, _ rag.Principal, ref rag.DocRef) (d rag.Document, err error) {
+	return d, s.call(ctx, http.MethodGet, docPath(ref), nil, nil, &d)
+}
+
+// DeleteDocument implements rag.Service.
+func (s *Service) DeleteDocument(ctx context.Context, _ rag.Principal, ref rag.DocRef) error {
+	return s.call(ctx, http.MethodDelete, docPath(ref), nil, nil, nil)
+}
+
+// GetChunk implements rag.Service.
+func (s *Service) GetChunk(ctx context.Context, _ rag.Principal, id rag.ChunkID) (c rag.Chunk, err error) {
+	return c, s.call(ctx, http.MethodGet, "/chunks/"+url.PathEscape(string(id)), nil, nil, &c)
+}
+
+// Search implements rag.Service.
+func (s *Service) Search(ctx context.Context, _ rag.Principal, req rag.SearchRequest) (out []rag.SearchHit, err error) {
+	return out, s.call(ctx, http.MethodPost, "/search", nil, req, &out)
+}
+
+// Job implements rag.Service.
+func (s *Service) Job(ctx context.Context, _ rag.Principal, id rag.JobID) (j rag.Job, err error) {
+	return j, s.call(ctx, http.MethodGet, "/jobs/"+url.PathEscape(string(id)), nil, nil, &j)
+}
+
+// ListJobs implements rag.Service.
+func (s *Service) ListJobs(ctx context.Context, _ rag.Principal, f rag.JobFilter) (out []rag.Job, err error) {
+	q := url.Values{}
+	if f.Status != "" {
+		q.Set("status", string(f.Status))
+	}
+	if f.Kind != "" {
+		q.Set("kind", string(f.Kind))
+	}
+	if f.Limit > 0 {
+		q.Set("limit", strconv.Itoa(f.Limit))
+	}
+	return out, s.call(ctx, http.MethodGet, "/jobs", q, nil, &out)
+}
+
+// Whoami implements rag.Service: the remote's view of the token's principal.
+func (s *Service) Whoami(ctx context.Context, _ rag.Principal) (p rag.Principal, err error) {
+	return p, s.call(ctx, http.MethodGet, "/whoami", nil, nil, &p)
+}
+
+// Ready implements rag.Service by asking the remote's readiness probe.
+func (s *Service) Ready(ctx context.Context) error {
+	// No Authorization header: /readyz is an unauthenticated route (always).
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.base+"/readyz", nil)
+	if err != nil {
+		return err
+	}
+	resp, err := s.hc.Do(req)
+	if err != nil {
+		return err
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("remote not ready: %d", resp.StatusCode)
+	}
+	return nil
+}
+
+// Ingest uploads the files as one multipart request. With req.Wait it then
+// polls every returned job until it is done; a failed or dead job is an error.
+func (s *Service) Ingest(ctx context.Context, p rag.Principal, req rag.IngestRequest) (res rag.IngestResult, err error) {
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	for _, f := range req.Files {
+		h := textproto.MIMEHeader{}
+		h.Set("Content-Disposition", fmt.Sprintf(`form-data; name="file"; filename="%s"`, strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(f.Path)))
+		h.Set("Content-Type", "text/markdown")
+		w, err := mw.CreatePart(h)
+		if err != nil {
+			return res, err
+		}
+		if _, err := w.Write(f.Content); err != nil {
+			return res, err
+		}
+	}
+	if err := mw.Close(); err != nil {
+		return res, err
+	}
+	resp, err := s.request(ctx, http.MethodPost, "/collections/"+url.PathEscape(req.Collection)+"/documents", nil, &buf, mw.FormDataContentType())
+	if err != nil {
+		return res, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if err := json.NewDecoder(io.LimitReader(resp.Body, maxJSON)).Decode(&res); err != nil {
+		return res, err
+	}
+	if req.Wait {
+		for _, id := range res.JobIDs {
+			if err := s.waitJob(ctx, p, id); err != nil {
+				return res, err
+			}
+		}
+	}
+	return res, nil
+}
+
+func (s *Service) waitJob(ctx context.Context, p rag.Principal, id rag.JobID) error {
+	for {
+		j, err := s.Job(ctx, p, id)
+		if err != nil {
+			return err
+		}
+		switch j.Status {
+		case rag.JobDone:
+			return nil
+		case rag.JobFailed, rag.JobDead:
+			return fmt.Errorf("job %s %s: %s", id, j.Status, j.LastError)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(s.poll):
+		}
+	}
+}
+
+// Changes implements rag.Service: the remote's NDJSON feed, streamed.
+func (s *Service) Changes(ctx context.Context, _ rag.Principal, req rag.ChangesRequest) (io.ReadCloser, error) {
+	q := url.Values{"collection": {req.Collection}, "after": {strconv.FormatInt(req.After, 10)}}
+	if req.Limit > 0 {
+		q.Set("limit", strconv.Itoa(req.Limit))
+	}
+	resp, err := s.request(ctx, http.MethodGet, "/sync/changes", q, nil, "")
+	if err != nil {
+		return nil, err
+	}
+	return resp.Body, nil
+}
+
+// Apply implements rag.Service: the records are streamed to the remote, which
+// queues embedding itself (opt.Wait has no effect remotely).
+func (s *Service) Apply(ctx context.Context, _ rag.Principal, recs io.ReadCloser, opt rag.ApplyOptions) (rep rag.ApplyReport, err error) {
+	defer func() { err = errors.Join(err, recs.Close()) }()
+	q := url.Values{"collection": {opt.Collection}}
+	if opt.DryRun {
+		q.Set("dry_run", "true")
+	}
+	resp, err := s.request(ctx, http.MethodPost, "/sync/apply", q, recs, "application/x-ndjson")
+	if err != nil {
+		return rep, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	return rep, json.NewDecoder(io.LimitReader(resp.Body, maxJSON)).Decode(&rep)
+}
+
+// ExportBundle writes the remote change feeds of the named collections (all
+// readable when none is named) as one .tar.gz bundle.
+func (s *Service) ExportBundle(ctx context.Context, p rag.Principal, w io.Writer, names []string) ([]string, error) {
+	if len(names) == 0 {
+		cols, err := s.ListCollections(ctx, p)
+		if err != nil {
+			return nil, err
+		}
+		for _, c := range cols {
+			names = append(names, c.Name)
+		}
+	}
+	bw := sync.NewBundleWriter(w)
+	for _, name := range names {
+		if err := s.addCollection(ctx, p, bw, name); err != nil {
+			return nil, err
+		}
+	}
+	if err := bw.Close(); err != nil {
+		return nil, err
+	}
+	return names, nil
+}
+
+// addCollection spools one feed to a temp file (tar needs the entry size
+// first), so memory stays bounded by one collection at a time on disk.
+func (s *Service) addCollection(ctx context.Context, p rag.Principal, bw *sync.BundleWriter, name string) (err error) {
+	rc, err := s.Changes(ctx, p, rag.ChangesRequest{Collection: name})
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, rc.Close()) }()
+	f, err := os.CreateTemp("", "any-rag-feed-*")
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, f.Close(), os.Remove(f.Name())) }()
+	size, err := io.Copy(f, rc)
+	if err != nil {
+		return err
+	}
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return err
+	}
+	return bw.Add(name, size, f)
+}
+
+// ImportBundle applies each file of a bundle on the remote.
+func (s *Service) ImportBundle(ctx context.Context, p rag.Principal, r io.Reader, opt rag.ApplyOptions) (map[string]rag.ApplyReport, error) {
+	reports := map[string]rag.ApplyReport{}
+	err := sync.ReadBundle(r, func(name string, recs io.Reader) error {
+		rep, err := s.Apply(ctx, p, io.NopCloser(recs), opt)
+		reports[name] = rep
+		return err
+	})
+	return reports, err
+}
+
+var _ rag.Service = (*Service)(nil)
