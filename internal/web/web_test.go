@@ -111,7 +111,7 @@ func csrfOf(t *testing.T, c *http.Client, base string) string {
 }
 
 func TestUIRequiresTheSameAuthenticatorAsTheAPI(t *testing.T) {
-	deny := func(*http.Request) (rag.Principal, error) { return rag.Principal{}, api.ErrUnauthenticated }
+	deny := func(*http.Request) (rag.Principal, error) { return rag.Principal{}, rag.ErrUnauthenticated }
 	base, c := start(t, &fakeService{}, deny, 0)
 	for _, p := range []string{"/collections", "/collections/docs", "/search?q=x", "/documents/docs/dir/a%20b.md", "/jobs", "/jobs/j1", "/api/v1/collections"} {
 		if resp, _ := get(t, c, base+p); resp.StatusCode != http.StatusUnauthorized {
@@ -297,7 +297,7 @@ func TestPrincipalWithoutReadGroupSeesNoContent(t *testing.T) {
 
 func TestUnauthenticatedUploadIsRejected(t *testing.T) {
 	svc := &fakeService{}
-	deny := func(*http.Request) (rag.Principal, error) { return rag.Principal{}, api.ErrUnauthenticated }
+	deny := func(*http.Request) (rag.Principal, error) { return rag.Principal{}, rag.ErrUnauthenticated }
 	base, c := start(t, svc, deny, 0)
 	if resp := upload(t, c, base, "any", "# x\n"); resp.StatusCode != http.StatusUnauthorized || len(svc.ingested) != 0 {
 		t.Fatalf("unauthenticated upload = %d, ingested %d, want 401 and none", resp.StatusCode, len(svc.ingested))

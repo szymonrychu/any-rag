@@ -55,7 +55,7 @@ func runServe(ctx context.Context, cmd *cobra.Command, cfg *config.Config, deps 
 	}
 	defer func() { err = errors.Join(err, e.Close()) }()
 	o := api.Options{Log: log}
-	var authn api.Authenticator = api.Local(e.LocalPrincipal())
+	authn := api.Local(e.LocalPrincipal())
 	if iss := cfg.Auth.OIDC.Issuer; iss != "" && (cfg.Server.Has(config.RoleAPI) || cfg.Server.Has(config.RoleUI)) {
 		v, err := auth.New(ctx, cfg.Auth, cfg.Tenancy, e.Resolve)
 		if err != nil {
@@ -68,7 +68,7 @@ func runServe(ctx context.Context, cmd *cobra.Command, cfg *config.Config, deps 
 		o.Service, o.Auth = e, authn
 	}
 	if cfg.Server.Has(config.RoleUI) {
-		o.UI = web.New(web.Options{Service: e, Auth: authn, Log: log})
+		o.UI = web.New(web.Options{Service: e, Auth: authn, Resource: o.Resource, Log: log})
 	}
 	ln, err := net.Listen("tcp", cfg.Server.Listen)
 	if err != nil {

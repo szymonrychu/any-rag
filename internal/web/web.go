@@ -44,6 +44,9 @@ type Options struct {
 	Service rag.Service
 	// Auth is the same Authenticator the JSON API uses; every page needs it.
 	Auth api.Authenticator
+	// Resource, when set (token authentication), is named in the
+	// WWW-Authenticate header of every 401, as the API does.
+	Resource *api.ProtectedResource
 	// MaxUpload bounds one upload request body (api.DefaultMaxUpload when zero).
 	MaxUpload int64
 	Log       *slog.Logger
@@ -170,7 +173,7 @@ func (h *handler) fail(w http.ResponseWriter, r *http.Request, err error) {
 	var code int
 	var msg string
 	switch {
-	case errors.Is(err, api.ErrUnauthenticated):
+	case errors.Is(err, rag.ErrUnauthenticated):
 		code, msg = http.StatusUnauthorized, "unauthenticated"
 	case errors.Is(err, errCSRF):
 		code, msg = http.StatusForbidden, "request rejected: missing or wrong CSRF token"
@@ -188,6 +191,9 @@ func (h *handler) fail(w http.ResponseWriter, r *http.Request, err error) {
 		code, msg = http.StatusNotImplemented, "not implemented"
 	default:
 		code, msg = http.StatusInternalServerError, "internal error"
+	}
+	if code == http.StatusUnauthorized && h.o.Resource != nil {
+		w.Header().Set("WWW-Authenticate", `Bearer resource_metadata="`+h.o.Resource.MetadataURL()+`"`)
 	}
 	if code == http.StatusInternalServerError {
 		h.o.Log.Error("ui request failed", "error", err)
