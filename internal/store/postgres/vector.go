@@ -18,17 +18,23 @@ const maxHNSWDims = 4000
 
 // ensureIndex creates the space's partial HNSW index on the untyped halfvec
 // column (cast to the space's dimensions, cosine distance). The advisory lock
-// serialises the DDL between replicas registering spaces at once.
+// serialises the DDL between replicas registering spaces at once; an existing
+// index is detected first because CREATE INDEX locks the table even when it
+// then skips.
 func ensureIndex(ctx context.Context, tx *sql.Tx, space rag.SpaceID, dims int) error {
 	if dims > maxHNSWDims {
 		return nil
 	}
+	name := fmt.Sprintf("embeddings_hnsw_%d", space)
 	if _, err := tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(hashtext('any-rag embeddings hnsw'))"); err != nil {
 		return err
 	}
+	var exists bool
+	if err := tx.QueryRowContext(ctx, "SELECT to_regclass($1) IS NOT NULL", name).Scan(&exists); err != nil || exists {
+		return err
+	}
 	_, err := tx.ExecContext(ctx, fmt.Sprintf(
-		"CREATE INDEX IF NOT EXISTS embeddings_hnsw_%d ON embeddings USING hnsw ((vector::halfvec(%d)) halfvec_cosine_ops) WHERE space_id = %d",
-		space, dims, space))
+		"CREATE INDEX %s ON embeddings USING hnsw ((vector::halfvec(%d)) halfvec_cosine_ops) WHERE space_id = %d", name, dims, space))
 	return err
 }
 
