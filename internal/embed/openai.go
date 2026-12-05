@@ -84,7 +84,7 @@ func NewOpenAI(c config.Embedder, opts ...OpenAIOption) (Embedder, error) {
 		client:      &http.Client{Timeout: 2 * time.Minute},
 		sleep:       sleepCtx,
 		space: Space{
-			Provider: "openai", Model: c.Model, Revision: c.Revision, ExtraHash: extraHash, Dims: c.Dimensions, Normalised: c.Normalise,
+			Provider: config.EmbedderKindOpenAI, Model: c.Model, Revision: c.Revision, ExtraHash: extraHash, Dims: c.Dimensions, Normalised: c.Normalise,
 			DocPrefix: c.DocPrefix, QueryPrefix: c.QueryPrefix,
 		},
 	}
@@ -289,11 +289,21 @@ func (o *openAI) post(ctx context.Context, payload []byte, n int) (vecs [][]floa
 }
 
 // transientTransport reports whether a client.Do error is worth retrying:
-// timeouts, refused or reset connections and truncated responses are; DNS
-// failures, bad schemes and other configuration errors are not.
+// timeouts, failed dials (refused, unreachable), reset connections and
+// truncated responses are; DNS failures, bad schemes and other configuration
+// errors are not. Dial failures are matched by shape, not errno, because a
+// refused dial is WSAECONNREFUSED on Windows.
 func transientTransport(err error) bool {
+	var dns *net.DNSError
+	if errors.As(err, &dns) {
+		return false
+	}
 	var ne net.Error
 	if errors.As(err, &ne) && ne.Timeout() {
+		return true
+	}
+	var op *net.OpError
+	if errors.As(err, &op) && op.Op == "dial" {
 		return true
 	}
 	return errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.ECONNRESET) ||

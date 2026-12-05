@@ -262,3 +262,9 @@ func (r Redacted) String() string {
 	}
 	return string(b)
 }
+
+// Embedder kinds accepted in embedders.<name>.kind.
+const (
+	EmbedderKindOpenAI = "openai"
+	EmbedderKindLocal  = "local"
+)

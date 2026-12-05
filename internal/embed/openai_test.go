@@ -3,13 +3,17 @@ package embed_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
 	"math"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -377,13 +381,57 @@ func TestOpenAIDispatchStopsWhenContextCancelledWhileWaitingForSlot(t *testing.T
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
 	start := time.Now()
-	if _, err := e.EmbedDocuments(ctx, texts(20)); err == nil {
-		t.Fatal("want error")
+	_, err := e.EmbedDocuments(ctx, texts(20))
+	if !errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context deadline or cancellation", err)
 	}
 	if time.Since(start) > time.Second {
 		t.Fatalf("took %v, dispatch did not stop", time.Since(start))
 	}
 	if s.calls.Load() > 2 {
 		t.Fatalf("calls = %d, want dispatch to stop", s.calls.Load())
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+type timeoutErr struct{}
+
+func (timeoutErr) Error() string   { return "timeout" }
+func (timeoutErr) Timeout() bool   { return true }
+func (timeoutErr) Temporary() bool { return true }
+
+func TestOpenAITransportErrorClassification(t *testing.T) {
+	cases := []struct {
+		name  string
+		err   error
+		retry bool
+	}{
+		{"timeout", timeoutErr{}, true},
+		{"reset", &net.OpError{Op: "read", Err: syscall.ECONNRESET}, true},
+		{"epipe", &net.OpError{Op: "write", Err: syscall.EPIPE}, true},
+		{"unexpected eof", io.ErrUnexpectedEOF, true},
+		{"dial", &net.OpError{Op: "dial", Err: errors.New("connection refused")}, true},
+		{"dns", &net.OpError{Op: "dial", Err: &net.DNSError{Err: "no such host", Name: "example.com", IsNotFound: true}}, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var sleeps int
+			hc := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) { return nil, tc.err })}
+			e, err := embed.NewOpenAI(config.Embedder{Kind: "openai", BaseURL: "http://example.com", Model: "m", Dimensions: 2},
+				embed.WithHTTPClient(hc),
+				embed.WithSleep(func(context.Context, time.Duration) error { sleeps++; return nil }))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := e.EmbedDocuments(context.Background(), texts(1)); err == nil {
+				t.Fatal("want error")
+			}
+			if got := sleeps > 0; got != tc.retry {
+				t.Fatalf("retried = %v (sleeps %d), want %v", got, sleeps, tc.retry)
+			}
+		})
 	}
 }

@@ -99,9 +99,9 @@ func NewRegistry(cfgs map[string]config.Embedder, opts ...RegistryOption) (*Regi
 		var e Embedder
 		var err error
 		switch c.Kind {
-		case "openai":
+		case config.EmbedderKindOpenAI:
 			e, err = NewOpenAI(c, o.http...)
-		case "local":
+		case config.EmbedderKindLocal:
 			if o.local == nil {
 				err = fmt.Errorf("local embedder is not available in this build")
 			} else {
