@@ -368,7 +368,7 @@
         },
         "max_attempts": {
           "type": "integer",
-          "description": "Attempts before a job is marked failed.",
+          "description": "Attempts before a failing job is marked dead (dead letter).",
           "default": 8
         }
       },

@@ -131,7 +131,7 @@ type UI struct {
 type Queue struct {
 	Workers     int           `koanf:"workers" yaml:"workers"`           // Concurrent job workers.
 	Lease       time.Duration `koanf:"lease" yaml:"lease"`               // Job lease duration before another worker may retry it.
-	MaxAttempts int           `koanf:"max_attempts" yaml:"max_attempts"` // Attempts before a job is marked failed.
+	MaxAttempts int           `koanf:"max_attempts" yaml:"max_attempts"` // Attempts before a failing job is marked dead (dead letter).
 }
 
 // Sync configures change-feed retention.

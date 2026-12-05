@@ -45,7 +45,7 @@ Load order: defaults, YAML file (`--config`, `ANY_RAG_CONFIG`, `./any-rag.yaml`,
 | `ui.session_key` | `ANY_RAG_UI__SESSION_KEY` | string | `${ANY_RAG_UI_SESSION_KEY}` | Secret that signs UI session cookies. |
 | `queue.workers` | `ANY_RAG_QUEUE__WORKERS` | int | `2` | Concurrent job workers. |
 | `queue.lease` | `ANY_RAG_QUEUE__LEASE` | duration | `1m0s` | Job lease duration before another worker may retry it. ENV values need a unit (for example 60s); a YAML integer means nanoseconds. |
-| `queue.max_attempts` | `ANY_RAG_QUEUE__MAX_ATTEMPTS` | int | `8` | Attempts before a job is marked failed. |
+| `queue.max_attempts` | `ANY_RAG_QUEUE__MAX_ATTEMPTS` | int | `8` | Attempts before a failing job is marked dead (dead letter). |
 | `sync.tombstone_retention` | `ANY_RAG_SYNC__TOMBSTONE_RETENTION` | duration | `2160h0m0s` | How long deletion tombstones stay in the change feed. ENV values need a unit (for example 60s); a YAML integer means nanoseconds. |
 | `models.cache_dir` | `ANY_RAG_MODELS__CACHE_DIR` | string |  | Directory for downloaded local models; the user cache dir when empty. |
 | `log.level` | `ANY_RAG_LOG__LEVEL` | string | `info` | Log level: debug, info, warn or error. |
