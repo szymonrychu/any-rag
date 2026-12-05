@@ -58,7 +58,7 @@ func Stream(r io.Reader, opts StreamOptions, emit func(Chunk) error) (map[string
 				break
 			}
 		}
-		if err != nil && err != io.EOF {
+		if err != nil && !errors.Is(err, io.EOF) {
 			return nil, err
 		}
 		if len(line) > 0 {
@@ -70,7 +70,7 @@ func Stream(r io.Reader, opts StreamOptions, emit func(Chunk) error) (map[string
 				return nil, err
 			}
 		}
-		if err == io.EOF {
+		if errors.Is(err, io.EOF) {
 			break
 		}
 	}
@@ -88,10 +88,11 @@ type streamer struct {
 	fm     map[string]any
 	nlines int // lines fed so far
 
-	fenceChar byte // 0 outside a fence
-	fenceLen  int
-	sawBlank  bool // a blank line outside a fence ends the buffer
-	fmOpen    bool // inside a possible leading front matter block
+	fence    fence  // open fenced code block, if any
+	htmlEnd  []byte // lower-case end marker of an open HTML block (types 1-5)
+	listCol  int    // content column of the last top-level list marker, 0 outside a list
+	sawBlank bool   // a blank line outside a fence ends the buffer
+	fmOpen   bool   // inside a possible leading front matter block
 }
 
 // feed normalises one raw line (a lone CR inside it makes several) and adds it.
@@ -135,7 +136,7 @@ func (s *streamer) add(line []byte, nl bool) error {
 		s.fmOpen = false
 	}
 	s.nlines++
-	if s.fenceChar == 0 && s.sawBlank && !s.fmOpen && len(s.buf) >= s.target && safeStart(line) {
+	if !s.fence.open() && s.htmlEnd == nil && s.sawBlank && !s.fmOpen && len(s.buf) >= s.target && safeStart(line) {
 		if err := s.flush(); err != nil {
 			return err
 		}
@@ -148,26 +149,196 @@ func (s *streamer) add(line []byte, nl bool) error {
 	return nil
 }
 
-// track updates the fence and blank-line state with an added line.
+// fence is an open fenced code block: its character, opening run length,
+// quote depth, and the largest indent a closing fence may have.
+type fence struct {
+	char      byte // 0 when no fence is open
+	n         int
+	depth     int
+	maxCloser int
+}
+
+func (f fence) open() bool { return f.char != 0 }
+
+// closes reports whether line closes f; ended is true when the line left the
+// quote the fence opened in, which ends the fence without being a closer.
+func (f fence) closes(line []byte) (closer, ended bool) {
+	rest, depth := stripQuotes(line, f.depth)
+	if depth < f.depth {
+		return false, true
+	}
+	ind, rest := leadingCols(rest)
+	if ind > f.maxCloser || len(rest) == 0 || rest[0] != f.char {
+		return false, false
+	}
+	n := runLen(rest, f.char)
+	return n >= f.n && len(bytes.Trim(rest[n:], " \t")) == 0, false
+}
+
+// track updates the fence, HTML block and blank-line state with an added line.
 func (s *streamer) track(line []byte) {
-	t := bytes.TrimLeft(line, " \t>")
-	if s.fenceChar != 0 {
-		if n := fenceRun(t, s.fenceChar); n >= s.fenceLen && len(bytes.Trim(t, string(s.fenceChar))) == 0 {
-			s.fenceChar = 0
+	if s.htmlEnd != nil {
+		if bytes.Contains(bytes.ToLower(line), s.htmlEnd) {
+			s.htmlEnd = nil
 		}
 		return
 	}
-	if len(t) > 0 && (t[0] == '`' || t[0] == '~') {
-		if n := fenceRun(t, t[0]); n >= 3 {
-			s.fenceChar, s.fenceLen = t[0], n
-			s.sawBlank = false
+	if s.fence.open() {
+		closer, ended := s.fence.closes(line)
+		if !ended {
+			if closer {
+				s.fence = fence{}
+			}
 			return
 		}
+		s.fence = fence{}
+	}
+	rest, depth := stripQuotes(line, 1<<30)
+	if f, ok := s.fenceStart(rest, depth); ok {
+		s.fence, s.sawBlank = f, false
+		return
+	}
+	if end := s.htmlStart(rest); end != nil {
+		if !bytes.Contains(bytes.ToLower(rest), end) {
+			s.htmlEnd = end
+		}
+		s.sawBlank = false
+		return
 	}
 	s.sawBlank = len(bytes.Trim(line, " \t")) == 0
+	if !s.sawBlank && depth == 0 {
+		ind, r := leadingCols(rest)
+		switch m := markerLen(r); {
+		case m > 0 && ind <= 3:
+			s.listCol = ind + m
+		case ind == 0:
+			s.listCol = 0
+		}
+	}
 }
 
-func fenceRun(t []byte, c byte) int {
+// fenceStart recognises an opening code fence in rest (quote markers already
+// stripped), possibly after list markers.
+func (s *streamer) fenceStart(rest []byte, depth int) (fence, bool) {
+	col, marked := 0, false
+	for {
+		ind, r := leadingCols(rest)
+		col += ind
+		m := markerLen(r)
+		if m == 0 {
+			rest = r
+			break
+		}
+		col, marked, rest = col+m, true, r[m:]
+	}
+	if len(rest) == 0 || (rest[0] != '`' && rest[0] != '~') {
+		return fence{}, false
+	}
+	n := runLen(rest, rest[0])
+	if n < 3 || (rest[0] == '`' && bytes.IndexByte(rest[n:], '`') >= 0) {
+		return fence{}, false
+	}
+	maxCloser := 3
+	switch {
+	case marked:
+		maxCloser = col + 3
+	case s.listCol > 0:
+		maxCloser = s.listCol + 3
+	}
+	if !marked && col > maxCloser {
+		return fence{}, false
+	}
+	return fence{char: rest[0], n: n, depth: depth, maxCloser: maxCloser}, true
+}
+
+// htmlStart returns the lower-case end marker of a CommonMark HTML block of
+// type 1 to 5 starting at rest, or nil.
+func (s *streamer) htmlStart(rest []byte) []byte {
+	ind, r := leadingCols(rest)
+	if ind > 3+s.listCol || len(r) == 0 || r[0] != '<' {
+		return nil
+	}
+	l := bytes.ToLower(r[:min(len(r), 16)])
+	for _, tag := range []string{"<pre", "<script", "<style", "<textarea"} {
+		if bytes.HasPrefix(l, []byte(tag)) {
+			if rest := l[len(tag):]; len(rest) == 0 || rest[0] == ' ' || rest[0] == '\t' || rest[0] == '>' {
+				return []byte("</" + tag[1:] + ">")
+			}
+		}
+	}
+	switch {
+	case bytes.HasPrefix(l, []byte("<!--")):
+		return []byte("-->")
+	case bytes.HasPrefix(l, []byte("<?")):
+		return []byte("?>")
+	case bytes.HasPrefix(l, []byte("<![cdata[")):
+		return []byte("]]>")
+	case len(l) > 2 && l[1] == '!' && l[2] >= 'a' && l[2] <= 'z':
+		return []byte(">")
+	}
+	return nil
+}
+
+// stripQuotes removes up to max leading block quote markers from line and
+// returns the rest and how many it removed.
+func stripQuotes(line []byte, max int) ([]byte, int) {
+	depth := 0
+	for depth < max {
+		ind, r := leadingCols(line)
+		if ind > 3 || len(r) == 0 || r[0] != '>' {
+			break
+		}
+		r = r[1:]
+		if len(r) > 0 && (r[0] == ' ' || r[0] == '\t') {
+			r = r[1:]
+		}
+		line, depth = r, depth+1
+	}
+	return line, depth
+}
+
+// leadingCols returns the indent of b in columns (tab stops of 4) and the rest.
+func leadingCols(b []byte) (int, []byte) {
+	col := 0
+	for i, c := range b {
+		switch c {
+		case ' ':
+			col++
+		case '\t':
+			col += 4 - col%4
+		default:
+			return col, b[i:]
+		}
+	}
+	return col, nil
+}
+
+// markerLen returns the length of a bullet or ordered list marker at the start
+// of b plus the spaces after it, or 0.
+func markerLen(b []byte) int {
+	i := 0
+	switch {
+	case len(b) > 0 && (b[0] == '-' || b[0] == '+' || b[0] == '*'):
+		i = 1
+	default:
+		for i < len(b) && i < 9 && b[i] >= '0' && b[i] <= '9' {
+			i++
+		}
+		if i == 0 || i >= len(b) || (b[i] != '.' && b[i] != ')') {
+			return 0
+		}
+		i++
+	}
+	if i >= len(b) || (b[i] != ' ' && b[i] != '\t') {
+		return 0
+	}
+	for i < len(b) && (b[i] == ' ' || b[i] == '\t') {
+		i++
+	}
+	return i
+}
+
+func runLen(t []byte, c byte) int {
 	n := 0
 	for n < len(t) && t[n] == c {
 		n++

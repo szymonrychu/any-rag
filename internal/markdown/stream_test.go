@@ -1,6 +1,7 @@
 package markdown
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"reflect"
@@ -61,10 +62,47 @@ func TestStreamNeverSplitsFence(t *testing.T) {
 	}
 }
 
+func TestStreamParityOnContainerAndHTMLEdgeCases(t *testing.T) {
+	tests := []struct{ name, src string }{
+		{"indented closer", "# A\n\n```\ncode\n    ```\n\nLetter line\n```\n\nafter\n"},
+		{"quote marker inside fence", "# A\n\n```\ncode\n> ```\n\nLetter line\n```\n\nafter\n"},
+		{"shorter closer", "# A\n\n````\ncode\n```\n\nLetter line\n````\n\nafter\n"},
+		{"longer closer", "# A\n\n```\ncode\n`````\n\nafter\n"},
+		{"mixed char closer", "# A\n\n```\ncode\n~~~\n\nLetter line\n```\n\nafter\n"},
+		{"tilde fence", "# A\n\n~~~\ncode\n\nLetter line\n\n# h\n~~~\n\nafter\n"},
+		{"tilde with backtick content", "# A\n\n~~~\ncode\n```\n\nLetter line\n~~~\n\nafter\n"},
+		{"fence in quote", "# A\n\n> ```\n> code\n>\n> Letter line\n> ```\n\nafter\n"},
+		{"quote fence closer too deep", "# A\n\n> ```\n> code\n> > ```\n>\n> Letter line\n> ```\n\nafter\n"},
+		{"quote ends unclosed fence", "# A\n\n> ```\n> code\n\nLetter line\n\nafter\n"},
+		{"fence in list", "# A\n\n- item\n\n  ```\n  code\n\n  Letter line\n  ```\n\nafter\n"},
+		{"fence opened on list marker", "# A\n\n- ```\n  code\n\n  Letter line\n  ```\n\nafter\n"},
+		{"ordered list fence", "# A\n\n10.  item\n\n    ```\n    code\n\n    Letter line\n    ```\n\nafter\n"},
+		{"html pre with blank lines", "# A\n\n<pre>\nx\n\nLetter line\n\n# not heading\n</pre>\n\nafter\n"},
+		{"html comment with blank lines", "# A\n\n<!--\nx\n\nLetter line\n\n# not heading\n-->\n\nafter\n"},
+		{"html comment one line", "# A\n\n<!-- c -->\n\nafter\n"},
+		{"html script upper case", "# A\n\n<SCRIPT>\nx\n\nLetter line\n</Script>\n\nafter\n"},
+		{"html processing instruction", "# A\n\n<?php\nx\n\nLetter line\n?>\n\nafter\n"},
+		{"html declaration", "# A\n\n<!DOCTYPE\nhtml\n\nLetter line\n>\n\nafter\n"},
+		{"html cdata", "# A\n\n<![CDATA[\nx\n\nLetter line\n]]>\n\nafter\n"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			doc, err := Parse([]byte(tc.src))
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, _ := streamAll(t, tc.src, 1)
+			if !reflect.DeepEqual(got, doc.Chunks) {
+				t.Errorf("chunks differ\ngot:  %+v\nwant: %+v", got, doc.Chunks)
+			}
+		})
+	}
+}
+
 func TestStreamPropagatesEmitError(t *testing.T) {
 	want := io.ErrClosedPipe
 	_, err := Stream(strings.NewReader(mixedDoc), StreamOptions{SectionBytes: 1}, func(Chunk) error { return want })
-	if err != want {
+	if !errors.Is(err, want) {
 		t.Fatalf("got %v", err)
 	}
 }
@@ -103,7 +141,7 @@ func TestStream100MBBoundedMemory(t *testing.T) {
 		t.Skip("100 MB stream skipped in -short mode")
 	}
 	const size = 100 << 20
-	const limit = 64 << 20
+	const limit = 16 << 20
 	var ms runtime.MemStats
 	runtime.GC()
 	runtime.ReadMemStats(&ms)
