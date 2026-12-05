@@ -53,6 +53,8 @@ type Embedder struct {
 	QueryPrefix string `koanf:"query_prefix" yaml:"query_prefix"`
 	// Normalise L2-normalises returned vectors.
 	Normalise bool `koanf:"normalise" yaml:"normalise"`
+	// Revision pins a model revision; it is part of the embedding-space identity.
+	Revision string `koanf:"revision" yaml:"revision"`
 }
 
 // Collection declares a named collection bound to an embedder.

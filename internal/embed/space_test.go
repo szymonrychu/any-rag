@@ -30,6 +30,7 @@ func TestSpaceKeyChangesWithEveryIdentityField(t *testing.T) {
 		"normalised":   func(s *embed.Space) { s.Normalised = false },
 		"doc prefix":   func(s *embed.Space) { s.DocPrefix = "doc: " },
 		"query prefix": func(s *embed.Space) { s.QueryPrefix = "q: " },
+		"extra hash":   func(s *embed.Space) { s.ExtraHash = "abc" },
 	}
 	for name, mutate := range cases {
 		t.Run(name, func(t *testing.T) {

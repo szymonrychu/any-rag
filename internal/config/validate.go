@@ -43,6 +43,9 @@ func (c Config) Validate() error {
 		if e.Model == "" {
 			bad("embedders.%s.model: required", name)
 		}
+		if e.Kind == "openai" && e.Dimensions <= 0 {
+			bad("embedders.%s.dimensions: must be > 0 for kind openai", name)
+		}
 	}
 	seen := map[string]bool{}
 	for i, col := range c.Collections {

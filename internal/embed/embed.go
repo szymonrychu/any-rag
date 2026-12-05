@@ -24,6 +24,8 @@ type Space struct {
 	Normalised  bool
 	DocPrefix   string
 	QueryPrefix string
+	// ExtraHash is the canonical hash of extra_body, which can change vectors.
+	ExtraHash string
 }
 
 // Key is the stable sha256 hex identity of the space. Fields are length
@@ -43,6 +45,7 @@ func (s Space) Key() string {
 	str(fmt.Sprint(s.Normalised))
 	str(s.DocPrefix)
 	str(s.QueryPrefix)
+	str(s.ExtraHash)
 	return hex.EncodeToString(h.Sum(nil))
 }
 

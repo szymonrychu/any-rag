@@ -294,3 +294,96 @@ func TestRegistryBuildsFromConfigAndRejectsLocalWithoutBackend(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestOpenAISpaceKeyIdentity(t *testing.T) {
+	s := newStub(t)
+	base := s.embedder(t, func(c *config.Embedder) { c.ExtraBody = map[string]any{"a": 1, "b": "x"} }).Space().Key()
+	cases := []struct {
+		name    string
+		mutate  func(*config.Embedder)
+		changes bool
+	}{
+		{"revision", func(c *config.Embedder) { c.Revision = "r2" }, true},
+		{"extra_body value", func(c *config.Embedder) { c.ExtraBody = map[string]any{"a": 2, "b": "x"} }, true},
+		{"extra_body added key", func(c *config.Embedder) { c.ExtraBody = map[string]any{"a": 1, "b": "x", "c": true} }, true},
+		{"extra_body order", func(c *config.Embedder) { c.ExtraBody = map[string]any{"b": "x", "a": 1} }, false},
+		{"base_url", func(c *config.Embedder) { c.BaseURL = "http://example.com" }, false},
+		{"api_key", func(c *config.Embedder) { c.APIKey = "other" }, false},
+		{"concurrency", func(c *config.Embedder) { c.Concurrency = 9 }, false},
+		{"batch_size", func(c *config.Embedder) { c.BatchSize = 7 }, false},
+		{"max_tokens", func(c *config.Embedder) { c.MaxTokens = 100 }, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			e := s.embedder(t, func(c *config.Embedder) {
+				c.ExtraBody = map[string]any{"a": 1, "b": "x"}
+				tc.mutate(c)
+			})
+			if changed := e.Space().Key() != base; changed != tc.changes {
+				t.Fatalf("key changed = %v, want %v", changed, tc.changes)
+			}
+		})
+	}
+}
+
+func TestOpenAIDoesNotRetryNonTransientTransportErrors(t *testing.T) {
+	cases := []struct {
+		name string
+		url  string
+	}{
+		{"invalid scheme", "bogus://example.com"},
+		{"dns failure", "http://nonexistent.invalid"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var sleeps int
+			e, err := embed.NewOpenAI(config.Embedder{Kind: "openai", BaseURL: tc.url, Model: "m", Dimensions: 2},
+				embed.WithSleep(func(context.Context, time.Duration) error { sleeps++; return nil }))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := e.EmbedDocuments(context.Background(), texts(1)); err == nil {
+				t.Fatal("want error")
+			}
+			if sleeps != 0 {
+				t.Fatalf("retried %d times, want 0", sleeps)
+			}
+		})
+	}
+}
+
+func TestOpenAIRetriesConnectionRefused(t *testing.T) {
+	srv := httptest.NewServer(http.NotFoundHandler())
+	url := srv.URL
+	srv.Close()
+	var sleeps int
+	e, err := embed.NewOpenAI(config.Embedder{Kind: "openai", BaseURL: url, Model: "m", Dimensions: 2},
+		embed.WithSleep(func(context.Context, time.Duration) error { sleeps++; return nil }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.EmbedDocuments(context.Background(), texts(1)); err == nil {
+		t.Fatal("want error")
+	}
+	if sleeps != 4 {
+		t.Fatalf("sleeps = %d, want 4 (5 attempts)", sleeps)
+	}
+}
+
+func TestOpenAIDispatchStopsWhenContextCancelledWhileWaitingForSlot(t *testing.T) {
+	s := newStub(t)
+	s.delay = 200 * time.Millisecond
+	e := s.embedder(t, func(c *config.Embedder) { c.Concurrency = 1; c.BatchSize = 1 })
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	if _, err := e.EmbedDocuments(ctx, texts(20)); err == nil {
+		t.Fatal("want error")
+	}
+	if time.Since(start) > time.Second {
+		t.Fatalf("took %v, dispatch did not stop", time.Since(start))
+	}
+	if s.calls.Load() > 2 {
+		t.Fatalf("calls = %d, want dispatch to stop", s.calls.Load())
+	}
+}

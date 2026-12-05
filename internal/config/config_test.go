@@ -72,6 +72,7 @@ embedders:
   default:
     kind: openai
     model: m
+    dimensions: 2
     api_key: "${RAG_TEST_KEY}"
     base_url: "${RAG_TEST_UNSET:-https://x.example.com}/v1"
 ui:
@@ -172,7 +173,7 @@ func TestRedactedHidesSecrets(t *testing.T) {
 }
 
 func TestLoadReturnsIgnoredEnvNamesWithoutValues(t *testing.T) {
-	path := writeYAML(t, "embedders:\n  e:\n    kind: openai\n    model: m\n    api_key: ${ANY_RAG_KEY_SRC}\n")
+	path := writeYAML(t, "embedders:\n  e:\n    kind: openai\n    model: m\n    dimensions: 2\n    api_key: ${ANY_RAG_KEY_SRC}\n")
 	t.Setenv("ANY_RAG_LOG_LEVEL", "topsecretvalue")
 	t.Setenv("ANY_RAG_A_TYPO", "x")
 	t.Setenv("ANY_RAG_UI_SESSION_KEY", "also-secret")
@@ -392,8 +393,8 @@ func TestLoadUnknownKeyPaths(t *testing.T) {
 	cases := []struct{ name, yaml, want string }{
 		{"top level", "wrokers: 1\n", "wrokers"},
 		{"nested struct", "queue:\n  wrokers: 3\n", "queue.wrokers"},
-		{"under embedders map", "embedders:\n  default:\n    kind: openai\n    model: m\n    typo: 1\n", "embedders[default].typo"},
-		{"digit-leading map key", "embedders:\n  \"1x\":\n    kind: openai\n    model: m\n    typo: 1\n", "embedders[1x].typo"},
+		{"under embedders map", "embedders:\n  default:\n    kind: openai\n    model: m\n    dimensions: 2\n    typo: 1\n", "embedders[default].typo"},
+		{"digit-leading map key", "embedders:\n  \"1x\":\n    kind: openai\n    model: m\n    dimensions: 2\n    typo: 1\n", "embedders[1x].typo"},
 		{"under collections list", "collections:\n  - name: a\n    embedder: e\n    typo: 1\n", "collections[0].typo"},
 	}
 	for _, tc := range cases {
@@ -401,6 +402,32 @@ func TestLoadUnknownKeyPaths(t *testing.T) {
 			_, _, err := config.Load(config.Options{Path: writeYAML(t, tc.yaml)})
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("want error naming %q, got %v", tc.want, err)
+			}
+		})
+	}
+}
+
+func TestValidateRequiresPositiveDimensionsForOpenAI(t *testing.T) {
+	cases := []struct {
+		name    string
+		e       config.Embedder
+		wantErr string
+	}{
+		{"openai zero", config.Embedder{Kind: "openai", Model: "m"}, "embedders.x.dimensions"},
+		{"openai negative", config.Embedder{Kind: "openai", Model: "m", Dimensions: -1}, "embedders.x.dimensions"},
+		{"openai ok", config.Embedder{Kind: "openai", Model: "m", Dimensions: 8}, ""},
+		{"local zero", config.Embedder{Kind: "local", Model: "m"}, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := config.Default()
+			cfg.Embedders = map[string]config.Embedder{"x": tc.e}
+			err := cfg.Validate()
+			switch {
+			case tc.wantErr == "" && err != nil:
+				t.Fatalf("unexpected error: %v", err)
+			case tc.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tc.wantErr)):
+				t.Fatalf("error %v, want mention of %q", err, tc.wantErr)
 			}
 		})
 	}

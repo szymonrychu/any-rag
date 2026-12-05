@@ -3,17 +3,21 @@ package embed
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"math"
 	"math/rand/v2"
+	"net"
 	"net/http"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/szymonrychu/any-rag/internal/config"
@@ -26,6 +30,8 @@ const (
 	baseBackoff        = 500 * time.Millisecond
 	maxBackoff         = 30 * time.Second
 	maxRetryAfter      = 2 * time.Minute
+	// maxResponseBytes bounds how much of a response body is read.
+	maxResponseBytes = 256 << 20
 )
 
 // OpenAIOption customises the OpenAI-compatible client.
@@ -49,7 +55,6 @@ type openAI struct {
 	batch       int
 	concurrency int
 	maxTokens   int
-	normalise   bool
 	space       Space
 	client      *http.Client
 	sleep       func(context.Context, time.Duration) error
@@ -64,6 +69,10 @@ func NewOpenAI(c config.Embedder, opts ...OpenAIOption) (Embedder, error) {
 	if c.Dimensions <= 0 {
 		return nil, errors.New("openai embedder needs dimensions > 0 (it is part of the space identity)")
 	}
+	extraHash, err := hashExtra(c.ExtraBody)
+	if err != nil {
+		return nil, fmt.Errorf("extra_body: %w", err)
+	}
 	o := &openAI{
 		url:         strings.TrimRight(c.BaseURL, "/") + "/embeddings",
 		model:       c.Model,
@@ -72,11 +81,10 @@ func NewOpenAI(c config.Embedder, opts ...OpenAIOption) (Embedder, error) {
 		batch:       orDefault(c.BatchSize, defaultBatchSize),
 		concurrency: orDefault(c.Concurrency, defaultConcurrency),
 		maxTokens:   c.MaxTokens,
-		normalise:   c.Normalise,
 		client:      &http.Client{Timeout: 2 * time.Minute},
 		sleep:       sleepCtx,
 		space: Space{
-			Provider: "openai", Model: c.Model, Dims: c.Dimensions, Normalised: c.Normalise,
+			Provider: "openai", Model: c.Model, Revision: c.Revision, ExtraHash: extraHash, Dims: c.Dimensions, Normalised: c.Normalise,
 			DocPrefix: c.DocPrefix, QueryPrefix: c.QueryPrefix,
 		},
 	}
@@ -84,6 +92,20 @@ func NewOpenAI(c config.Embedder, opts ...OpenAIOption) (Embedder, error) {
 		f(o)
 	}
 	return o, nil
+}
+
+// hashExtra is the sha256 hex of extra_body as canonical JSON (encoding/json
+// sorts map keys); empty for no extra body.
+func hashExtra(m map[string]any) (string, error) {
+	if len(m) == 0 {
+		return "", nil
+	}
+	b, err := json.Marshal(m)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:]), nil
 }
 
 func orDefault(v, d int) int {
@@ -133,7 +155,18 @@ func (o *openAI) embed(ctx context.Context, texts []string, prefix string) ([][]
 	)
 	for start := 0; start < len(texts); start += o.batch {
 		end := min(start+o.batch, len(texts))
-		sem <- struct{}{}
+		select {
+		case sem <- struct{}{}:
+		case <-ctx.Done():
+			mu.Lock()
+			if firstErr == nil {
+				firstErr = fmt.Errorf("embeddings: %w", ctx.Err())
+			}
+			mu.Unlock()
+		}
+		if ctx.Err() != nil {
+			break
+		}
 		wg.Add(1)
 		go func(start, end int) {
 			defer wg.Done()
@@ -216,10 +249,10 @@ func (o *openAI) post(ctx context.Context, payload []byte, n int) (vecs [][]floa
 			return nil, 0, false, fmt.Errorf("embeddings: %w", ctx.Err())
 		}
 		// url.Error text carries the URL only, never headers or the key.
-		return nil, 0, true, fmt.Errorf("embeddings: %w", err)
+		return nil, 0, transientTransport(err), fmt.Errorf("embeddings: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 256<<20))
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes))
 	if err != nil {
 		return nil, 0, true, fmt.Errorf("embeddings: read response: %w", err)
 	}
@@ -247,12 +280,24 @@ func (o *openAI) post(ctx context.Context, payload []byte, n int) (vecs [][]floa
 		if len(d.Embedding) != o.space.Dims {
 			return nil, 0, false, fmt.Errorf("embeddings: got %d dimensions, config says %d", len(d.Embedding), o.space.Dims)
 		}
-		if o.normalise {
+		if o.space.Normalised {
 			normalise(d.Embedding)
 		}
 		vecs[i] = d.Embedding
 	}
 	return vecs, 0, false, nil
+}
+
+// transientTransport reports whether a client.Do error is worth retrying:
+// timeouts, refused or reset connections and truncated responses are; DNS
+// failures, bad schemes and other configuration errors are not.
+func transientTransport(err error) bool {
+	var ne net.Error
+	if errors.As(err, &ne) && ne.Timeout() {
+		return true
+	}
+	return errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.ECONNRESET) ||
+		errors.Is(err, syscall.EPIPE) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)
 }
 
 // parseRetryAfter reads delta-seconds or an HTTP date; unparsable or negative
