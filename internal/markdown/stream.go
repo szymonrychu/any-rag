@@ -41,6 +41,11 @@ type StreamOptions struct {
 // definition only resolves links in its own section, which matters only for
 // heading titles. An error from emit stops the stream and is returned.
 func Stream(r io.Reader, opts StreamOptions, emit func(Chunk) error) (map[string]any, error) {
+	return stream(r, opts, maxSectionBytes, emit)
+}
+
+// stream is Stream with an explicit buffer cap, so tests can reach it cheaply.
+func stream(r io.Reader, opts StreamOptions, maxBytes int, emit func(Chunk) error) (map[string]any, error) {
 	target := opts.SectionBytes
 	if target <= 0 {
 		target = DefaultSectionBytes
@@ -48,6 +53,7 @@ func Stream(r io.Reader, opts StreamOptions, emit func(Chunk) error) (map[string
 	s := &streamer{
 		w:      &walker{emit: emit},
 		target: target,
+		max:    maxBytes,
 		next:   target,
 		md:     goldmark.New(goldmark.WithExtensions(extension.Table)),
 	}
@@ -91,6 +97,7 @@ type streamer struct {
 	w      *walker
 	md     goldmark.Markdown
 	target int
+	max    int // buffer cap
 	next   int // buffer size that triggers the next parse
 	buf    []byte
 	base   int // start of the body in buf: after front matter, else 0
@@ -154,7 +161,7 @@ func (s *streamer) grow() {
 // after it stay buffered. With eof, or once the buffer exceeds
 // maxSectionBytes, the whole buffer is emitted.
 func (s *streamer) process(eof bool) error {
-	full := eof || len(s.buf) > maxSectionBytes
+	full := eof || len(s.buf) > s.max
 	if !s.fmDone {
 		if !full && bytes.HasPrefix(s.buf, []byte(fmOpen)) && !fmClosed(s.buf) {
 			s.grow()
@@ -183,7 +190,7 @@ func (s *streamer) process(eof bool) error {
 		}
 	}
 	w := s.w
-	w.src, w.base, w.lastStart, w.lastLine = s.buf, s.base, 0, 0
+	w.rebase(s.buf, s.base)
 	for c := root.FirstChild(); c != stop; c = c.NextSibling() {
 		w.node(c, false)
 	}

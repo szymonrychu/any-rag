@@ -164,6 +164,42 @@ func TestStreamPropagatesEmitError(t *testing.T) {
 	}
 }
 
+func TestStreamCutsAtBufferCap(t *testing.T) {
+	var sb strings.Builder
+	sb.WriteString("# Big\n\n")
+	for i := 0; i < 200; i++ {
+		fmt.Fprintf(&sb, "word%d\n", i)
+	}
+	sb.WriteString("\n\n- one\n- two\n\nlast para\n")
+	var got []Chunk
+	_, err := stream(strings.NewReader(sb.String()), StreamOptions{SectionBytes: 64}, 256, func(c Chunk) error {
+		got = append(got, c)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var all strings.Builder
+	for _, c := range got {
+		all.WriteString(c.Text)
+		all.WriteString(" ")
+	}
+	for _, w := range []string{"word0", "word100", "word199", "one", "two", "last para"} {
+		if !strings.Contains(all.String(), w) {
+			t.Errorf("text %q missing from output", w)
+		}
+	}
+	paras := 0
+	for _, c := range got {
+		if strings.Contains(c.Text, "word0") || strings.Contains(c.Text, "word199") {
+			paras++
+		}
+	}
+	if paras < 2 {
+		t.Errorf("long paragraph not cut at cap: %d chunks hold its ends", paras)
+	}
+}
+
 // genReader generates a markdown document of about size bytes on the fly.
 type genReader struct {
 	left int

@@ -146,7 +146,15 @@ type walker struct {
 	err      error
 	headings []string // index = level-1
 
-	lastStart, lastLine int // incremental line counter cache
+	lines lineCache // incremental line counter
+}
+
+// lineCache remembers the newline count before a byte offset of w.src.
+type lineCache struct{ start, line int }
+
+// rebase points the walker at a new section buffer and resets its line cache.
+func (w *walker) rebase(src []byte, base int) {
+	w.src, w.base, w.lines = src, base, lineCache{}
 }
 
 func (w *walker) block(n ast.Node, inQuote bool) {
@@ -308,17 +316,17 @@ func (w *walker) add(kind, lang, txt string, start, end int) {
 	if w.err != nil {
 		return
 	}
-	if start < w.lastStart {
-		w.lastStart, w.lastLine = 0, 0
+	if start < w.lines.start {
+		w.lines = lineCache{}
 	}
-	w.lastLine += bytes.Count(w.src[w.lastStart:start], []byte("\n"))
-	w.lastStart = start
+	w.lines.line += bytes.Count(w.src[w.lines.start:start], []byte("\n"))
+	w.lines.start = start
 	c := Chunk{
 		Ordinal:     w.ordinal,
 		Kind:        kind,
 		HeadingPath: w.path(),
 		Text:        txt,
-		StartLine:   w.absLine + w.lastLine + 1,
+		StartLine:   w.absLine + w.lines.line + 1,
 		StartByte:   w.absByte + start,
 		EndByte:     w.absByte + end,
 		Lang:        lang,
