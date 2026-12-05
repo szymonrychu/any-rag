@@ -392,6 +392,10 @@
         "url": {
           "type": "string",
           "description": "Base URL of a remote any-rag instance; when set, commands run against it."
+        },
+        "token": {
+          "type": "string",
+          "description": "Bearer token sent to the remote; normally set through ANY_RAG_REMOTE__TOKEN."
         }
       },
       "additionalProperties": false,

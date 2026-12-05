@@ -6,15 +6,28 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/szymonrychu/any-rag/internal/config"
 	"github.com/szymonrychu/any-rag/internal/engine"
 	"github.com/szymonrychu/any-rag/internal/rag"
 )
 
-// openService builds the local engine (the remote client arrives with M19).
+// openService picks the target of a data command: the remote client when
+// remote.url is set, else the local engine.
 func openService(cmd *cobra.Command) (rag.Service, rag.Principal, func() error, error) {
 	cfg, err := loadConfig(cmd)
 	if err != nil {
 		return nil, rag.Principal{}, nil, err
+	}
+	if cfg.Remote.URL != "" {
+		deps, _ := cmd.Context().Value(depsKey{}).(*rootDeps)
+		if deps == nil || deps.remote == nil {
+			return nil, rag.Principal{}, nil, &ConfigError{Err: errors.New("remote.url is set but no remote client is available")}
+		}
+		svc, p, err := deps.remote(cfg)
+		if errors.Is(err, config.ErrInvalid) {
+			err = &ConfigError{Err: err}
+		}
+		return svc, p, func() error { return nil }, err
 	}
 	e, err := engine.New(cmd.Context(), cfg)
 	if err != nil {

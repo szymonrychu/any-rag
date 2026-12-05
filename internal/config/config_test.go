@@ -156,10 +156,11 @@ func TestRedactedHidesSecrets(t *testing.T) {
 	cfg.Database.Driver = "postgres"
 	cfg.Database.URL = "postgres://user:hunter2@db.example.com/rag"
 	cfg.UI.SessionKey = "session-secret"
+	cfg.Remote.Token = "remote-bearer"
 	cfg.Embedders = map[string]config.Embedder{"default": {Kind: "openai", APIKey: "sk-abc"}}
 
 	out := cfg.Redacted()
-	for _, leaked := range []string{"hunter2", "session-secret", "sk-abc"} {
+	for _, leaked := range []string{"hunter2", "session-secret", "sk-abc", "remote-bearer"} {
 		if strings.Contains(out.String(), leaked) {
 			t.Errorf("redacted output leaks %q", leaked)
 		}

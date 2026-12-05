@@ -49,6 +49,9 @@ func newServeCmd(deps *rootDeps) *cobra.Command {
 
 func runServe(ctx context.Context, cmd *cobra.Command, cfg *config.Config, deps *rootDeps) (err error) {
 	log := NewLogger(cmd.ErrOrStderr(), cfg.Log.Level, cfg.Log.Format)
+	if cfg.Remote.URL != "" {
+		log.Warn("remote.url is ignored by serve: serve always uses its own database")
+	}
 	e, err := engine.New(ctx, cfg, deps.engineOpts...)
 	if err != nil {
 		return err

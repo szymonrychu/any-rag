@@ -41,6 +41,7 @@ Load order: defaults, YAML file (`--config`, `ANY_RAG_CONFIG`, `./any-rag.yaml`,
 | `local.principal.subject` | `ANY_RAG_LOCAL__PRINCIPAL__SUBJECT` | string | `local` | Subject name. |
 | `local.principal.groups` | `ANY_RAG_LOCAL__PRINCIPAL__GROUPS` | list of string | `*` | Group memberships; * (local only) matches every rule group; a document stamped * is readable by no one, and * is rejected in access.admins and rule groups. |
 | `remote.url` | `ANY_RAG_REMOTE__URL` | string |  | Base URL of a remote any-rag instance; when set, commands run against it. |
+| `remote.token` | `ANY_RAG_REMOTE__TOKEN` | string |  | Bearer token sent to the remote; normally set through ANY_RAG_REMOTE__TOKEN. |
 | `server.listen` | `ANY_RAG_SERVER__LISTEN` | string | `127.0.0.1:7878` | HTTP listen address. |
 | `server.roles` | `ANY_RAG_SERVER__ROLES` | list of string | `api,mcp,ui,worker` | Roles the server runs: api, mcp, ui, worker. |
 | `server.public_url` | `ANY_RAG_SERVER__PUBLIC_URL` | string |  | Externally visible base URL, used in OAuth metadata and links. |
@@ -61,6 +62,7 @@ Load order: defaults, YAML file (`--config`, `ANY_RAG_CONFIG`, `./any-rag.yaml`,
 - `embedders.<name>.api_key`: `***` when set
 - `embedders.<name>.base_url`: URL rebuilt from scheme and host
 - `embedders.<name>.extra_body`: every leaf value `***`, keys kept
+- `remote.token`: `***` when set
 - `remote.url`: URL rebuilt from scheme and host
 - `ui.session_key`: `***` when set
 
