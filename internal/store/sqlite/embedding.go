@@ -20,7 +20,7 @@ func (s *Store) SetCollectionSpace(ctx context.Context, p rag.Principal, name st
 			return err
 		}
 		_, err = tx.ExecContext(ctx, "UPDATE documents SET status = ? WHERE tenant_id = ? AND collection_id = ? AND deleted_at IS NULL",
-			statusPending, p.TenantID, id)
+			store.StatusPending, p.TenantID, id)
 		return err
 	})
 }
@@ -60,7 +60,7 @@ func (s *Store) DocRefs(ctx context.Context, p rag.Principal, ids []rag.Document
 	}
 	rows, err := s.ro.QueryContext(ctx, `SELECT d.id, col.name, d.path FROM documents d
 		JOIN collections col ON col.tenant_id = d.tenant_id AND col.id = d.collection_id
-		WHERE d.tenant_id = ? AND d.id IN (SELECT value FROM json_each(?)) AND `+readACL, args...)
+		WHERE d.tenant_id = ? AND d.id IN (SELECT value FROM json_each(?)) AND `+readACL(3), args...)
 	if err != nil {
 		return nil, err
 	}
@@ -81,7 +81,7 @@ func (s *Store) DocRefs(ctx context.Context, p rag.Principal, ids []rag.Document
 func (s *Store) PendingCollections(ctx context.Context) ([]store.TenantCollection, error) {
 	rows, err := s.ro.QueryContext(ctx, `SELECT DISTINCT col.tenant_id, col.name FROM collections col
 		JOIN documents d ON d.tenant_id = col.tenant_id AND d.collection_id = col.id
-		WHERE d.status = ? AND d.deleted_at IS NULL ORDER BY col.tenant_id, col.name`, statusPending)
+		WHERE d.status = ? AND d.deleted_at IS NULL ORDER BY col.tenant_id, col.name`, store.StatusPending)
 	if err != nil {
 		return nil, err
 	}

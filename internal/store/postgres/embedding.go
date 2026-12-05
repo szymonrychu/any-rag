@@ -20,7 +20,7 @@ func (s *Store) SetCollectionSpace(ctx context.Context, p rag.Principal, name st
 			return err
 		}
 		_, err = tx.ExecContext(ctx, "UPDATE documents SET status = $1 WHERE tenant_id = $2 AND collection_id = $3 AND deleted_at IS NULL",
-			statusPending, p.TenantID, id)
+			store.StatusPending, p.TenantID, id)
 		return err
 	})
 }
@@ -81,7 +81,7 @@ func (s *Store) DocRefs(ctx context.Context, p rag.Principal, ids []rag.Document
 func (s *Store) PendingCollections(ctx context.Context) ([]store.TenantCollection, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT col.tenant_id, col.name FROM collections col
 		JOIN documents d ON d.tenant_id = col.tenant_id AND d.collection_id = col.id
-		WHERE d.status = $1 AND d.deleted_at IS NULL ORDER BY col.tenant_id, col.name`, statusPending)
+		WHERE d.status = $1 AND d.deleted_at IS NULL ORDER BY col.tenant_id, col.name`, store.StatusPending)
 	if err != nil {
 		return nil, err
 	}
