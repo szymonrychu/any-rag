@@ -82,6 +82,21 @@ func TestUIBrowsesTheRemoteWhenConfigured(t *testing.T) {
 	}
 }
 
+// With the real remote client (no stub), ui lists what a serve instance holds.
+func TestUIBrowsesAServeInstanceThroughTheRealClient(t *testing.T) {
+	remote, _, _ := startServe(t, serveCfg, "127.0.0.1:0")
+	base := runUntilListening(t,
+		[]string{"ui", "--listen", "127.0.0.1:0", "--config", cfgFile(t, "remote:\n  url: "+remote+"\n")},
+		cli.WithEngineOptions(engine.WithLocalFactory(func(config.Embedder) (embed.Embedder, error) {
+			t.Error("ui opened a local engine although remote.url is set")
+			return constEmbedder{}, nil
+		})))
+	code, body := fetch(t, base+"/collections")
+	if code != http.StatusOK || !strings.Contains(body, "docs") {
+		t.Fatalf("ui = %d %s, want the remote's collection docs", code, body)
+	}
+}
+
 func TestUIRefusesNonLoopbackWithoutInsecure(t *testing.T) {
 	_, err := runCLI(t, "ui", "--listen", "0.0.0.0:0", "--config", cfgFile(t, "log:\n  level: info\n"))
 	if got := cli.ExitCode(err); got != cli.ExitConfig {
