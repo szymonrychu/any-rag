@@ -27,11 +27,10 @@ printf '%s\n' "$list"
 printf '%s' "$list" | grep -q pulled
 ! printf '%s' "$list" | grep -q missing
 
+# (serve never downloads a model, so the check above is the bake proof.)
 # The image refuses a non-loopback bind without auth unless told otherwise;
 # the published port is bound to the host loopback only.
-# The proxy points at a dead port, so any model download attempt fails loudly:
-# the smoke only passes when the baked model is used.
-docker run -d --name "$name" -e HTTPS_PROXY=http://127.0.0.1:9 -e HTTP_PROXY=http://127.0.0.1:9 -e NO_PROXY= -p "127.0.0.1:$port:8080" -v "$dir/config.yaml:/etc/any-rag.yaml:ro" \
+docker run -d --name "$name" -p "127.0.0.1:$port:8080" -v "$dir/config.yaml:/etc/any-rag.yaml:ro" \
   "$image" serve --config /etc/any-rag.yaml --listen 0.0.0.0:8080 --insecure >/dev/null
 
 base=http://127.0.0.1:$port

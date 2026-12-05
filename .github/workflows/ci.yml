@@ -198,6 +198,18 @@ jobs:
           done
           test -n "${image:-}"
           mise run smoke:image "$image"
+      # The release config relies on goreleaser dropping empty tags/images
+      # entries: no floating tags and no Docker Hub namespace must still succeed
+      # and must not render the dropped references.
+      - name: Snapshot without floating tags or Docker Hub
+        env:
+          DOCKERHUB_NAMESPACE: ""
+          TAG_LATEST: "false"
+          TAG_MINOR: "false"
+        run: |
+          docker image ls --format '{{.Repository}}:{{.Tag}}' | grep '/any-rag:' | xargs -r docker image rm -f
+          goreleaser release --snapshot --clean --skip=publish --single-target
+          ! docker image ls --format '{{.Repository}}:{{.Tag}}' | grep -E '^docker\.io/|:latest$'
 
   gitleaks:
     if: github.event.action != 'labeled'
