@@ -64,11 +64,11 @@ func TestStdioTransportHoldsEOFWhilePending(t *testing.T) {
 			defer func() { _ = conn.Close() }()
 
 			// Consume every request the transport yields so the input is fully read.
-			done := make(chan error, 1)
+			done := make(chan struct{})
 			go func() {
 				for {
 					if _, err := conn.Read(t.Context()); err != nil {
-						done <- err
+						close(done)
 						return
 					}
 				}
@@ -85,7 +85,7 @@ func TestStdioTransportHoldsEOFWhilePending(t *testing.T) {
 			}
 			close(in.eof)
 			select {
-			case _ = <-done:
+			case <-done:
 				if !c.wantEOF {
 					t.Fatal("EOF reached while a request was still pending")
 				}
