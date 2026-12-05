@@ -95,7 +95,7 @@ func (s *Store) PutDocument(ctx context.Context, p rag.Principal, w store.Docume
 				return err
 			}
 		}
-		if err := addChange(ctx, tx, p, col, id, version, rag.ChangeUpsert); err != nil {
+		if err := addChange(ctx, tx, changeRow{p.TenantID, col, id, version, rag.ChangeUpsert}); err != nil {
 			return err
 		}
 		doc, err = getDocument(ctx, tx, p, w.Ref)
@@ -127,10 +127,18 @@ func dropChunks(ctx context.Context, tx *sql.Tx, p rag.Principal, id rag.Documen
 	return err
 }
 
-func addChange(ctx context.Context, tx *sql.Tx, p rag.Principal, col rag.CollectionID, doc rag.DocumentID, version int64, op rag.ChangeOp) error {
+type changeRow struct {
+	tenant     rag.TenantID
+	collection rag.CollectionID
+	document   rag.DocumentID
+	version    int64
+	op         rag.ChangeOp
+}
+
+func addChange(ctx context.Context, tx *sql.Tx, c changeRow) error {
 	_, err := tx.ExecContext(ctx,
 		"INSERT INTO changes (tenant_id, collection_id, document_id, version, op) VALUES (?, ?, ?, ?, ?)",
-		p.TenantID, col, doc, version, op)
+		c.tenant, c.collection, c.document, c.version, c.op)
 	return err
 }
 
@@ -173,10 +181,13 @@ func getDocument(ctx context.Context, q queryer, p rag.Principal, ref rag.DocRef
 		if err := rows.Scan(&mode, &group); err != nil {
 			return rag.Document{}, err
 		}
-		if mode == modeRead {
+		switch mode {
+		case modeRead:
 			d.ReadGroups = append(d.ReadGroups, group)
-		} else {
+		case modeWrite:
 			d.WriteGroups = append(d.WriteGroups, group)
+		default:
+			return rag.Document{}, fmt.Errorf("document %s/%s: unknown group mode %q", ref.Collection, ref.Path, mode)
 		}
 	}
 	return d, rows.Err()
@@ -205,13 +216,13 @@ func (s *Store) DeleteDocument(ctx context.Context, p rag.Principal, ref rag.Doc
 		if err := dropChunks(ctx, tx, p, id); err != nil {
 			return err
 		}
-		return addChange(ctx, tx, p, col, id, version, rag.ChangeDelete)
+		return addChange(ctx, tx, changeRow{p.TenantID, col, id, version, rag.ChangeDelete})
 	})
 }
 
 const chunkColumns = "id, document_id, ordinal, kind, chunk_hash, heading_path, text, start_line, end_line, start_byte, end_byte, lang"
 
-func scanChunk(sc interface{ Scan(...any) error }) (rag.Chunk, error) {
+func scanChunk(sc scanner) (rag.Chunk, error) {
 	var c rag.Chunk
 	err := sc.Scan(&c.ID, &c.DocumentID, &c.Ordinal, &c.Kind, &c.ChunkHash, &c.HeadingPath, &c.Text,
 		&c.StartLine, &c.EndLine, &c.StartByte, &c.EndByte, &c.Lang)

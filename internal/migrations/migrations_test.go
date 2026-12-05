@@ -3,6 +3,7 @@ package migrations_test
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 	"testing"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
+	"github.com/pressly/goose/v3"
 	"github.com/szymonrychu/any-rag/internal/migrations"
 	_ "modernc.org/sqlite"
 )
@@ -369,4 +371,114 @@ func TestSQLiteFTSStaysInSyncAfterVacuum(t *testing.T) {
 	if len(got) != 2 || got[0] != "aa" || got[1] != "mm" {
 		t.Errorf("fts hits after vacuum = %v, want [aa mm]", got)
 	}
+}
+
+// ftsHits returns the ids of chunks whose text matches term, sorted.
+func ftsHits(t *testing.T, db *sql.DB, driver migrations.Driver, term string) []string {
+	t.Helper()
+	q := "SELECT c.id FROM chunks_fts f JOIN chunks c ON c.seq = f.rowid WHERE chunks_fts MATCH ? ORDER BY c.id"
+	if driver == migrations.Postgres {
+		q = "SELECT id FROM chunks WHERE tsv @@ plainto_tsquery('simple', $1) ORDER BY id"
+	}
+	rows, err := db.Query(q, term)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = rows.Close() }()
+	var got []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, id)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
+func TestUpgradeFromVersion1KeepsChunksAndFullTextSearch(t *testing.T) {
+	eachDriver(t, func(t *testing.T, db *sql.DB, driver migrations.Driver) {
+		ctx := context.Background()
+		dialect := goose.DialectSQLite3
+		if driver == migrations.Postgres {
+			dialect = goose.DialectPostgres
+		}
+		old, err := goose.NewProvider(dialect, db, os.DirFS(string(driver)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := old.UpTo(ctx, 1); err != nil {
+			t.Fatal(err)
+		}
+		exec := func(q string) {
+			t.Helper()
+			if _, err := db.Exec(q); err != nil {
+				t.Fatalf("%s: %v", q, err)
+			}
+		}
+		exec("INSERT INTO embedding_spaces (space_key, provider, model, dims) VALUES ('k', 'p', 'm', 3)")
+		exec("INSERT INTO collections (id, tenant_id, name, space_id) VALUES ('c1', 'default', 'c', 1)")
+		exec("INSERT INTO documents (id, tenant_id, collection_id, path, content_hash, origin_instance_id) VALUES ('d1', 'default', 'c1', 'a.md', 'h', 'o')")
+		chunk := func(id string, ord int, text string) string {
+			return fmt.Sprintf("INSERT INTO chunks (id, tenant_id, document_id, ordinal, kind, chunk_hash, text, start_line, end_line, start_byte, end_byte) "+
+				"VALUES ('%s', 'default', 'd1', %d, 'paragraph', 'h', '%s', 1, 1, 0, 1)", id, ord, text)
+		}
+		exec(chunk("k1", 0, "needle one"))
+		exec(chunk("k2", 1, "needle two"))
+		exec(chunk("k3", 2, "other three"))
+		seqs := func() map[string]int64 {
+			out := map[string]int64{}
+			if driver != migrations.SQLite {
+				return out
+			}
+			rows, err := db.Query("SELECT id, seq FROM chunks")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = rows.Close() }()
+			for rows.Next() {
+				var id string
+				var seq int64
+				if err := rows.Scan(&id, &seq); err != nil {
+					t.Fatal(err)
+				}
+				out[id] = seq
+			}
+			return out
+		}
+		before := seqs()
+
+		if _, err := migrations.Run(ctx, db, driver); err != nil {
+			t.Fatal(err)
+		}
+
+		var n int
+		if err := db.QueryRow("SELECT count(*) FROM chunks WHERE document_id = 'd1'").Scan(&n); err != nil || n != 3 {
+			t.Fatalf("chunks after upgrade = %d (%v), want 3", n, err)
+		}
+		if after := seqs(); fmt.Sprint(after) != fmt.Sprint(before) {
+			t.Errorf("seq after upgrade = %v, want %v", after, before)
+		}
+		if got := ftsHits(t, db, driver, "needle"); fmt.Sprint(got) != "[k1 k2]" {
+			t.Errorf("hits after upgrade = %v, want [k1 k2]", got)
+		}
+		exec(chunk("k4", 3, "needle four"))
+		if got := ftsHits(t, db, driver, "needle"); fmt.Sprint(got) != "[k1 k2 k4]" {
+			t.Errorf("hits after insert = %v, want [k1 k2 k4]", got)
+		}
+		exec("UPDATE chunks SET text = 'haystack' WHERE id = 'k2'")
+		if got := ftsHits(t, db, driver, "needle"); fmt.Sprint(got) != "[k1 k4]" {
+			t.Errorf("hits after update = %v, want [k1 k4]", got)
+		}
+		if got := ftsHits(t, db, driver, "haystack"); fmt.Sprint(got) != "[k2]" {
+			t.Errorf("hits for updated text = %v, want [k2]", got)
+		}
+		exec("DELETE FROM chunks WHERE id = 'k1'")
+		if got := ftsHits(t, db, driver, "needle"); fmt.Sprint(got) != "[k4]" {
+			t.Errorf("hits after delete = %v, want [k4]", got)
+		}
+	})
 }

@@ -103,19 +103,15 @@ func (s *Store) RegisterSpace(ctx context.Context, sp embed.Space, maxTokens int
 // ListCollections returns the tenant's collections ordered by name.
 func (s *Store) ListCollections(ctx context.Context, p rag.Principal) ([]rag.Collection, error) {
 	rows, err := s.ro.QueryContext(ctx,
-		"SELECT id, name, space_id, fts_language, created_at FROM collections WHERE tenant_id = ? ORDER BY name", p.TenantID)
+		"SELECT "+collectionColumns+" FROM collections WHERE tenant_id = ? ORDER BY name", p.TenantID)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
 	var out []rag.Collection
 	for rows.Next() {
-		var c rag.Collection
-		var at string
-		if err := rows.Scan(&c.ID, &c.Name, &c.SpaceID, &c.FTSLanguage, &at); err != nil {
-			return nil, err
-		}
-		if c.CreatedAt, err = time.Parse(timeLayout, at); err != nil {
+		c, err := scanCollection(rows)
+		if err != nil {
 			return nil, err
 		}
 		out = append(out, c)
@@ -135,7 +131,7 @@ func (s *Store) CreateCollection(ctx context.Context, p rag.Principal, c rag.Col
 	}
 	var created rag.Collection
 	err = s.tx(ctx, func(tx *sql.Tx) error {
-		if _, err := collectionID(ctx, tx, p, c.Name); err == nil {
+		if _, err := getCollection(ctx, tx, p, c.Name); err == nil {
 			return fmt.Errorf("collection %q: %w", c.Name, store.ErrExists)
 		} else if !errors.Is(err, store.ErrNotFound) {
 			return err
@@ -146,14 +142,7 @@ func (s *Store) CreateCollection(ctx context.Context, p rag.Principal, c rag.Col
 		if err != nil {
 			return err
 		}
-		var at string
-		err = tx.QueryRowContext(ctx,
-			"SELECT id, name, space_id, fts_language, created_at FROM collections WHERE tenant_id = ? AND id = ?",
-			p.TenantID, id.String()).Scan(&created.ID, &created.Name, &created.SpaceID, &created.FTSLanguage, &at)
-		if err != nil {
-			return err
-		}
-		created.CreatedAt, err = time.Parse(timeLayout, at)
+		created, err = getCollection(ctx, tx, p, c.Name)
 		return err
 	})
 	return created, err
@@ -180,14 +169,35 @@ type queryer interface {
 	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
 }
 
+const collectionColumns = "id, name, space_id, fts_language, created_at"
+
+type scanner interface{ Scan(...any) error }
+
+func scanCollection(sc scanner) (rag.Collection, error) {
+	var c rag.Collection
+	var at string
+	if err := sc.Scan(&c.ID, &c.Name, &c.SpaceID, &c.FTSLanguage, &at); err != nil {
+		return rag.Collection{}, err
+	}
+	var err error
+	c.CreatedAt, err = time.Parse(timeLayout, at)
+	return c, err
+}
+
+// getCollection loads a collection by name within the principal's tenant.
+func getCollection(ctx context.Context, q queryer, p rag.Principal, name string) (rag.Collection, error) {
+	c, err := scanCollection(q.QueryRowContext(ctx,
+		"SELECT "+collectionColumns+" FROM collections WHERE tenant_id = ? AND name = ?", p.TenantID, name))
+	if errors.Is(err, sql.ErrNoRows) {
+		return rag.Collection{}, fmt.Errorf("collection %q: %w", name, store.ErrNotFound)
+	}
+	return c, err
+}
+
 // collectionID resolves a collection name within the principal's tenant.
 func collectionID(ctx context.Context, q queryer, p rag.Principal, name string) (rag.CollectionID, error) {
-	var id rag.CollectionID
-	err := q.QueryRowContext(ctx, "SELECT id FROM collections WHERE tenant_id = ? AND name = ?", p.TenantID, name).Scan(&id)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", fmt.Errorf("collection %q: %w", name, store.ErrNotFound)
-	}
-	return id, err
+	c, err := getCollection(ctx, q, p, name)
+	return c.ID, err
 }
 
 // tx runs fn in one write transaction (BEGIN IMMEDIATE) and commits on nil.
