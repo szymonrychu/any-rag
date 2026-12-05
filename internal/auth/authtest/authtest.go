@@ -5,10 +5,13 @@ package authtest
 import (
 	"crypto/rand"
 	"crypto/rsa"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"sync"
 	"testing"
 	"time"
@@ -29,14 +32,28 @@ type Issuer struct {
 	key *rsa.PrivateKey
 	kid string
 	n   int
+
+	login  map[string]any // extra claims of the ID tokens the token endpoint issues
+	grants map[string]grant
 }
+
+// grant is an authorization code the authorize endpoint issued.
+type grant struct{ challenge, nonce, clientID, redirect string }
 
 // New starts an issuer that serves until the test ends.
 func New(t testing.TB) *Issuer {
 	t.Helper()
-	i := &Issuer{srv: &oidctest.Server{}}
+	i := &Issuer{srv: &oidctest.Server{}, grants: map[string]grant{}}
 	i.Rotate(t)
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/auth":
+			i.authorize(w, r)
+			return
+		case "/token":
+			i.token(t, w, r)
+			return
+		}
 		i.mu.Lock()
 		defer i.mu.Unlock()
 		i.srv.ServeHTTP(w, r)
@@ -87,4 +104,61 @@ func (i *Issuer) Sign(payload string) string {
 	i.mu.Lock()
 	defer i.mu.Unlock()
 	return oidctest.SignIDToken(i.key, i.kid, oidc.RS256, payload)
+}
+
+// SetLogin sets extra claims (sub, groups, ...) for the ID tokens the token
+// endpoint issues from then on.
+func (i *Issuer) SetLogin(claims map[string]any) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	i.login = claims
+}
+
+// authorize is the authorization endpoint: it approves at once and redirects
+// back with a one-time code (PKCE S256 only).
+func (i *Issuer) authorize(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	if q.Get("response_type") != "code" || q.Get("code_challenge_method") != "S256" || q.Get("code_challenge") == "" || q.Get("state") == "" {
+		http.Error(w, "bad authorization request", http.StatusBadRequest)
+		return
+	}
+	code := rand.Text()
+	i.mu.Lock()
+	i.grants[code] = grant{q.Get("code_challenge"), q.Get("nonce"), q.Get("client_id"), q.Get("redirect_uri")}
+	i.mu.Unlock()
+	back, err := url.Parse(q.Get("redirect_uri"))
+	if err != nil {
+		http.Error(w, "bad redirect_uri", http.StatusBadRequest)
+		return
+	}
+	v := back.Query()
+	v.Set("code", code)
+	v.Set("state", q.Get("state"))
+	back.RawQuery = v.Encode()
+	http.Redirect(w, r, back.String(), http.StatusFound)
+}
+
+// token is the token endpoint: it redeems a code once, checking the PKCE
+// verifier, and returns an ID token whose aud is the client.
+func (i *Issuer) token(t testing.TB, w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseForm(); err != nil || r.PostForm.Get("grant_type") != "authorization_code" {
+		http.Error(w, `{"error":"invalid_request"}`, http.StatusBadRequest)
+		return
+	}
+	i.mu.Lock()
+	g, ok := i.grants[r.PostForm.Get("code")]
+	delete(i.grants, r.PostForm.Get("code"))
+	login := i.login
+	i.mu.Unlock()
+	sum := sha256.Sum256([]byte(r.PostForm.Get("code_verifier")))
+	if !ok || base64.RawURLEncoding.EncodeToString(sum[:]) != g.challenge || r.PostForm.Get("redirect_uri") != g.redirect {
+		http.Error(w, `{"error":"invalid_grant"}`, http.StatusBadRequest)
+		return
+	}
+	claims := map[string]any{"aud": g.clientID, "nonce": g.nonce}
+	for k, v := range login {
+		claims[k] = v
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"access_token": "opaque", "token_type": "Bearer", "id_token": i.Token(t, claims)})
 }

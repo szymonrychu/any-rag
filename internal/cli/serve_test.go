@@ -139,7 +139,8 @@ func TestServeRunsAPIAndWorkerAndStopsOnCancel(t *testing.T) {
 func TestServeWithIssuerRequiresTokens(t *testing.T) {
 	iss := authtest.New(t)
 	cfg := serveCfg + "server:\n  public_url: https://rag.example.com\n" +
-		"auth:\n  oidc: {issuer: '" + iss.URL + "', audience: " + authtest.Audience + "}\n  claims: {groups: groups, tenant: org}\n"
+		"auth:\n  oidc: {issuer: '" + iss.URL + "', audience: " + authtest.Audience + ", client_id: any-rag-ui}\n  claims: {groups: groups, tenant: org}\n" +
+		"ui:\n  session_key: " + strings.Repeat("s", 32) + "\n"
 	base, _, _ := startServe(t, cfg, "0.0.0.0:0")
 	call := func(method, path, tok, body string) (int, http.Header, string) {
 		t.Helper()
@@ -175,10 +176,17 @@ func TestServeWithIssuerRequiresTokens(t *testing.T) {
 			t.Errorf("%s: whoami = %d %q, want 401 naming the resource metadata", name, code, h.Get("WWW-Authenticate"))
 		}
 	}
-	// The web UI mounted by serve uses the same OIDC authenticator as the API.
-	for _, path := range []string{"/", "/search", "/jobs"} {
-		if code, h, _ := call("GET", path, "", ""); code != http.StatusUnauthorized || h.Get("WWW-Authenticate") == "" {
-			t.Errorf("unauthenticated UI GET %s = %d %q, want 401 with WWW-Authenticate", path, code, h.Get("WWW-Authenticate"))
+	// The web UI mounted by serve sends an unauthenticated browser to the login
+	// and still accepts a bearer token like the API.
+	noFollow := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	for _, path := range []string{"/collections", "/search", "/jobs"} {
+		resp, err := noFollow.Get(base + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusSeeOther || !strings.HasPrefix(resp.Header.Get("Location"), "/auth/login") {
+			t.Errorf("unauthenticated UI GET %s = %d %q, want a redirect to /auth/login", path, resp.StatusCode, resp.Header.Get("Location"))
 		}
 	}
 	if code, _, _ := call("GET", "/", acme, ""); code != http.StatusOK {

@@ -101,6 +101,14 @@ func (c Config) Validate() error {
 		if c.Server.PublicURL == "" {
 			bad("server.public_url: required when auth.oidc.issuer is set (it names the protected resource)")
 		}
+		if c.Server.Has(RoleUI) {
+			if c.Auth.OIDC.ClientID == "" {
+				bad("auth.oidc.client_id: required when auth.oidc.issuer is set and server.roles has ui (browser login)")
+			}
+			if len(c.UI.SessionKey) < 32 {
+				bad("ui.session_key: at least 32 characters required when auth.oidc.issuer is set and server.roles has ui")
+			}
+		}
 	}
 	for _, from := range slices.Sorted(maps.Keys(c.Auth.Claims.GroupsMap)) {
 		if to := c.Auth.Claims.GroupsMap[from]; to == "" || to == rag.WildcardGroup {

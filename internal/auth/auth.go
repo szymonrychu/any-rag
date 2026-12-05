@@ -150,6 +150,18 @@ func (v *Verifier) Authenticate(r *http.Request) (rag.Principal, error) {
 	if tok.Subject == "" {
 		return rag.Principal{}, unauthenticated("missing subject")
 	}
+	p, err := v.MapClaims(claims, tok.Subject)
+	if err != nil {
+		return rag.Principal{}, err
+	}
+	return v.resolve(p), nil
+}
+
+// MapClaims maps verified token claims to a principal (tenant and groups) per
+// auth.claims and tenancy, before access.admins resolve. The caller has
+// verified the token that carries claims; this is the one mapping the bearer
+// authenticator and the web login share.
+func (v *Verifier) MapClaims(claims map[string]any, subject string) (rag.Principal, error) {
 	tenant := v.tenancy.DefaultTenant
 	if v.claims.Tenant != "" {
 		c := lookup(claims, v.claims.Tenant)
@@ -163,7 +175,7 @@ func (v *Verifier) Authenticate(r *http.Request) (rag.Principal, error) {
 		}
 	}
 	// AllGroups stays false: only the local loader grants the wildcard.
-	return v.resolve(rag.Principal{Subject: tok.Subject, TenantID: rag.TenantID(tenant), Groups: v.groups(claims)}), nil
+	return rag.Principal{Subject: subject, TenantID: rag.TenantID(tenant), Groups: v.groups(claims)}, nil
 }
 
 // reason names why Verify rejected a token with these (unverified) claims.
