@@ -166,12 +166,12 @@ func (w *walker) block(n ast.Node, inQuote bool) {
 			w.emitLines(c, textKind, "")
 		case *ast.List:
 			for it := v.FirstChild(); it != nil; it = it.NextSibling() {
-				w.emitExtent(it, itemKind)
+				w.emitLineSpan(it, itemKind)
 			}
 		case *ast.Blockquote:
 			w.block(v, true)
 		case *east.Table:
-			w.emitExtent(c, KindTable)
+			w.emitLineSpan(c, KindTable)
 		default:
 			w.block(c, inQuote)
 		}
@@ -226,7 +226,7 @@ func (w *walker) emitLines(n ast.Node, kind, lang string) {
 	}
 	start := w.base + lines.At(0).Start
 	end := w.base + lines.At(lines.Len()-1).Stop
-	end = trimTrailingNewlines(w.src, start, end)
+	end = trimTail(w.src, start, end)
 	txt := strings.Join(parts, "\n")
 	if _, ok := n.(*ast.HTMLBlock); ok {
 		txt = strings.Join(strings.Fields(tagRe.ReplaceAllString(txt, " ")), " ")
@@ -240,11 +240,11 @@ func (w *walker) emitLines(n ast.Node, kind, lang string) {
 	w.add(kind, lang, txt, start, end)
 }
 
-// emitExtent emits a container block (list item or table) as raw source
+// emitLineSpan emits a container block (list item or table) as raw source
 // lines: from the start of its content (after a list marker) to the end of
 // the line before the next block in document order, trailing blank lines
 // trimmed.
-func (w *walker) emitExtent(n ast.Node, kind string) {
+func (w *walker) emitLineSpan(n ast.Node, kind string) {
 	body := w.body()
 	lo := blockStart(n)
 	if lo < 0 {
@@ -259,7 +259,7 @@ func (w *walker) emitExtent(n ast.Node, kind string) {
 			}
 		}
 	}
-	hi = trimBlankLines(body, lo, hi)
+	hi = trimTail(body, lo, hi)
 	w.add(kind, "", string(body[lo:hi]), w.base+lo, w.base+hi)
 }
 
@@ -268,7 +268,7 @@ func (w *walker) emitExtent(n ast.Node, kind string) {
 // block without content.
 func blockStart(n ast.Node) int {
 	switch n.(type) {
-	case *ast.ListItem, *ast.List, *east.Table:
+	case *ast.ListItem, *east.Table:
 		if c := n.FirstChild(); c != nil {
 			return blockStart(c)
 		}
@@ -277,9 +277,9 @@ func blockStart(n ast.Node) int {
 	return n.Pos()
 }
 
-// trimBlankLines moves end back over trailing blank lines (empty, or only
+// trimTail moves end back over trailing blank lines (empty, or only
 // whitespace and quote markers) and the final newline, never before start.
-func trimBlankLines(b []byte, start, end int) int {
+func trimTail(b []byte, start, end int) int {
 	for end > start {
 		ls := bytes.LastIndexByte(b[:end-1], '\n') + 1
 		if ls < start {
@@ -290,11 +290,6 @@ func trimBlankLines(b []byte, start, end int) int {
 		}
 		end = ls
 	}
-	return trimTrailingNewlines(b, start, end)
-}
-
-// trimTrailingNewlines moves end back over newlines, never before start.
-func trimTrailingNewlines(b []byte, start, end int) int {
 	for end > start && b[end-1] == '\n' {
 		end--
 	}
