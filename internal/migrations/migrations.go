@@ -13,6 +13,7 @@ import (
 	"io/fs"
 	"net/url"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -29,8 +30,8 @@ const lockTimeout = 60 * time.Second
 // holding ?, # or % still opens that file; a Windows path becomes /C:/dir/f.db.
 func openSQLiteFile(path string, foreignKeys bool) (*sql.DB, error) {
 	p := filepath.ToSlash(path)
-	if filepath.VolumeName(path) != "" {
-		p = "/" + p
+	if v := filepath.VolumeName(path); len(v) == 2 && v[1] == ':' {
+		p = "/" + p // drive letter: /C:/dir/f.db; a UNC //host/share path stays as is
 	}
 	fk := 0
 	if foreignKeys {
@@ -38,22 +39,51 @@ func openSQLiteFile(path string, foreignKeys bool) (*sql.DB, error) {
 	}
 	dsn := fmt.Sprintf("file:%s?_pragma=busy_timeout(%d)&_pragma=foreign_keys(%d)",
 		(&url.URL{Path: p}).EscapedPath(), lockTimeout.Milliseconds(), fk)
-	return sql.Open("sqlite", dsn)
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return nil, fmt.Errorf("open sqlite %q: %w", path, err)
+	}
+	return db, nil
+}
+
+// isBusy reports whether err is SQLite's SQLITE_BUSY / SQLITE_LOCKED.
+func isBusy(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "SQLITE_BUSY") || strings.Contains(msg, "database is locked")
 }
 
 // sqliteFile returns the on-disk path of db's main database ("" for in-memory)
-// and whether the caller's connections enforce foreign keys. It only reads
-// connection-local state, so it never waits on a competing writer.
+// and whether the caller's connections enforce foreign keys. The caller's
+// connection may carry no busy_timeout, and the query needs the schema lock, so
+// while another process migrates it can hit SQLITE_BUSY; it is retried with
+// backoff for up to lockTimeout instead of setting a pragma on the caller's pool.
 func sqliteFile(ctx context.Context, db *sql.DB) (path string, foreignKeys bool, err error) {
 	conn, err := db.Conn(ctx)
 	if err != nil {
-		return "", false, err
+		return "", false, fmt.Errorf("caller connection: %w", err)
 	}
 	defer func() { _ = conn.Close() }()
-	err = conn.QueryRowContext(ctx, `SELECT
-		(SELECT file FROM pragma_database_list WHERE name = 'main'),
-		(SELECT foreign_keys FROM pragma_foreign_keys)`).Scan(&path, &foreignKeys)
-	return path, foreignKeys, err
+	deadline := time.Now().Add(lockTimeout)
+	for delay := time.Millisecond; ; delay = min(delay*2, 100*time.Millisecond) {
+		err = conn.QueryRowContext(ctx, `SELECT
+			(SELECT file FROM pragma_database_list WHERE name = 'main'),
+			(SELECT foreign_keys FROM pragma_foreign_keys)`).Scan(&path, &foreignKeys)
+		if !isBusy(err) || time.Now().After(deadline) {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return "", false, ctx.Err()
+		case <-time.After(delay):
+		}
+	}
+	if err != nil {
+		return "", false, fmt.Errorf("locate database file: %w", err)
+	}
+	return path, foreignKeys, nil
 }
 
 // lockSQLite takes a cross-process migration lock for the SQLite file at path
@@ -132,7 +162,7 @@ func run(ctx context.Context, db *sql.DB, driver Driver) (string, error) {
 	}
 	sub, err := fs.Sub(files, string(driver))
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("embedded %s migrations: %w", driver, err)
 	}
 	if driver == SQLite {
 		// In-memory databases have no file, are private to one handle, and
@@ -145,7 +175,7 @@ func run(ctx context.Context, db *sql.DB, driver Driver) (string, error) {
 		if path != "" {
 			mdb, err := openSQLiteFile(path, fk)
 			if err != nil {
-				return "", err
+				return "", fmt.Errorf("private handle: %w", err)
 			}
 			defer func() { _ = mdb.Close() }()
 			migrator = mdb
@@ -158,7 +188,7 @@ func run(ctx context.Context, db *sql.DB, driver Driver) (string, error) {
 	}
 	p, err := goose.NewProvider(dialect, migrator, sub, opts...)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("goose provider: %w", err)
 	}
 	if _, err := p.Up(ctx); err != nil {
 		return "", fmt.Errorf("up: %w", err)

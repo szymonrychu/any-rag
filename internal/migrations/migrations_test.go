@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -168,9 +169,18 @@ func TestRunFromSeparateHandlesOnOneFileAllSucceed(t *testing.T) {
 }
 
 func TestRunOpensFileWhoseNameHoldsURISpecialCharacters(t *testing.T) {
+	// "?" is not a legal Windows file name character.
+	name := "a#c%d.db"
+	if runtime.GOOS != "windows" {
+		name = "a?b#c%d.db"
+	}
 	dir := t.TempDir()
-	path := filepath.Join(dir, "a?b#c%d.db")
-	db, err := sql.Open("sqlite", "file:"+(&url.URL{Path: path}).EscapedPath())
+	path := filepath.Join(dir, name)
+	dsn := path // modernc treats a plain path literally unless it holds "?"
+	if runtime.GOOS != "windows" {
+		dsn = (&url.URL{Scheme: "file", Path: path}).String()
+	}
+	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -181,12 +191,15 @@ func TestRunOpensFileWhoseNameHoldsURISpecialCharacters(t *testing.T) {
 	if !exists(t, db, migrations.SQLite, "chunks") {
 		t.Error("schema missing from the named file")
 	}
+	if _, err := os.Stat(path); err != nil {
+		t.Errorf("database file %q not created: %v", name, err)
+	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, e := range entries {
-		if !strings.HasPrefix(e.Name(), "a?b#c%d.db") {
+		if !strings.HasPrefix(e.Name(), name) {
 			t.Errorf("stray file %q: a wrong path was opened", e.Name())
 		}
 	}
