@@ -209,7 +209,8 @@ jobs:
         run: |
           docker image ls --format '{{.Repository}}:{{.Tag}}' | grep '/any-rag:' | xargs -r docker image rm -f
           goreleaser release --snapshot --clean --skip=publish --single-target
-          ! docker image ls --format '{{.Repository}}:{{.Tag}}' | grep -E '^docker\.io/|:latest$'
+          version=$(jq -r .version dist/metadata.json)
+          docker image ls --format '{{.Repository}}:{{.Tag}}' | scripts/assert-snapshot-images.sh "$version"
 
   gitleaks:
     if: github.event.action != 'labeled'
