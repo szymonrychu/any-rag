@@ -31,6 +31,16 @@ func TestServeRefusesNonLoopbackWithoutAuth(t *testing.T) {
 	}
 }
 
+// The client-only config that login and whoami accept (see TestLoginWhoamiLogoutCycle)
+// is refused by serve, naming the server-side keys it lacks (decision 1241).
+func TestServeRefusesAClientOnlyOIDCConfig(t *testing.T) {
+	cfg := cfgFile(t, "remote:\n  url: https://rag.example.com\nauth:\n  oidc: {issuer: 'https://idp.example.com', client_id: any-rag-cli}\n")
+	_, err := runCLI(t, "serve", "--config", cfg)
+	if got := cli.ExitCode(err); got != cli.ExitConfig || err == nil || !strings.Contains(err.Error(), "auth.oidc.audience") {
+		t.Fatalf("exit code = %d (err %v), want %d naming auth.oidc.audience", got, err, cli.ExitConfig)
+	}
+}
+
 type syncBuf struct {
 	mu sync.Mutex
 	b  strings.Builder

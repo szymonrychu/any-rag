@@ -133,10 +133,20 @@ func loadFile(k *koanf.Koanf, explicit string) (map[string]bool, error) {
 	return sources, k.Load(confmap.Provider(doc, "."), nil)
 }
 
+// UserDir is the per-user config directory on every OS: an absolute
+// XDG_CONFIG_HOME when set (os.UserConfigDir honours it on Linux only), else
+// os.UserConfigDir. The config file and the login token cache both live under it.
+func UserDir() (string, error) {
+	if d := os.Getenv("XDG_CONFIG_HOME"); filepath.IsAbs(d) {
+		return d, nil
+	}
+	return os.UserConfigDir()
+}
+
 // findFile returns ./any-rag.yaml, else the one in the user config dir, else "".
 func findFile() string {
 	candidates := []string{fileName}
-	if dir, err := os.UserConfigDir(); err == nil {
+	if dir, err := UserDir(); err == nil {
 		candidates = append(candidates, filepath.Join(dir, "any-rag", fileName))
 	}
 	for _, c := range candidates {
