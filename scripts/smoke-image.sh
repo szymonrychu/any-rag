@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Container smoke test: run the image, wait for /readyz, ingest one document
-# and find it again with a search. Usage: scripts/smoke-image.sh IMAGE
+# and find it again with a search, with the model download path disabled. Usage: scripts/smoke-image.sh IMAGE
 set -euo pipefail
 
 image=${1:?usage: smoke-image.sh IMAGE}
@@ -20,9 +20,18 @@ collections:
 YAML
 chmod 0644 "$dir/config.yaml"
 
+# Prove the model is baked in: with no network at all, the cache must already
+# list it as pulled (a missing model would need a download).
+list=$(docker run --rm --network none "$image" models list)
+printf '%s\n' "$list"
+printf '%s' "$list" | grep -q pulled
+! printf '%s' "$list" | grep -q missing
+
 # The image refuses a non-loopback bind without auth unless told otherwise;
 # the published port is bound to the host loopback only.
-docker run -d --name "$name" -p "127.0.0.1:$port:8080" -v "$dir/config.yaml:/etc/any-rag.yaml:ro" \
+# The proxy points at a dead port, so any model download attempt fails loudly:
+# the smoke only passes when the baked model is used.
+docker run -d --name "$name" -e HTTPS_PROXY=http://127.0.0.1:9 -e HTTP_PROXY=http://127.0.0.1:9 -e NO_PROXY= -p "127.0.0.1:$port:8080" -v "$dir/config.yaml:/etc/any-rag.yaml:ro" \
   "$image" serve --config /etc/any-rag.yaml --listen 0.0.0.0:8080 --insecure >/dev/null
 
 base=http://127.0.0.1:$port

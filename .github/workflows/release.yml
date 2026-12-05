@@ -18,9 +18,6 @@ jobs:
     permissions:
       contents: write # create the GitHub release
       packages: write # push to ghcr.io
-    env:
-      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
-      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -41,13 +38,30 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       # Docker Hub is optional until the repo secrets exist; the namespace is the secret, never hardcoded.
+      # The token is only ever exposed to this probe and to the login step below.
+      - name: Detect Docker Hub credentials
+        id: hub
+        env:
+          USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          if [ -n "$USERNAME" ] && [ -n "$TOKEN" ]; then echo "enabled=true" >> "$GITHUB_OUTPUT"; else echo "enabled=false" >> "$GITHUB_OUTPUT"; fi
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        if: env.DOCKERHUB_USERNAME != '' && env.DOCKERHUB_TOKEN != ''
+        if: steps.hub.outputs.enabled == 'true'
         with:
-          username: ${{ env.DOCKERHUB_USERNAME }}
-          password: ${{ env.DOCKERHUB_TOKEN }}
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      # Move "latest" (and the X.Y tag) only forward: only when this tag is the
+      # highest semver vX.Y.Z tag in the repo (resp. in its X.Y line).
+      - name: Floating tag flags
+        run: |
+          git fetch --tags --force origin
+          all=$(git tag -l 'v[0-9]*.[0-9]*.[0-9]*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V)
+          minor=${GITHUB_REF_NAME%.*}
+          [ "$(printf '%s\n' "$all" | tail -n 1)" = "$GITHUB_REF_NAME" ] && echo "TAG_LATEST=true" >> "$GITHUB_ENV" || echo "TAG_LATEST=false" >> "$GITHUB_ENV"
+          [ "$(printf '%s\n' "$all" | grep -E "^${minor//./\\.}\." | tail -n 1)" = "$GITHUB_REF_NAME" ] && echo "TAG_MINOR=true" >> "$GITHUB_ENV" || echo "TAG_MINOR=false" >> "$GITHUB_ENV"
       - name: goreleaser
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          DOCKERHUB_NAMESPACE: ${{ env.DOCKERHUB_TOKEN != '' && env.DOCKERHUB_USERNAME || '' }}
+          DOCKERHUB_NAMESPACE: ${{ steps.hub.outputs.enabled == 'true' && secrets.DOCKERHUB_USERNAME || '' }}
         run: goreleaser release --clean --release-notes "$RUNNER_TEMP/notes.md"

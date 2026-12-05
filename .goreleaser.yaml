@@ -48,8 +48,12 @@ dockers_v2:
       - '{{ with index .Env "DOCKERHUB_NAMESPACE" }}docker.io/{{ . }}/any-rag{{ end }}'
     tags:
       - "{{ .Version }}"
-      - "{{ .Major }}.{{ .Minor }}"
-      - latest
+      # The floating tags only move forward: TAG_MINOR / TAG_LATEST are set by
+      # release.yml (true only for the highest tag of the line / of the repo).
+      - '{{ if eq (index .Env "TAG_MINOR") "true" }}{{ .Major }}.{{ .Minor }}{{ end }}'
+      - '{{ if eq (index .Env "TAG_LATEST") "true" }}latest{{ end }}'
+    # BuildKit SBOM attestation attached to the pushed image (not loadable locally).
+    sbom: true
     labels:
       org.opencontainers.image.source: "https://github.com/szymonrychu/any-rag"
       org.opencontainers.image.licenses: Apache-2.0
