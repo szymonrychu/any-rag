@@ -1,0 +1,15 @@
+{
+  "chunks": [
+    {
+      "ordinal": 0,
+      "kind": "table",
+      "heading_path": "Tables",
+      "text": "| a | b |\n|---|---|\n| 1 | 2 |\n| 3 | 4 |",
+      "start_line": 3,
+      "end_line": 6,
+      "start_byte": 10,
+      "end_byte": 49,
+      "chunk_hash": "7507e2ccd4b625de72d443300441e0f30ac27d886156e718387fde62e4ea1575"
+    }
+  ]
+}

@@ -1,0 +1,22 @@
+{
+  "front_matter": {
+    "tags": [
+      "a",
+      "b"
+    ],
+    "title": "Front matter"
+  },
+  "chunks": [
+    {
+      "ordinal": 0,
+      "kind": "paragraph",
+      "heading_path": "Intro",
+      "text": "Body text.",
+      "start_line": 7,
+      "end_line": 7,
+      "start_byte": 50,
+      "end_byte": 60,
+      "chunk_hash": "0673b6a3675529ef890751531384220a3e61cfcbc6d8962507f5edae4a6859a2"
+    }
+  ]
+}

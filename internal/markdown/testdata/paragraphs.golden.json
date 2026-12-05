@@ -1,0 +1,33 @@
+{
+  "front_matter": {
+    "tags": [
+      "a",
+      "b"
+    ],
+    "title": "Hello"
+  },
+  "chunks": [
+    {
+      "ordinal": 0,
+      "kind": "paragraph",
+      "heading_path": "Top",
+      "text": "Intro paragraph\nspanning two lines.",
+      "start_line": 7,
+      "end_line": 8,
+      "start_byte": 41,
+      "end_byte": 76,
+      "chunk_hash": "688c66aab3a0b7f986d208717025ccdfa7a3ee29230fd1cf3179acd81acd1106"
+    },
+    {
+      "ordinal": 1,
+      "kind": "paragraph",
+      "heading_path": "Top \u003e Sub",
+      "text": "Second paragraph.",
+      "start_line": 12,
+      "end_line": 12,
+      "start_byte": 86,
+      "end_byte": 103,
+      "chunk_hash": "d99aaf6273df6bf04ba54effcce98afec72e8c7d9cb8e271bcb2dbae7d53a084"
+    }
+  ]
+}

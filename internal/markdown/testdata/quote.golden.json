@@ -1,0 +1,26 @@
+{
+  "chunks": [
+    {
+      "ordinal": 0,
+      "kind": "quote",
+      "heading_path": "Quotes",
+      "text": "first quoted\nstill first",
+      "start_line": 3,
+      "end_line": 4,
+      "start_byte": 12,
+      "end_byte": 38,
+      "chunk_hash": "e8f106124fffdf43f3c927be3fc21a80aee8532b0571bc7623d62ff44b19c70f"
+    },
+    {
+      "ordinal": 1,
+      "kind": "quote",
+      "heading_path": "Quotes",
+      "text": "second quoted",
+      "start_line": 6,
+      "end_line": 6,
+      "start_byte": 43,
+      "end_byte": 56,
+      "chunk_hash": "2bb0519fdff01edfce6e31fdcc6e952d871d20f1ac64afbcc4999defbd32a003"
+    }
+  ]
+}

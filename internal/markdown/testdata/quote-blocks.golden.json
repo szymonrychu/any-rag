@@ -1,0 +1,49 @@
+{
+  "chunks": [
+    {
+      "ordinal": 0,
+      "kind": "quote",
+      "heading_path": "Quote blocks",
+      "text": "intro",
+      "start_line": 3,
+      "end_line": 3,
+      "start_byte": 18,
+      "end_byte": 23,
+      "chunk_hash": "b1c86b1c47ed912d1ef262c23027a1e2bd728e1b677e1a114978fd432f5cf942"
+    },
+    {
+      "ordinal": 1,
+      "kind": "code",
+      "heading_path": "Quote blocks",
+      "text": "echo hi",
+      "start_line": 6,
+      "end_line": 6,
+      "start_byte": 36,
+      "end_byte": 43,
+      "lang": "sh",
+      "chunk_hash": "7c8eba59c9cebef3e6b93b15ea619d1acf19ffb345030f3a5ca04e425084536c"
+    },
+    {
+      "ordinal": 2,
+      "kind": "table",
+      "heading_path": "Quote blocks",
+      "text": "| a | b |\n\u003e |---|---|\n\u003e | 1 | 2 |",
+      "start_line": 9,
+      "end_line": 11,
+      "start_byte": 54,
+      "end_byte": 87,
+      "chunk_hash": "e52db764d78ef18e593d8ff879fa0cfa94b624b763bbf36dbbd85a63d43ca98a"
+    },
+    {
+      "ordinal": 3,
+      "kind": "paragraph",
+      "heading_path": "Quote blocks",
+      "text": "after",
+      "start_line": 13,
+      "end_line": 13,
+      "start_byte": 89,
+      "end_byte": 94,
+      "chunk_hash": "fdbbf27a4e3b1b4b45491fb2e1653bbdd946f3ede6d5685e0db1ce4093f72605"
+    }
+  ]
+}

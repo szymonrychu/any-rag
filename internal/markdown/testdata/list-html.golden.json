@@ -1,0 +1,48 @@
+{
+  "chunks": [
+    {
+      "ordinal": 0,
+      "kind": "list_item",
+      "heading_path": "After list",
+      "text": "one",
+      "start_line": 3,
+      "end_line": 3,
+      "start_byte": 16,
+      "end_byte": 19,
+      "chunk_hash": "0f68eb77bce89758f8dbf29d9f195630020fbb77e6cc8044547459e012391b43"
+    },
+    {
+      "ordinal": 1,
+      "kind": "list_item",
+      "heading_path": "After list",
+      "text": "two",
+      "start_line": 4,
+      "end_line": 4,
+      "start_byte": 22,
+      "end_byte": 25,
+      "chunk_hash": "cd8187ff4c5bb6e69f4f12e53022ce8ff2323d29844035dfb5517fe5b50d23b9"
+    },
+    {
+      "ordinal": 2,
+      "kind": "paragraph",
+      "heading_path": "After list",
+      "text": "raw html",
+      "start_line": 5,
+      "end_line": 7,
+      "start_byte": 26,
+      "end_byte": 61,
+      "chunk_hash": "8c28b30728891bd1bc872a77063e07a784799cadb362a419a3482cfe57d01c65"
+    },
+    {
+      "ordinal": 3,
+      "kind": "paragraph",
+      "heading_path": "After list",
+      "text": "done",
+      "start_line": 9,
+      "end_line": 9,
+      "start_byte": 63,
+      "end_byte": 67,
+      "chunk_hash": "8170bf1fc78108cd868ff47feecc3066ab5e64a4b3db57ae3b8283fa7d5da425"
+    }
+  ]
+}

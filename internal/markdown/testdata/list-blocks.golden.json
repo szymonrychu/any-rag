@@ -1,0 +1,59 @@
+{
+  "chunks": [
+    {
+      "ordinal": 0,
+      "kind": "list_item",
+      "heading_path": "Items",
+      "text": "b\n  | a | b |\n  |---|---|\n  | 1 | 2 |",
+      "start_line": 3,
+      "end_line": 6,
+      "start_byte": 11,
+      "end_byte": 48,
+      "chunk_hash": "66ed8c5263b2ee0fd2ba72e4e668a81cf6f3897edc8769af17712a6ca4a8e761"
+    },
+    {
+      "ordinal": 1,
+      "kind": "list_item",
+      "heading_path": "Items",
+      "text": "c\n  ```go\n  x := 1\n  ```",
+      "start_line": 7,
+      "end_line": 10,
+      "start_byte": 51,
+      "end_byte": 75,
+      "chunk_hash": "756d9f16a1c849f9daa02707f52cdebd4e0c087ab649ad15e2e28489b57fa51d"
+    },
+    {
+      "ordinal": 2,
+      "kind": "list_item",
+      "heading_path": "Items",
+      "text": "d",
+      "start_line": 11,
+      "end_line": 11,
+      "start_byte": 78,
+      "end_byte": 79,
+      "chunk_hash": "a76486e9a0a026426e2868217953ea656b7452eb633dc1be86ae96241391a49c"
+    },
+    {
+      "ordinal": 3,
+      "kind": "list_item",
+      "heading_path": "Items",
+      "text": "one\n   ```\n   ```",
+      "start_line": 13,
+      "end_line": 15,
+      "start_byte": 84,
+      "end_byte": 101,
+      "chunk_hash": "9fee127d9f7458aba1f7b86403140f48792f8ba048b2d36c480b12fec0c1e6b5"
+    },
+    {
+      "ordinal": 4,
+      "kind": "list_item",
+      "heading_path": "Items",
+      "text": "two",
+      "start_line": 16,
+      "end_line": 16,
+      "start_byte": 105,
+      "end_byte": 108,
+      "chunk_hash": "a158f51a66ed309d7d04f104c4c68d05cc7b18d7cbddaa217bbfb59f067cfc37"
+    }
+  ]
+}

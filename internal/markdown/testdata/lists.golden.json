@@ -1,0 +1,48 @@
+{
+  "chunks": [
+    {
+      "ordinal": 0,
+      "kind": "list_item",
+      "heading_path": "Lists",
+      "text": "one\n  - nested a\n  - nested b",
+      "start_line": 3,
+      "end_line": 5,
+      "start_byte": 11,
+      "end_byte": 40,
+      "chunk_hash": "4835341fbc4d36bcedd71c61028135559c78ed63d2d545164e8ff0c019df415a"
+    },
+    {
+      "ordinal": 1,
+      "kind": "list_item",
+      "heading_path": "Lists",
+      "text": "two",
+      "start_line": 6,
+      "end_line": 6,
+      "start_byte": 43,
+      "end_byte": 46,
+      "chunk_hash": "4fe812b35b07b684b8457c9ae7cd08a88b012684f20652de012935679c6eacf6"
+    },
+    {
+      "ordinal": 2,
+      "kind": "list_item",
+      "heading_path": "Lists",
+      "text": "first",
+      "start_line": 8,
+      "end_line": 8,
+      "start_byte": 51,
+      "end_byte": 56,
+      "chunk_hash": "de13800294dd0da24d5628d452c3ab468ce94d4f9c2badf914f0e9a74a9aebc1"
+    },
+    {
+      "ordinal": 3,
+      "kind": "list_item",
+      "heading_path": "Lists",
+      "text": "second",
+      "start_line": 9,
+      "end_line": 9,
+      "start_byte": 60,
+      "end_byte": 66,
+      "chunk_hash": "3d05a422e26e5a38c9542de55ef152f89d3ea9204ee4d9363f276d52e481a2aa"
+    }
+  ]
+}
