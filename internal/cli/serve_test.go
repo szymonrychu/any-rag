@@ -175,6 +175,15 @@ func TestServeWithIssuerRequiresTokens(t *testing.T) {
 			t.Errorf("%s: whoami = %d %q, want 401 naming the resource metadata", name, code, h.Get("WWW-Authenticate"))
 		}
 	}
+	// The web UI mounted by serve uses the same OIDC authenticator as the API.
+	for _, path := range []string{"/", "/search", "/jobs"} {
+		if code, h, _ := call("GET", path, "", ""); code != http.StatusUnauthorized || h.Get("WWW-Authenticate") == "" {
+			t.Errorf("unauthenticated UI GET %s = %d %q, want 401 with WWW-Authenticate", path, code, h.Get("WWW-Authenticate"))
+		}
+	}
+	if code, _, _ := call("GET", "/", acme, ""); code != http.StatusOK {
+		t.Errorf("authenticated UI GET / = %d, want 200", code)
+	}
 	if code, _, body := call("GET", "/.well-known/oauth-protected-resource", "", ""); code != 200 || !strings.Contains(body, `"authorization_servers":["`+iss.URL+`"]`) {
 		t.Errorf("resource metadata = %d %s", code, body)
 	}

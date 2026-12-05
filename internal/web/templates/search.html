@@ -1,0 +1,10 @@
+{{template "head" .}}
+<h1>Search</h1>
+<form action="/search" method="get" hx-get="/search" hx-target="#results" hx-push-url="true">
+<input type="search" name="q" value="{{.Query}}" required>
+<select name="collection"><option value="">All collections</option>{{range .Collections}}<option value="{{.Name}}"{{if eq .Name $.Collection}} selected{{end}}>{{.Name}}</option>{{end}}</select>
+<select name="mode">{{range .Modes}}<option value="{{.}}"{{if eq . $.Mode}} selected{{end}}>{{.}}</option>{{end}}</select>
+<button type="submit">Search</button>
+</form>
+<div id="results">{{template "results" .}}</div>
+{{template "foot" .}}

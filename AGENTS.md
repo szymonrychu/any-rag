@@ -20,7 +20,8 @@ All packages are under `internal/` except `cmd/` and `tools/`.
 - `tools/gendocs`: generates config schema and CLI reference docs
 - `docs/reference`: the generated references; `embed.go` embeds `config.schema.json` for `config schema`
 
-Dependency direction: `cli`, `api`, `mcpserver`, `web` depend on `rag` only (plus `config`, `auth`);
+Dependency direction: `cli`, `api`, `mcpserver` depend on `rag` only (plus `config`, `auth`); `web` depends on `rag`
+and `api` (only for `api.Authenticator`, `ErrUnauthenticated` and `DefaultMaxUpload`, so the UI has no auth path of its own);
 `engine` and `client` implement `rag.Service`. Nothing outside `engine` imports `store`.
 
 ## Commands

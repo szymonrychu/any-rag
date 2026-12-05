@@ -14,6 +14,7 @@ import (
 	"github.com/szymonrychu/any-rag/internal/auth"
 	"github.com/szymonrychu/any-rag/internal/config"
 	"github.com/szymonrychu/any-rag/internal/engine"
+	"github.com/szymonrychu/any-rag/internal/web"
 )
 
 func newServeCmd(deps *rootDeps) *cobra.Command {
@@ -54,16 +55,20 @@ func runServe(ctx context.Context, cmd *cobra.Command, cfg *config.Config, deps 
 	}
 	defer func() { err = errors.Join(err, e.Close()) }()
 	o := api.Options{Log: log}
-	if cfg.Server.Has(config.RoleAPI) {
-		o.Service, o.Auth = e, api.Local(e.LocalPrincipal())
-		if iss := cfg.Auth.OIDC.Issuer; iss != "" {
-			v, err := auth.New(ctx, cfg.Auth, cfg.Tenancy, e.Resolve)
-			if err != nil {
-				return err
-			}
-			o.Auth = v.Authenticate
-			o.Resource = api.NewProtectedResource(cfg.Server.PublicURL, iss)
+	authn := api.Local(e.LocalPrincipal())
+	if iss := cfg.Auth.OIDC.Issuer; iss != "" && (cfg.Server.Has(config.RoleAPI) || cfg.Server.Has(config.RoleUI)) {
+		v, err := auth.New(ctx, cfg.Auth, cfg.Tenancy, e.Resolve)
+		if err != nil {
+			return err
 		}
+		authn = v.Authenticate
+		o.Resource = api.NewProtectedResource(cfg.Server.PublicURL, iss)
+	}
+	if cfg.Server.Has(config.RoleAPI) {
+		o.Service, o.Auth = e, authn
+	}
+	if cfg.Server.Has(config.RoleUI) {
+		o.UI = web.New(web.Options{Service: e, Auth: authn, Resource: o.Resource, Log: log})
 	}
 	ln, err := net.Listen("tcp", cfg.Server.Listen)
 	if err != nil {

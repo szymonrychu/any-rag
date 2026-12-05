@@ -1,0 +1,15 @@
+{{template "head" .}}
+<h1>{{.Collection.Name}}</h1>
+{{if .Msg}}<p>{{.Msg}}</p>{{end}}
+<form action="/search" method="get">
+<input type="hidden" name="collection" value="{{.Collection.Name}}">
+<input type="search" name="q" placeholder="Search this collection" required>
+<button type="submit">Search</button>
+</form>
+<h2>Upload Markdown</h2>
+<form action="{{uploadURL .Collection.Name}}" method="post" enctype="multipart/form-data">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<input type="file" name="file" accept=".md,.markdown,text/markdown" multiple required>
+<button type="submit">Upload</button>
+</form>
+{{template "foot" .}}

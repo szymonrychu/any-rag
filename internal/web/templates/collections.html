@@ -1,0 +1,10 @@
+{{template "head" .}}
+<h1>Collections</h1>
+{{if .Collections}}
+<table>
+<tr><th>Name</th><th>Full-text language</th><th>Created</th></tr>
+{{range .Collections}}<tr><td><a href="{{collectionURL .Name}}">{{.Name}}</a></td><td>{{.FTSLanguage}}</td><td>{{.CreatedAt.Format "2006-01-02 15:04"}}</td></tr>
+{{end}}
+</table>
+{{else}}<p class="muted">No collections visible.</p>{{end}}
+{{template "foot" .}}
