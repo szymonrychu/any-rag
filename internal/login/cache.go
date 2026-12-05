@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/szymonrychu/any-rag/internal/config"
 )
 
 // Entry is the cached credential of one remote.
@@ -29,9 +31,9 @@ type Cache struct{ path string }
 // NewCache returns the cache stored at path.
 func NewCache(path string) *Cache { return &Cache{path: path} }
 
-// DefaultCache is <user config dir>/any-rag/tokens.json.
+// DefaultCache is <config.UserDir>/any-rag/tokens.json.
 func DefaultCache() (*Cache, error) {
-	dir, err := os.UserConfigDir()
+	dir, err := config.UserDir()
 	if err != nil {
 		return nil, fmt.Errorf("token cache: %w", err)
 	}
