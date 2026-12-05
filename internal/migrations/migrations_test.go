@@ -1,0 +1,225 @@
+package migrations_test
+
+import (
+	"context"
+	"database/sql"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+
+	_ "github.com/jackc/pgx/v5/stdlib"
+	"github.com/szymonrychu/any-rag/internal/migrations"
+	_ "modernc.org/sqlite"
+)
+
+var tables = []string{
+	"instance", "tenants", "embedding_spaces", "collections", "documents", "document_groups",
+	"chunks", "embeddings", "jobs", "changes", "sync_peers",
+}
+
+func openSQLite(t *testing.T) *sql.DB {
+	t.Helper()
+	dsn := filepath.Join(t.TempDir(), "a.db") + "?_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)"
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	return db
+}
+
+// openPostgres returns a database from ANY_RAG_TEST_POSTGRES_URL, emptied first.
+// CI provides it; without it the Postgres test is skipped.
+func openPostgres(t *testing.T) *sql.DB {
+	t.Helper()
+	url := os.Getenv("ANY_RAG_TEST_POSTGRES_URL")
+	if url == "" {
+		t.Skip("ANY_RAG_TEST_POSTGRES_URL not set; Postgres migrations are proven in CI")
+	}
+	db, err := sql.Open("pgx", url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if _, err := db.Exec("DROP SCHEMA public CASCADE; CREATE SCHEMA public"); err != nil {
+		t.Fatal(err)
+	}
+	return db
+}
+
+func exists(t *testing.T, db *sql.DB, driver, table string) bool {
+	t.Helper()
+	q := "SELECT count(*) FROM sqlite_master WHERE name = ?"
+	if driver == "postgres" {
+		q = "SELECT count(*) FROM information_schema.tables WHERE table_name = $1"
+	}
+	var n int
+	if err := db.QueryRow(q, table).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n > 0
+}
+
+func TestRunAppliesAllTablesFromEmpty(t *testing.T) {
+	cases := map[string]func(*testing.T) *sql.DB{"sqlite": openSQLite, "postgres": openPostgres}
+	for driver, open := range cases {
+		t.Run(driver, func(t *testing.T) {
+			db := open(t)
+			if _, err := migrations.Run(context.Background(), db, driver); err != nil {
+				t.Fatal(err)
+			}
+			for _, tbl := range tables {
+				if !exists(t, db, driver, tbl) {
+					t.Errorf("table %s missing", tbl)
+				}
+			}
+			var name string
+			if err := db.QueryRow("SELECT name FROM tenants WHERE id = 'default'").Scan(&name); err != nil {
+				t.Errorf("default tenant: %v", err)
+			}
+		})
+	}
+}
+
+func TestRunKeepsOneStableInstanceIDAcrossRunsAndConcurrentStarts(t *testing.T) {
+	cases := map[string]func(*testing.T) *sql.DB{"sqlite": openSQLite, "postgres": openPostgres}
+	for driver, open := range cases {
+		t.Run(driver, func(t *testing.T) {
+			db := open(t)
+			ids := make([]string, 4)
+			var wg sync.WaitGroup
+			for i := range ids {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					id, err := migrations.Run(context.Background(), db, driver)
+					if err != nil {
+						t.Error(err)
+					}
+					ids[i] = id
+				}()
+			}
+			wg.Wait()
+			again, err := migrations.Run(context.Background(), db, driver)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, id := range append(ids, again) {
+				if id != again {
+					t.Fatalf("instance ids differ: %v vs %s", ids, again)
+				}
+			}
+			if len(again) != 36 || again[14] != '7' {
+				t.Errorf("instance id %q is not a UUIDv7", again)
+			}
+		})
+	}
+}
+
+func TestRunRejectsUnknownDriver(t *testing.T) {
+	if _, err := migrations.Run(context.Background(), openSQLite(t), "mysql"); err == nil {
+		t.Fatal("want error")
+	}
+}
+
+func TestMigrationsAreForwardOnly(t *testing.T) {
+	for _, dir := range []string{"sqlite", "postgres"} {
+		files, err := filepath.Glob(filepath.Join(dir, "*.sql"))
+		if err != nil || len(files) == 0 {
+			t.Fatalf("no migrations in %s: %v", dir, err)
+		}
+		for _, f := range files {
+			b, err := os.ReadFile(f)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(string(b), "+goose Down") {
+				t.Errorf("%s has a Down section; migrations are forward-only", f)
+			}
+		}
+	}
+}
+
+func TestCrossTenantReferencesAreRejected(t *testing.T) {
+	cases := map[string]func(*testing.T) *sql.DB{"sqlite": openSQLite, "postgres": openPostgres}
+	for driver, open := range cases {
+		t.Run(driver, func(t *testing.T) {
+			db := open(t)
+			if _, err := migrations.Run(context.Background(), db, driver); err != nil {
+				t.Fatal(err)
+			}
+			ph := func(n int) string {
+				if driver == "postgres" {
+					return "$" + string(rune('0'+n))
+				}
+				return "?"
+			}
+			mustExec := func(q string, args ...any) error {
+				_, err := db.Exec(q, args...)
+				return err
+			}
+			if err := mustExec("INSERT INTO tenants (id, name) VALUES ('t2', 't2')"); err != nil {
+				t.Fatal(err)
+			}
+			if err := mustExec("INSERT INTO embedding_spaces (space_key, provider, model, dims) VALUES ('k', 'p', 'm', 3)"); err != nil {
+				t.Fatal(err)
+			}
+			if err := mustExec("INSERT INTO collections (id, tenant_id, name, space_id) VALUES ('c1', 'default', 'c', 1)"); err != nil {
+				t.Fatal(err)
+			}
+			doc := "INSERT INTO documents (id, tenant_id, collection_id, path, content_hash, origin_instance_id) VALUES (" +
+				ph(1) + ", " + ph(2) + ", 'c1', " + ph(3) + ", 'h', 'o')"
+			if err := mustExec(doc, "d1", "default", "a.md"); err != nil {
+				t.Fatalf("same-tenant document: %v", err)
+			}
+			if err := mustExec(doc, "d2", "t2", "b.md"); err == nil {
+				t.Error("document in another tenant's collection must be rejected")
+			}
+			chunk := "INSERT INTO chunks (id, tenant_id, document_id, ordinal, kind, chunk_hash, text, start_line, end_line, start_byte, end_byte) " +
+				"VALUES ('k1', 't2', 'd1', 0, 'paragraph', 'h', 'x', 1, 1, 0, 1)"
+			if err := mustExec(chunk); err == nil {
+				t.Error("chunk of another tenant's document must be rejected")
+			}
+		})
+	}
+}
+
+func TestSQLiteFTSStaysInSyncAfterVacuum(t *testing.T) {
+	db := openSQLite(t)
+	if _, err := migrations.Run(context.Background(), db, "sqlite"); err != nil {
+		t.Fatal(err)
+	}
+	stmts := []string{
+		"INSERT INTO embedding_spaces (space_key, provider, model, dims) VALUES ('k', 'p', 'm', 3)",
+		"INSERT INTO collections (id, tenant_id, name, space_id) VALUES ('c1', 'default', 'c', 1)",
+		"INSERT INTO documents (id, tenant_id, collection_id, path, content_hash, origin_instance_id) VALUES ('d1', 'default', 'c1', 'a.md', 'h', 'o')",
+	}
+	for i, id := range []string{"zz", "mm", "aa"} {
+		stmts = append(stmts, "INSERT INTO chunks (id, tenant_id, document_id, ordinal, kind, chunk_hash, text, start_line, end_line, start_byte, end_byte) "+
+			"VALUES ('"+id+"', 'default', 'd1', "+string(rune('0'+i))+", 'paragraph', 'h', 'needle "+id+"', 1, 1, 0, 1)")
+	}
+	stmts = append(stmts, "DELETE FROM chunks WHERE id = 'zz'", "VACUUM")
+	for _, s := range stmts {
+		if _, err := db.Exec(s); err != nil {
+			t.Fatalf("%s: %v", s, err)
+		}
+	}
+	rows, err := db.Query("SELECT c.id FROM chunks_fts f JOIN chunks c ON c.seq = f.rowid WHERE chunks_fts MATCH 'needle' ORDER BY c.id")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = rows.Close() }()
+	var got []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, id)
+	}
+	if len(got) != 2 || got[0] != "aa" || got[1] != "mm" {
+		t.Errorf("fts hits after vacuum = %v, want [aa mm]", got)
+	}
+}
