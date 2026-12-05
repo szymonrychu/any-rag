@@ -78,7 +78,7 @@ func RunLexical(t *testing.T, open Opener) {
 		if got := search(f, admin, 100, "needle"); len(got) != 31 {
 			t.Errorf("admin sees %d hits, want 31", len(got))
 		}
-		wild := rag.Principal{Subject: "w", TenantID: f.a.TenantID, Groups: []string{"*"}}
+		wild := rag.Principal{Subject: "w", TenantID: f.a.TenantID, Groups: []string{rag.WildcardGroup}}
 		if got := search(f, wild, 100, "needle"); len(got) != 0 {
 			t.Errorf("literal * group without AllGroups sees %v", got)
 		}

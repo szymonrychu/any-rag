@@ -134,3 +134,29 @@ func TestDefaultLocalPrincipalCanWriteWhatRulesStamp(t *testing.T) {
 		t.Errorf("default local principal denied: %v", err)
 	}
 }
+
+func TestAllGroupsOnlyFromLocalPrincipal(t *testing.T) {
+	r := rules(t, []string{"root"})
+	if got := r.Resolve(rag.Principal{Subject: "x", Groups: []string{rag.WildcardGroup}}); got.AllGroups || got.BypassACL() {
+		t.Errorf("Resolve granted AllGroups to a literal * group: %+v", got)
+	}
+	tests := []struct {
+		name   string
+		groups []string
+		want   bool
+	}{
+		{"wildcard among groups", []string{"*", "x"}, true},
+		{"no wildcard", []string{"x"}, false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			p := LocalPrincipal(config.Principal{Subject: "local", Groups: tc.groups}, "default")
+			if p.AllGroups != tc.want {
+				t.Errorf("AllGroups = %v, want %v", p.AllGroups, tc.want)
+			}
+			if got := r.Resolve(p); got.AllGroups != tc.want {
+				t.Errorf("Resolve changed AllGroups to %v", got.AllGroups)
+			}
+		})
+	}
+}

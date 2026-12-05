@@ -15,7 +15,7 @@ import (
 // the store arrive with the ingest milestone (M15).
 type Engine struct {
 	embedders *embed.Registry
-	local     rag.Principal
+	principal rag.Principal
 }
 
 // New builds the engine from validated config: access rules, the local
@@ -33,11 +33,11 @@ func New(cfg *config.Config) (*Engine, error) {
 		return nil, err
 	}
 	p := rules.Resolve(access.LocalPrincipal(cfg.Local.Principal, rag.TenantID(cfg.Tenancy.DefaultTenant)))
-	return &Engine{embedders: reg, local: p}, nil
+	return &Engine{embedders: reg, principal: p}, nil
 }
 
 // LocalPrincipal is the identity of local, unauthenticated commands.
-func (e *Engine) LocalPrincipal() rag.Principal { return e.local }
+func (e *Engine) LocalPrincipal() rag.Principal { return e.principal }
 
 // Embedder returns the embedder configured under name.
 func (e *Engine) Embedder(name string) (embed.Embedder, bool) { return e.embedders.Get(name) }
