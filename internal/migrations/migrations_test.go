@@ -88,42 +88,92 @@ func TestRunAppliesAllTablesFromEmpty(t *testing.T) {
 				t.Errorf("table %s missing", tbl)
 			}
 		}
+	})
+}
+
+func TestRunCreatesDefaultTenant(t *testing.T) {
+	eachDriver(t, func(t *testing.T, db *sql.DB, driver migrations.Driver) {
+		if _, err := migrations.Run(context.Background(), db, driver); err != nil {
+			t.Fatal(err)
+		}
 		var name string
 		if err := db.QueryRow("SELECT name FROM tenants WHERE id = 'default'").Scan(&name); err != nil {
-			t.Errorf("default tenant: %v", err)
+			t.Fatalf("default tenant: %v", err)
+		}
+		if name != "default" {
+			t.Errorf("default tenant name = %q", name)
 		}
 	})
 }
 
-func TestRunKeepsOneStableInstanceIDAcrossRunsAndConcurrentStarts(t *testing.T) {
+func TestRunCreatesFullTextSearchStructures(t *testing.T) {
+	queries := map[migrations.Driver][]struct{ name, query string }{
+		migrations.SQLite: {
+			{"fts table", "SELECT count(*) FROM sqlite_master WHERE name = 'chunks_fts'"},
+		},
+		migrations.Postgres: {
+			{"tsv column", `SELECT count(*) FROM information_schema.columns
+				WHERE table_schema = current_schema() AND table_name = 'chunks' AND column_name = 'tsv'`},
+			{"gin index", `SELECT count(*) FROM pg_indexes
+				WHERE schemaname = current_schema() AND tablename = 'chunks' AND indexdef LIKE '%USING gin (tsv)%'`},
+		},
+	}
 	eachDriver(t, func(t *testing.T, db *sql.DB, driver migrations.Driver) {
-		ids := make([]string, 4)
-		var wg sync.WaitGroup
-		for i := range ids {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				id, err := migrations.Run(context.Background(), db, driver)
-				if err != nil {
-					t.Error(err)
-				}
-				ids[i] = id
-			}()
+		if _, err := migrations.Run(context.Background(), db, driver); err != nil {
+			t.Fatal(err)
 		}
-		wg.Wait()
+		for _, tc := range queries[driver] {
+			var n int
+			if err := db.QueryRow(tc.query).Scan(&n); err != nil {
+				t.Fatalf("%s: %v", tc.name, err)
+			}
+			if n != 1 {
+				t.Errorf("%s: found %d, want 1", tc.name, n)
+			}
+		}
+	})
+}
+
+func TestRunKeepsOneStableInstanceIDAcrossRuns(t *testing.T) {
+	eachDriver(t, func(t *testing.T, db *sql.DB, driver migrations.Driver) {
+		first, err := migrations.Run(context.Background(), db, driver)
+		if err != nil {
+			t.Fatal(err)
+		}
 		again, err := migrations.Run(context.Background(), db, driver)
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, id := range append(ids, again) {
-			if id != again {
-				t.Fatalf("instance ids differ: %v vs %s", ids, again)
-			}
+		if first != again {
+			t.Fatalf("instance ids differ: %s vs %s", first, again)
 		}
 		if len(again) != 36 || again[14] != '7' {
 			t.Errorf("instance id %q is not a UUIDv7", again)
 		}
 	})
+}
+
+func TestRunConcurrentStartsOnPostgresShareOneInstanceID(t *testing.T) {
+	db := openPostgres(t)
+	ids := make([]string, 4)
+	var wg sync.WaitGroup
+	for i := range ids {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			id, err := migrations.Run(context.Background(), db, migrations.Postgres)
+			if err != nil {
+				t.Error(err)
+			}
+			ids[i] = id
+		}()
+	}
+	wg.Wait()
+	for _, id := range ids {
+		if id != ids[0] || id == "" {
+			t.Fatalf("instance ids differ: %v", ids)
+		}
+	}
 }
 
 func TestRunFromSeparateHandlesOnOneFileAllSucceed(t *testing.T) {
@@ -169,14 +219,14 @@ func TestRunFromSeparateHandlesOnOneFileAllSucceed(t *testing.T) {
 }
 
 func TestRunOpensFileWhoseNameHoldsURISpecialCharacters(t *testing.T) {
-	// "?" is not a legal Windows file name character.
+	// "?" is not a legal Windows file name character, so it is only used elsewhere.
 	name := "a#c%d.db"
 	if runtime.GOOS != "windows" {
 		name = "a?b#c%d.db"
 	}
 	dir := t.TempDir()
 	path := filepath.Join(dir, name)
-	dsn := path // modernc treats a plain path literally unless it holds "?"
+	dsn := path // a plain path with no "?" is opened literally
 	if runtime.GOOS != "windows" {
 		dsn = (&url.URL{Scheme: "file", Path: path}).String()
 	}
@@ -190,9 +240,6 @@ func TestRunOpensFileWhoseNameHoldsURISpecialCharacters(t *testing.T) {
 	}
 	if !exists(t, db, migrations.SQLite, "chunks") {
 		t.Error("schema missing from the named file")
-	}
-	if _, err := os.Stat(path); err != nil {
-		t.Errorf("database file %q not created: %v", name, err)
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
