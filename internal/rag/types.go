@@ -2,16 +2,9 @@ package rag
 
 import "time"
 
-// Principal is the authenticated caller; the tenant comes from it.
+// Principal is the authenticated caller; the tenant comes from it. Whoami
+// reports it as is.
 type Principal struct {
-	Subject  string
-	TenantID string
-	Groups   []string
-	Admin    bool
-}
-
-// PrincipalInfo is what Whoami reports about a principal.
-type PrincipalInfo struct {
 	Subject  string   `json:"subject"`
 	TenantID string   `json:"tenant_id"`
 	Groups   []string `json:"groups"`
@@ -117,12 +110,22 @@ type IngestResult struct {
 	JobIDs []JobID `json:"job_ids"`
 }
 
+// SearchMode selects how a search ranks chunks.
+type SearchMode string
+
+// Search modes.
+const (
+	SearchHybrid  SearchMode = "hybrid"
+	SearchVector  SearchMode = "vector"
+	SearchLexical SearchMode = "lexical"
+)
+
 // SearchRequest is a query against one or more collections.
 type SearchRequest struct {
-	Query       string   `json:"query"`
-	Collections []string `json:"collections,omitempty"`
-	Limit       int      `json:"limit,omitempty"`
-	Mode        string   `json:"mode,omitempty"`
+	Query       string     `json:"query"`
+	Collections []string   `json:"collections,omitempty"`
+	Limit       int        `json:"limit,omitempty"`
+	Mode        SearchMode `json:"mode,omitempty"`
 }
 
 // SearchHit is one ranked result with its citation.
@@ -149,10 +152,21 @@ const (
 	JobDead    JobStatus = "dead"
 )
 
+// JobKind names what a job does.
+type JobKind string
+
+// Job kinds.
+const (
+	JobEmbedDocument     JobKind = "embed_document"
+	JobRestampACL        JobKind = "restamp_acl"
+	JobReembedCollection JobKind = "reembed_collection"
+	JobGCTombstones      JobKind = "gc_tombstones"
+)
+
 // Job is one unit of queued work.
 type Job struct {
 	ID        JobID     `json:"id"`
-	Kind      string    `json:"kind"`
+	Kind      JobKind   `json:"kind"`
 	Status    JobStatus `json:"status"`
 	Attempts  int       `json:"attempts"`
 	LastError string    `json:"last_error,omitempty"`
@@ -163,6 +177,6 @@ type Job struct {
 // JobFilter narrows ListJobs.
 type JobFilter struct {
 	Status JobStatus `json:"status,omitempty"`
-	Kind   string    `json:"kind,omitempty"`
+	Kind   JobKind   `json:"kind,omitempty"`
 	Limit  int       `json:"limit,omitempty"`
 }

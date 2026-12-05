@@ -2,7 +2,7 @@
 //
 // Migrations are forward-only: files carry no Down section. Postgres runs under
 // a session advisory lock so concurrent replicas migrate one at a time; SQLite
-// serialises through its single writer lock and busy_timeout.
+// migrates under BEGIN IMMEDIATE on a sidecar lock database (see lockSQLite).
 package migrations
 
 import (
@@ -11,16 +11,55 @@ import (
 	"embed"
 	"fmt"
 	"io/fs"
-	"sync"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/pressly/goose/v3"
 	"github.com/pressly/goose/v3/lock"
 )
 
-// sqliteMu serialises in-process SQLite migrations: goose reads the version
-// before it opens the migration transaction, so two starts can both try to apply.
-var sqliteMu sync.Mutex
+// lockTimeout bounds how long a SQLite start waits for another migrator.
+const lockTimeout = 60 * time.Second
+
+// lockSQLite takes a cross-process migration lock for the SQLite file behind db
+// and returns its release. goose reads the schema version before it opens the
+// migration transaction, so two starts could both try to apply; and goose's own
+// writes cannot run under a BEGIN IMMEDIATE on the main file (they would block
+// on it). So the lock lives in a sidecar SQLite database next to the file:
+// BEGIN IMMEDIATE there is exclusive across processes and goroutines, works on
+// every OS SQLite does, and is dropped by the OS if the holder dies. In-memory
+// databases have no file, are private to one handle, and need no lock.
+func lockSQLite(ctx context.Context, db *sql.DB) (func(), error) {
+	var path string
+	err := db.QueryRowContext(ctx, "SELECT file FROM pragma_database_list WHERE name = 'main'").Scan(&path)
+	if err != nil {
+		return nil, fmt.Errorf("locate database file: %w", err)
+	}
+	if path == "" {
+		return func() {}, nil
+	}
+	ldb, err := sql.Open("sqlite", path+".migrate-lock")
+	if err != nil {
+		return nil, err
+	}
+	conn, err := ldb.Conn(ctx)
+	if err != nil {
+		_ = ldb.Close()
+		return nil, err
+	}
+	release := func() {
+		_, _ = conn.ExecContext(context.WithoutCancel(ctx), "ROLLBACK")
+		_ = conn.Close()
+		_ = ldb.Close()
+	}
+	for _, q := range []string{fmt.Sprintf("PRAGMA busy_timeout = %d", lockTimeout.Milliseconds()), "BEGIN IMMEDIATE"} {
+		if _, err := conn.ExecContext(ctx, q); err != nil {
+			release()
+			return nil, err
+		}
+	}
+	return release, nil
+}
 
 //go:embed sqlite/*.sql postgres/*.sql
 var files embed.FS
@@ -58,8 +97,11 @@ func Run(ctx context.Context, db *sql.DB, driver string) (string, error) {
 		return "", fmt.Errorf("migrations: %w", err)
 	}
 	if driver == "sqlite" {
-		sqliteMu.Lock()
-		defer sqliteMu.Unlock()
+		release, err := lockSQLite(ctx, db)
+		if err != nil {
+			return "", fmt.Errorf("migrations: lock: %w", err)
+		}
+		defer release()
 	}
 	if _, err := p.Up(ctx); err != nil {
 		return "", fmt.Errorf("migrations: up: %w", err)

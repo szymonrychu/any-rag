@@ -27,11 +27,6 @@ type ApplyReport struct {
 	Conflicts []string `json:"conflicts,omitempty"`
 }
 
-// RecordStream is an NDJSON stream of sync records.
-type RecordStream interface {
-	io.ReadCloser
-}
-
 // Service is implemented by engine (local database) and client (remote API).
 type Service interface {
 	ListCollections(ctx context.Context, p Principal) ([]Collection, error)
@@ -44,7 +39,7 @@ type Service interface {
 	Search(ctx context.Context, p Principal, req SearchRequest) ([]SearchHit, error)
 	Job(ctx context.Context, p Principal, id JobID) (Job, error)
 	ListJobs(ctx context.Context, p Principal, f JobFilter) ([]Job, error)
-	Changes(ctx context.Context, p Principal, req ChangesRequest) (RecordStream, error)
-	Apply(ctx context.Context, p Principal, recs RecordStream, opt ApplyOptions) (ApplyReport, error)
-	Whoami(ctx context.Context, p Principal) (PrincipalInfo, error)
+	Changes(ctx context.Context, p Principal, req ChangesRequest) (io.ReadCloser, error)
+	Apply(ctx context.Context, p Principal, recs io.ReadCloser, opt ApplyOptions) (ApplyReport, error)
+	Whoami(ctx context.Context, p Principal) (Principal, error)
 }

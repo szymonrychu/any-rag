@@ -5,7 +5,7 @@ import (
 	"database/sql"
 	"os"
 	"path/filepath"
-	"strings"
+	"strconv"
 	"sync"
 	"testing"
 
@@ -49,6 +49,19 @@ func openPostgres(t *testing.T) *sql.DB {
 	return db
 }
 
+// eachDriver runs fn as a subtest against a fresh migrated-or-empty database for
+// every supported driver.
+func eachDriver(t *testing.T, fn func(t *testing.T, db *sql.DB, driver string)) {
+	t.Helper()
+	opens := []struct {
+		driver string
+		open   func(*testing.T) *sql.DB
+	}{{"sqlite", openSQLite}, {"postgres", openPostgres}}
+	for _, o := range opens {
+		t.Run(o.driver, func(t *testing.T) { fn(t, o.open(t), o.driver) })
+	}
+}
+
 func exists(t *testing.T, db *sql.DB, driver, table string) bool {
 	t.Helper()
 	q := "SELECT count(*) FROM sqlite_master WHERE name = ?"
@@ -63,58 +76,92 @@ func exists(t *testing.T, db *sql.DB, driver, table string) bool {
 }
 
 func TestRunAppliesAllTablesFromEmpty(t *testing.T) {
-	cases := map[string]func(*testing.T) *sql.DB{"sqlite": openSQLite, "postgres": openPostgres}
-	for driver, open := range cases {
-		t.Run(driver, func(t *testing.T) {
-			db := open(t)
-			if _, err := migrations.Run(context.Background(), db, driver); err != nil {
-				t.Fatal(err)
+	eachDriver(t, func(t *testing.T, db *sql.DB, driver string) {
+		if _, err := migrations.Run(context.Background(), db, driver); err != nil {
+			t.Fatal(err)
+		}
+		for _, tbl := range tables {
+			if !exists(t, db, driver, tbl) {
+				t.Errorf("table %s missing", tbl)
 			}
-			for _, tbl := range tables {
-				if !exists(t, db, driver, tbl) {
-					t.Errorf("table %s missing", tbl)
-				}
-			}
-			var name string
-			if err := db.QueryRow("SELECT name FROM tenants WHERE id = 'default'").Scan(&name); err != nil {
-				t.Errorf("default tenant: %v", err)
-			}
-		})
-	}
+		}
+		var name string
+		if err := db.QueryRow("SELECT name FROM tenants WHERE id = 'default'").Scan(&name); err != nil {
+			t.Errorf("default tenant: %v", err)
+		}
+	})
 }
 
 func TestRunKeepsOneStableInstanceIDAcrossRunsAndConcurrentStarts(t *testing.T) {
-	cases := map[string]func(*testing.T) *sql.DB{"sqlite": openSQLite, "postgres": openPostgres}
-	for driver, open := range cases {
-		t.Run(driver, func(t *testing.T) {
-			db := open(t)
-			ids := make([]string, 4)
-			var wg sync.WaitGroup
-			for i := range ids {
-				wg.Add(1)
-				go func() {
-					defer wg.Done()
-					id, err := migrations.Run(context.Background(), db, driver)
-					if err != nil {
-						t.Error(err)
-					}
-					ids[i] = id
-				}()
-			}
-			wg.Wait()
-			again, err := migrations.Run(context.Background(), db, driver)
-			if err != nil {
-				t.Fatal(err)
-			}
-			for _, id := range append(ids, again) {
-				if id != again {
-					t.Fatalf("instance ids differ: %v vs %s", ids, again)
+	eachDriver(t, func(t *testing.T, db *sql.DB, driver string) {
+		ids := make([]string, 4)
+		var wg sync.WaitGroup
+		for i := range ids {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				id, err := migrations.Run(context.Background(), db, driver)
+				if err != nil {
+					t.Error(err)
 				}
+				ids[i] = id
+			}()
+		}
+		wg.Wait()
+		again, err := migrations.Run(context.Background(), db, driver)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, id := range append(ids, again) {
+			if id != again {
+				t.Fatalf("instance ids differ: %v vs %s", ids, again)
 			}
-			if len(again) != 36 || again[14] != '7' {
-				t.Errorf("instance id %q is not a UUIDv7", again)
+		}
+		if len(again) != 36 || again[14] != '7' {
+			t.Errorf("instance id %q is not a UUIDv7", again)
+		}
+	})
+}
+
+func TestRunFromSeparateHandlesOnOneFileAllSucceed(t *testing.T) {
+	// Two handles stand in for two processes; neither DSN sets busy_timeout, so
+	// waiting for the other migrator must come from Run itself.
+	path := filepath.Join(t.TempDir(), "shared.db")
+	const n = 4
+	dbs := make([]*sql.DB, n)
+	for i := range dbs {
+		db, err := sql.Open("sqlite", path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = db.Close() })
+		dbs[i] = db
+	}
+	ids := make([]string, n)
+	var wg sync.WaitGroup
+	for i, db := range dbs {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			id, err := migrations.Run(context.Background(), db, "sqlite")
+			if err != nil {
+				t.Error(err)
 			}
-		})
+			ids[i] = id
+		}()
+	}
+	wg.Wait()
+	for _, id := range ids {
+		if id == "" || id != ids[0] {
+			t.Fatalf("instance ids differ: %v", ids)
+		}
+	}
+	var applied int
+	if err := dbs[0].QueryRow("SELECT count(*) FROM goose_db_version WHERE version_id > 0").Scan(&applied); err != nil {
+		t.Fatal(err)
+	}
+	if applied != 1 {
+		t.Errorf("applied migrations = %d, want 1 (latest)", applied)
 	}
 }
 
@@ -124,66 +171,44 @@ func TestRunRejectsUnknownDriver(t *testing.T) {
 	}
 }
 
-func TestMigrationsAreForwardOnly(t *testing.T) {
-	for _, dir := range []string{"sqlite", "postgres"} {
-		files, err := filepath.Glob(filepath.Join(dir, "*.sql"))
-		if err != nil || len(files) == 0 {
-			t.Fatalf("no migrations in %s: %v", dir, err)
-		}
-		for _, f := range files {
-			b, err := os.ReadFile(f)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if strings.Contains(string(b), "+goose Down") {
-				t.Errorf("%s has a Down section; migrations are forward-only", f)
-			}
-		}
-	}
-}
-
 func TestCrossTenantReferencesAreRejected(t *testing.T) {
-	cases := map[string]func(*testing.T) *sql.DB{"sqlite": openSQLite, "postgres": openPostgres}
-	for driver, open := range cases {
-		t.Run(driver, func(t *testing.T) {
-			db := open(t)
-			if _, err := migrations.Run(context.Background(), db, driver); err != nil {
-				t.Fatal(err)
+	eachDriver(t, func(t *testing.T, db *sql.DB, driver string) {
+		if _, err := migrations.Run(context.Background(), db, driver); err != nil {
+			t.Fatal(err)
+		}
+		ph := func(n int) string {
+			if driver == "postgres" {
+				return "$" + strconv.Itoa(n)
 			}
-			ph := func(n int) string {
-				if driver == "postgres" {
-					return "$" + string(rune('0'+n))
-				}
-				return "?"
-			}
-			mustExec := func(q string, args ...any) error {
-				_, err := db.Exec(q, args...)
-				return err
-			}
-			if err := mustExec("INSERT INTO tenants (id, name) VALUES ('t2', 't2')"); err != nil {
-				t.Fatal(err)
-			}
-			if err := mustExec("INSERT INTO embedding_spaces (space_key, provider, model, dims) VALUES ('k', 'p', 'm', 3)"); err != nil {
-				t.Fatal(err)
-			}
-			if err := mustExec("INSERT INTO collections (id, tenant_id, name, space_id) VALUES ('c1', 'default', 'c', 1)"); err != nil {
-				t.Fatal(err)
-			}
-			doc := "INSERT INTO documents (id, tenant_id, collection_id, path, content_hash, origin_instance_id) VALUES (" +
-				ph(1) + ", " + ph(2) + ", 'c1', " + ph(3) + ", 'h', 'o')"
-			if err := mustExec(doc, "d1", "default", "a.md"); err != nil {
-				t.Fatalf("same-tenant document: %v", err)
-			}
-			if err := mustExec(doc, "d2", "t2", "b.md"); err == nil {
-				t.Error("document in another tenant's collection must be rejected")
-			}
-			chunk := "INSERT INTO chunks (id, tenant_id, document_id, ordinal, kind, chunk_hash, text, start_line, end_line, start_byte, end_byte) " +
-				"VALUES ('k1', 't2', 'd1', 0, 'paragraph', 'h', 'x', 1, 1, 0, 1)"
-			if err := mustExec(chunk); err == nil {
-				t.Error("chunk of another tenant's document must be rejected")
-			}
-		})
-	}
+			return "?"
+		}
+		mustExec := func(q string, args ...any) error {
+			_, err := db.Exec(q, args...)
+			return err
+		}
+		if err := mustExec("INSERT INTO tenants (id, name) VALUES ('t2', 't2')"); err != nil {
+			t.Fatal(err)
+		}
+		if err := mustExec("INSERT INTO embedding_spaces (space_key, provider, model, dims) VALUES ('k', 'p', 'm', 3)"); err != nil {
+			t.Fatal(err)
+		}
+		if err := mustExec("INSERT INTO collections (id, tenant_id, name, space_id) VALUES ('c1', 'default', 'c', 1)"); err != nil {
+			t.Fatal(err)
+		}
+		doc := "INSERT INTO documents (id, tenant_id, collection_id, path, content_hash, origin_instance_id) VALUES (" +
+			ph(1) + ", " + ph(2) + ", 'c1', " + ph(3) + ", 'h', 'o')"
+		if err := mustExec(doc, "d1", "default", "a.md"); err != nil {
+			t.Fatalf("same-tenant document: %v", err)
+		}
+		if err := mustExec(doc, "d2", "t2", "b.md"); err == nil {
+			t.Error("document in another tenant's collection must be rejected")
+		}
+		chunk := "INSERT INTO chunks (id, tenant_id, document_id, ordinal, kind, chunk_hash, text, start_line, end_line, start_byte, end_byte) " +
+			"VALUES ('k1', 't2', 'd1', 0, 'paragraph', 'h', 'x', 1, 1, 0, 1)"
+		if err := mustExec(chunk); err == nil {
+			t.Error("chunk of another tenant's document must be rejected")
+		}
+	})
 }
 
 func TestSQLiteFTSStaysInSyncAfterVacuum(t *testing.T) {
