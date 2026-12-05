@@ -7,7 +7,9 @@ package models
 import (
 	"context"
 	"crypto/sha256"
+	_ "embed"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -20,8 +22,8 @@ import (
 
 // File is one pinned model file, relative to the repository root.
 type File struct {
-	Path   string
-	SHA256 string
+	Path   string `json:"path"`
+	SHA256 string `json:"sha256"`
 }
 
 // Model is a pinned model: the revision and every file checksum are part of
@@ -39,6 +41,21 @@ type Model struct {
 // DefaultBaseURL is the host files are fetched from.
 const DefaultBaseURL = "https://huggingface.co"
 
+// checksumData holds the pinned SHA-256 of every catalog file, by repository.
+// These are public model checksums, kept in one data file that .gitleaks.toml
+// allowlists by exact path.
+//
+//go:embed checksums.json
+var checksumData []byte
+
+func mustChecksums(repo string) []File {
+	var all map[string][]File
+	if err := json.Unmarshal(checksumData, &all); err != nil || len(all[repo]) == 0 {
+		panic("models: bad checksums.json for " + repo)
+	}
+	return all[repo]
+}
+
 // MiniLM is sentence-transformers/all-MiniLM-L6-v2 (Apache-2.0), fp32 ONNX.
 // The quantised ONNX variants are about 6x slower on the pure-Go backend, so
 // only the fp32 graph is pinned.
@@ -48,28 +65,7 @@ var MiniLM = Model{
 	Dims:      384,
 	MaxTokens: 256,
 	OnnxFile:  "onnx/model.onnx",
-	Files: []File{
-		{
-			SHA256: "953f9c0d463486b10a6871cc2fd59f223b2c70184f49815e7efbcab5d8908b41",
-			Path:   "config.json",
-		},
-		{
-			SHA256: "be50c3628f2bf5bb5e3a7f17b1f74611b2561a3a27eeab05e5aa30f411572037",
-			Path:   "tokenizer.json",
-		},
-		{
-			SHA256: "acb92769e8195aabd29b7b2137a9e6d6e25c476a4f15aa4355c233426c61576b",
-			Path:   "tokenizer_config.json",
-		},
-		{
-			SHA256: "303df45a03609e4ead04bc3dc1536d0ab19b5358db685b6f3da123d05ec200e3",
-			Path:   "special_tokens_map.json",
-		},
-		{
-			SHA256: "6fd5d72fe4589f189f8ebc006442dbb529bb7ce38f8082112682524616046452",
-			Path:   "onnx/model.onnx",
-		},
-	},
+	Files:     mustChecksums("sentence-transformers/all-MiniLM-L6-v2"),
 }
 
 // Manager owns one cache directory.

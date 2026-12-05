@@ -1,0 +1,9 @@
+title = "any-rag gitleaks config"
+
+[extend]
+useDefault = true
+
+# Public model checksums (SHA-256 of all-MiniLM-L6-v2 files), decision 1217.
+[[allowlists]]
+description = "pinned public model checksums"
+paths = ['''^internal/models/checksums\.json$''']
