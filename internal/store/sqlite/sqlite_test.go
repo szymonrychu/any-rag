@@ -28,6 +28,7 @@ func TestConformanceQueue(t *testing.T) { storetest.RunQueue(t, open) }
 
 func TestConformanceVectorVec0(t *testing.T) { storetest.RunVector(t, open, true) }
 func TestConformanceLexical(t *testing.T)    { storetest.RunLexical(t, open) }
+func TestConformanceEmbedding(t *testing.T)  { storetest.RunEmbedding(t, open) }
 
 func TestConformanceVectorBruteForce(t *testing.T) {
 	storetest.RunVector(t, func(t *testing.T) store.Store { return openWith(t, sqlite.BruteForce()) }, true)

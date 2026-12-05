@@ -1,14 +1,332 @@
 package engine_test
 
 import (
+	"context"
+	"database/sql"
 	"errors"
+	"fmt"
+	"hash/fnv"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/szymonrychu/any-rag/internal/config"
+	"github.com/szymonrychu/any-rag/internal/embed"
 	"github.com/szymonrychu/any-rag/internal/engine"
 	"github.com/szymonrychu/any-rag/internal/models"
+	"github.com/szymonrychu/any-rag/internal/queue"
 	"github.com/szymonrychu/any-rag/internal/rag"
+	"github.com/szymonrychu/any-rag/internal/store"
 )
+
+// stub is a deterministic bag-of-words embedder: each word adds to the
+// dimension its hash picks, so texts sharing words are close.
+type stub struct {
+	model    string
+	embedded *atomic.Int64
+}
+
+const stubDims = 32
+
+func (s stub) Space() embed.Space {
+	return embed.Space{Provider: "stub", Model: s.model, Dims: stubDims}
+}
+func (s stub) MaxTokens() int { return 64 }
+func (s stub) EmbedQuery(_ context.Context, t string) ([]float32, error) {
+	return vector(t), nil
+}
+
+func (s stub) EmbedDocuments(_ context.Context, ts []string) ([][]float32, error) {
+	s.embedded.Add(int64(len(ts)))
+	out := make([][]float32, len(ts))
+	for i, t := range ts {
+		out[i] = vector(t)
+	}
+	return out, nil
+}
+
+func vector(t string) []float32 {
+	v := make([]float32, stubDims)
+	for i := range v {
+		v[i] = 0.01
+	}
+	for _, w := range strings.Fields(strings.ToLower(t)) {
+		h := fnv.New32a()
+		_, _ = h.Write([]byte(strings.Trim(w, ".,#")))
+		v[h.Sum32()%stubDims]++
+	}
+	return v
+}
+
+// databases are the drivers under test: sqlite always, postgres when
+// ANY_RAG_TEST_POSTGRES_URL names a server (CI), each on a fresh database.
+func databases(t *testing.T) map[string]func(t *testing.T) config.Database {
+	return map[string]func(t *testing.T) config.Database{
+		"sqlite": func(t *testing.T) config.Database {
+			return config.Database{Driver: "sqlite", URL: "file:" + filepath.Join(t.TempDir(), "sub", "a.db")}
+		},
+		"postgres": func(t *testing.T) config.Database {
+			base := os.Getenv("ANY_RAG_TEST_POSTGRES_URL")
+			if base == "" {
+				t.Skip("ANY_RAG_TEST_POSTGRES_URL not set; the Postgres engine is proven in CI")
+			}
+			admin, err := sql.Open("pgx", base)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = admin.Close() })
+			// A generated name, never user input (gosec G201).
+			name := "engine_" + strings.ReplaceAll(uuid.NewString(), "-", "")
+			if _, err := admin.Exec(fmt.Sprintf("CREATE DATABASE %s", name)); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _, _ = admin.Exec(fmt.Sprintf("DROP DATABASE %s WITH (FORCE)", name)) })
+			u, err := url.Parse(base)
+			if err != nil {
+				t.Fatal(err)
+			}
+			u.Path = "/" + name
+			return config.Database{Driver: "postgres", URL: u.String()}
+		},
+	}
+}
+
+// stubConfig declares collection docs on a stub embedder of the given model.
+func stubConfig(db config.Database, model string) config.Config {
+	cfg := config.Default()
+	cfg.Database = db
+	cfg.Embedders = map[string]config.Embedder{"e": {Kind: config.EmbedderKindLocal, Model: model}}
+	cfg.Collections = []config.Collection{{Name: "docs", Embedder: "e"}}
+	cfg.Access.Rules = []config.AccessRule{{Collection: "*", Path: "**", Read: []string{"r"}, Write: []string{"w"}}}
+	return cfg
+}
+
+func open(t *testing.T, cfg config.Config, embedded *atomic.Int64) *engine.Engine {
+	t.Helper()
+	e, err := engine.New(context.Background(), &cfg, engine.WithLocalFactory(func(c config.Embedder) (embed.Embedder, error) {
+		return stub{model: c.Model, embedded: embedded}, nil
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = e.Close() })
+	return e
+}
+
+var corpus = []rag.IngestFile{
+	{Path: "cats.md", Content: []byte("# Cats\n\nCats purr and chase mice.\n")},
+	{Path: "dogs.md", Content: []byte("# Dogs\n\nDogs bark at the postman.\n")},
+}
+
+func TestIngestThenSearchEveryMode(t *testing.T) {
+	for name, db := range databases(t) {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			var n atomic.Int64
+			e := open(t, stubConfig(db(t), "a"), &n)
+			p := e.LocalPrincipal()
+			if _, err := e.Ingest(ctx, p, rag.IngestRequest{Collection: "docs", Files: corpus, Wait: true}); err != nil {
+				t.Fatal(err)
+			}
+			for _, mode := range []rag.SearchMode{"", rag.SearchHybrid, rag.SearchVector, rag.SearchLexical} {
+				hits, err := e.Search(ctx, p, rag.SearchRequest{Query: "postman bark", Mode: mode})
+				if err != nil {
+					t.Fatalf("mode %q: %v", mode, err)
+				}
+				if len(hits) == 0 || hits[0].Path != "dogs.md" || hits[0].Collection != "docs" || !strings.Contains(hits[0].Chunk.Text, "postman") {
+					t.Fatalf("mode %q: hits = %+v, want dogs.md first", mode, hits)
+				}
+			}
+			if _, err := e.Search(ctx, p, rag.SearchRequest{Query: "x", Mode: "fuzzy"}); err == nil {
+				t.Fatal("unknown mode accepted")
+			}
+		})
+	}
+}
+
+func TestUnchangedContentIsANoOp(t *testing.T) {
+	writers := map[string]func(e *engine.Engine) rag.Principal{
+		"local principal": (*engine.Engine).LocalPrincipal,
+		"write-only writer": func(*engine.Engine) rag.Principal {
+			return rag.Principal{Subject: "w", TenantID: "default", Groups: []string{"w"}}
+		},
+	}
+	for name, writer := range writers {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			var n atomic.Int64
+			e := open(t, stubConfig(databases(t)["sqlite"](t), "a"), &n)
+			p := e.LocalPrincipal()
+			if _, err := e.Ingest(ctx, p, rag.IngestRequest{Collection: "docs", Files: corpus, Wait: true}); err != nil {
+				t.Fatal(err)
+			}
+			embedded := n.Load()
+			res, err := e.Ingest(ctx, writer(e), rag.IngestRequest{Collection: "docs", Files: corpus, Wait: true})
+			if err != nil || len(res.JobIDs) != 0 {
+				t.Fatalf("re-ingest = %+v, %v; want no job", res, err)
+			}
+			doc, err := e.GetDocument(ctx, p, rag.DocRef{Collection: "docs", Path: "cats.md"})
+			if err != nil || doc.Version != 1 || doc.Status != rag.DocReady || n.Load() != embedded {
+				t.Fatalf("after re-ingest: %+v, %v, embedded %d (was %d)", doc, err, n.Load(), embedded)
+			}
+		})
+	}
+}
+
+// hookStore runs onSettled once, the first time MissingEmbeddings finds
+// nothing, and fails embed enqueues while failEnqueue is set.
+type hookStore struct {
+	store.Store
+	onSettled   func()
+	failEnqueue bool
+}
+
+func (h *hookStore) MissingEmbeddings(ctx context.Context, p rag.Principal, col string, limit int) ([]rag.Chunk, error) {
+	out, err := h.Store.MissingEmbeddings(ctx, p, col, limit)
+	if err == nil && len(out) == 0 && h.onSettled != nil {
+		f := h.onSettled
+		h.onSettled = nil
+		f()
+	}
+	return out, err
+}
+
+func (h *hookStore) EnqueueJob(ctx context.Context, p rag.Principal, e queue.Enqueue) (rag.JobID, error) {
+	if h.failEnqueue && e.Kind == rag.JobEmbedDocument {
+		return "", errors.New("crashed before the enqueue")
+	}
+	return h.Store.EnqueueJob(ctx, p, e)
+}
+
+func openHooked(t *testing.T, cfg config.Config, embedded *atomic.Int64, h *hookStore) *engine.Engine {
+	t.Helper()
+	e, err := engine.New(context.Background(), &cfg,
+		engine.WithLocalFactory(func(c config.Embedder) (embed.Embedder, error) { return stub{model: c.Model, embedded: embedded}, nil }),
+		engine.WithStoreWrapper(func(s store.Store) store.Store { h.Store = s; return h }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = e.Close() })
+	return e
+}
+
+var birds = []rag.IngestFile{{Path: "birds.md", Content: []byte("# Birds\n\nBirds sing at dawn.\n")}}
+
+// wantSearchable requires birds.md to be ready and the top vector hit.
+func wantSearchable(t *testing.T, e *engine.Engine) {
+	t.Helper()
+	ctx := context.Background()
+	p := e.LocalPrincipal()
+	if doc, err := e.GetDocument(ctx, p, rag.DocRef{Collection: "docs", Path: "birds.md"}); err != nil || doc.Status != rag.DocReady {
+		t.Fatalf("birds.md = %+v, %v; want ready", doc, err)
+	}
+	hits, err := e.Search(ctx, p, rag.SearchRequest{Query: "birds sing dawn", Mode: rag.SearchVector})
+	if err != nil || len(hits) == 0 || hits[0].Path != "birds.md" {
+		t.Fatalf("vector search = %+v, %v; want birds.md first", hits, err)
+	}
+}
+
+func TestDocWrittenWhileTheEmbedJobRunsIsEmbedded(t *testing.T) {
+	for name, db := range databases(t) {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			var n atomic.Int64
+			h := &hookStore{}
+			e := openHooked(t, stubConfig(db(t), "a"), &n, h)
+			p := e.LocalPrincipal()
+			// The write lands after the running job's last check and
+			// coalesces into it.
+			h.onSettled = func() {
+				if _, err := e.Ingest(ctx, p, rag.IngestRequest{Collection: "docs", Files: birds}); err != nil {
+					t.Error(err)
+				}
+			}
+			if _, err := e.Ingest(ctx, p, rag.IngestRequest{Collection: "docs", Files: corpus, Wait: true}); err != nil {
+				t.Fatal(err)
+			}
+			wantSearchable(t, e)
+		})
+	}
+}
+
+func TestDocSavedWithoutAJobIsEmbeddedAfterRestart(t *testing.T) {
+	for name, db := range databases(t) {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			dbc := db(t)
+			var n atomic.Int64
+			first := openHooked(t, stubConfig(dbc, "a"), &n, &hookStore{failEnqueue: true})
+			if _, err := first.Ingest(ctx, first.LocalPrincipal(), rag.IngestRequest{Collection: "docs", Files: birds}); err == nil {
+				t.Fatal("ingest succeeded although its enqueue failed")
+			}
+			_ = first.Close()
+
+			e := open(t, stubConfig(dbc, "a"), &n)
+			if err := e.Drain(ctx); err != nil {
+				t.Fatal(err)
+			}
+			wantSearchable(t, e)
+		})
+	}
+}
+
+func TestModelChangeReembedsTheCollection(t *testing.T) {
+	for name, db := range databases(t) {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			dbc := db(t)
+			var a, b atomic.Int64
+			first := open(t, stubConfig(dbc, "a"), &a)
+			if _, err := first.Ingest(ctx, first.LocalPrincipal(), rag.IngestRequest{Collection: "docs", Files: corpus, Wait: true}); err != nil {
+				t.Fatal(err)
+			}
+			_ = first.Close()
+
+			e := open(t, stubConfig(dbc, "b"), &b)
+			p := e.LocalPrincipal()
+			ref := rag.DocRef{Collection: "docs", Path: "dogs.md"}
+			if doc, err := e.GetDocument(ctx, p, ref); err != nil || doc.Status != rag.DocPending {
+				t.Fatalf("after model change: %+v, %v; want pending", doc, err)
+			}
+			if err := e.Drain(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if b.Load() == 0 {
+				t.Fatal("the new model embedded nothing")
+			}
+			hits, err := e.Search(ctx, p, rag.SearchRequest{Query: "postman bark", Mode: rag.SearchVector})
+			if err != nil || len(hits) == 0 || hits[0].Path != "dogs.md" {
+				t.Fatalf("vector search after re-embed = %+v, %v", hits, err)
+			}
+		})
+	}
+}
+
+func TestChangedRulesRestampAtStartup(t *testing.T) {
+	ctx := context.Background()
+	var n atomic.Int64
+	cfg := stubConfig(databases(t)["sqlite"](t), "a")
+	cfg.Access.Rules[0].Read = []string{"old"}
+	first := open(t, cfg, &n)
+	if _, err := first.Ingest(ctx, first.LocalPrincipal(), rag.IngestRequest{Collection: "docs", Files: corpus, Wait: true}); err != nil {
+		t.Fatal(err)
+	}
+	_ = first.Close()
+
+	cfg.Access.Rules[0].Read = []string{"new"}
+	e := open(t, cfg, &n)
+	if err := e.Drain(ctx); err != nil {
+		t.Fatal(err)
+	}
+	reader := rag.Principal{Subject: "r", TenantID: "default", Groups: []string{"new"}}
+	if _, err := e.GetDocument(ctx, reader, rag.DocRef{Collection: "docs", Path: "cats.md"}); err != nil {
+		t.Fatalf("new group cannot read after the startup restamp: %v", err)
+	}
+}
 
 func TestLocalPrincipalComesFromConfig(t *testing.T) {
 	cases := []struct {
@@ -23,15 +341,12 @@ func TestLocalPrincipalComesFromConfig(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := config.Default()
+			cfg.Database = databases(t)["sqlite"](t)
 			if tc.groups != nil {
 				cfg.Local.Principal.Groups = tc.groups
 			}
 			cfg.Access.Admins = tc.admins
-			e, err := engine.New(&cfg)
-			if err != nil {
-				t.Fatal(err)
-			}
-			p := e.LocalPrincipal()
+			p := open(t, cfg, nil).LocalPrincipal()
 			if p.AllGroups != tc.allGroups || p.Admin != tc.admin || p.TenantID != rag.TenantID(cfg.Tenancy.DefaultTenant) || p.Subject != "local" {
 				t.Fatalf("local principal = %+v", p)
 			}
@@ -40,20 +355,92 @@ func TestLocalPrincipalComesFromConfig(t *testing.T) {
 }
 
 func TestLocalEmbedderIsBuiltFromConfig(t *testing.T) {
+	ctx := context.Background()
 	cfg := config.Default()
+	cfg.Database = databases(t)["sqlite"](t)
 	cfg.Models.CacheDir = t.TempDir()
 	cfg.Embedders = map[string]config.Embedder{"mini": {Kind: config.EmbedderKindLocal, Model: models.MiniLM.Repo}}
-	e, err := engine.New(&cfg)
+	e, err := engine.New(ctx, &cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
-	emb, ok := e.Embedder("mini")
-	if !ok || emb.Space().Dims != models.MiniLM.Dims {
-		t.Fatalf("embedder mini = %v, %v; want the local MiniLM", emb, ok)
+	defer func() { _ = e.Close() }()
+	if _, err := e.CreateCollection(ctx, e.LocalPrincipal(), rag.CollectionSpec{Name: "docs", Embedder: "mini"}); err != nil {
+		t.Fatalf("collection on the local MiniLM: %v", err)
 	}
+}
 
-	cfg.Embedders["mini"] = config.Embedder{Kind: config.EmbedderKindLocal, Model: models.MiniLM.Repo, Dimensions: 512}
-	if _, err := engine.New(&cfg); !errors.Is(err, config.ErrInvalid) {
-		t.Fatalf("dimensions mismatch: %v, want config.ErrInvalid", err)
+func TestEmbedderConfigErrorsAreInvalidConfig(t *testing.T) {
+	cases := map[string]config.Embedder{
+		"dimensions mismatch": {Kind: config.EmbedderKindLocal, Model: models.MiniLM.Repo, Dimensions: 512},
+		"unknown model":       {Kind: config.EmbedderKindLocal, Model: "example/none"},
+		"openai without dims": {Kind: config.EmbedderKindOpenAI, BaseURL: "https://api.example.com/v1", Model: "m"},
+	}
+	for name, emb := range cases {
+		t.Run(name, func(t *testing.T) {
+			cfg := config.Default()
+			cfg.Database = databases(t)["sqlite"](t)
+			cfg.Models.CacheDir = t.TempDir()
+			cfg.Embedders = map[string]config.Embedder{"e": emb}
+			if _, err := engine.New(context.Background(), &cfg); !errors.Is(err, config.ErrInvalid) {
+				t.Fatalf("engine.New = %v, want config.ErrInvalid", err)
+			}
+		})
+	}
+}
+
+func TestFailedFileStillQueuesEmbeddingOfEarlierFiles(t *testing.T) {
+	for name, db := range databases(t) {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			var n atomic.Int64
+			e := open(t, stubConfig(db(t), "a"), &n)
+			p := e.LocalPrincipal()
+			files := []rag.IngestFile{birds[0], {Path: "bad.md", Content: []byte("---\nkey: [unclosed\n---\n\nbody\n")}}
+			if _, err := e.Ingest(ctx, p, rag.IngestRequest{Collection: "docs", Files: files}); err == nil {
+				t.Fatal("ingest of a malformed file succeeded")
+			}
+			if err := e.Drain(ctx); err != nil {
+				t.Fatal(err)
+			}
+			wantSearchable(t, e)
+		})
+	}
+}
+
+// shortEmbedder returns one vector fewer than it was asked for.
+type shortEmbedder struct{ stub }
+
+func (s shortEmbedder) EmbedDocuments(ctx context.Context, ts []string) ([][]float32, error) {
+	out, err := s.stub.EmbedDocuments(ctx, ts)
+	if len(out) > 0 {
+		out = out[:len(out)-1]
+	}
+	return out, err
+}
+
+func TestEmbedderReturningTooFewVectorsFailsTheJob(t *testing.T) {
+	cfg := stubConfig(config.Database{Driver: "sqlite", URL: "file:" + filepath.Join(t.TempDir(), "a.db")}, "a")
+	e, err := engine.New(context.Background(), &cfg, engine.WithLocalFactory(func(c config.Embedder) (embed.Embedder, error) {
+		return shortEmbedder{stub{model: c.Model, embedded: new(atomic.Int64)}}, nil
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = e.Close() })
+	res, err := e.Ingest(context.Background(), e.LocalPrincipal(), rag.IngestRequest{Collection: "docs", Files: birds, Wait: true})
+	if err == nil {
+		t.Fatal("ingest succeeded, want the embed job to fail")
+	}
+	if len(res.JobIDs) != 1 {
+		t.Fatalf("job ids = %v, want one", res.JobIDs)
+	}
+	j, jerr := e.Job(context.Background(), e.LocalPrincipal(), res.JobIDs[0])
+	if jerr != nil {
+		t.Fatal(jerr)
+	}
+	// Permanent: failed at once, not retried or dead-lettered.
+	if j.Status != rag.JobFailed || j.Attempts != 1 {
+		t.Fatalf("job = %s after %d attempts, want %s after 1", j.Status, j.Attempts, rag.JobFailed)
 	}
 }

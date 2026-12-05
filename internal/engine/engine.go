@@ -1,43 +1,241 @@
 package engine
 
 import (
+	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"os"
+	"strings"
+	"time"
 
+	"github.com/google/uuid"
 	"github.com/szymonrychu/any-rag/internal/access"
 	"github.com/szymonrychu/any-rag/internal/config"
 	"github.com/szymonrychu/any-rag/internal/embed"
 	"github.com/szymonrychu/any-rag/internal/embed/local"
 	"github.com/szymonrychu/any-rag/internal/models"
+	"github.com/szymonrychu/any-rag/internal/queue"
 	"github.com/szymonrychu/any-rag/internal/rag"
+	"github.com/szymonrychu/any-rag/internal/store"
+	"github.com/szymonrychu/any-rag/internal/store/postgres"
+	"github.com/szymonrychu/any-rag/internal/store/sqlite"
 )
 
-// Engine holds what every local operation needs. The rag.Service methods and
-// the store arrive with the ingest milestone (M15).
+// Engine is the local rag.Service: the store, the embedders by space, the
+// access rules and the queue worker that embeds and restamps.
 type Engine struct {
+	st        store.Store
+	rules     *access.Rules
 	embedders *embed.Registry
+	spaces    map[rag.SpaceID]embed.Embedder
+	byName    map[string]rag.SpaceID
 	principal rag.Principal
+	worker    *queue.Worker
+}
+
+var _ rag.Service = (*Engine)(nil)
+
+// Option customises New.
+type Option func(*options)
+
+type options struct {
+	local     func(config.Embedder) (embed.Embedder, error)
+	wrapStore func(store.Store) store.Store
+}
+
+// WithLocalFactory replaces how kind local embedders are built (tests use a stub).
+func WithLocalFactory(f func(config.Embedder) (embed.Embedder, error)) Option {
+	return func(o *options) { o.local = f }
 }
 
 // New builds the engine from validated config: access rules, the local
 // principal (access.LocalPrincipal, the only source of AllGroups, resolved
-// against the admin groups) and every configured embedder, the local kind
-// through local.New on the models.cache_dir cache. Config problems wrap
+// against the admin groups), every configured embedder (kind local through
+// local.New on the models.cache_dir cache) and the store, with every
+// embedder's space registered. It then reconciles the configured collections
+// of the default tenant (creating missing ones and re-embedding those whose
+// embedder changed space) and enqueues restamp_acl when the rules hash
+// changed, and an embed job for every collection holding pending documents
+// (a write whose enqueue was lost to a crash). Config problems wrap
 // config.ErrInvalid.
-func New(cfg *config.Config) (*Engine, error) {
+func New(ctx context.Context, cfg *config.Config, opts ...Option) (*Engine, error) {
+	o := options{local: local.Factory(models.NewManager(cfg.Models.CacheDir))}
+	for _, f := range opts {
+		f(&o)
+	}
 	rules, err := access.New(cfg.Access)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", config.ErrInvalid, err)
 	}
-	reg, err := embed.NewRegistry(cfg.Embedders, embed.WithLocal(local.Factory(models.NewManager(cfg.Models.CacheDir))))
+	reg, err := embed.NewRegistry(cfg.Embedders, embed.WithLocal(o.local))
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", config.ErrInvalid, err)
+	}
+	st, err := openStore(ctx, cfg.Database)
 	if err != nil {
 		return nil, err
 	}
-	p := rules.Resolve(access.LocalPrincipal(cfg.Local.Principal, rag.TenantID(cfg.Tenancy.DefaultTenant)))
-	return &Engine{embedders: reg, principal: p}, nil
+	if o.wrapStore != nil {
+		st = o.wrapStore(st)
+	}
+	e := &Engine{st: st, rules: rules, embedders: reg, spaces: map[rag.SpaceID]embed.Embedder{}, byName: map[string]rag.SpaceID{},
+		principal: rules.Resolve(access.LocalPrincipal(cfg.Local.Principal, rag.TenantID(cfg.Tenancy.DefaultTenant)))}
+	e.worker = &queue.Worker{Backend: st, Name: "engine", Lease: cfg.Queue.Lease, Handlers: map[rag.JobKind]queue.Handler{
+		rag.JobEmbedDocument:     e.embedHandler,
+		rag.JobReembedCollection: e.embedHandler,
+		rag.JobRestampACL:        RestampHandler(st, rules),
+	}}
+	if err := e.start(ctx, cfg); err != nil {
+		_ = st.Close()
+		return nil, err
+	}
+	return e, nil
+}
+
+func openStore(ctx context.Context, db config.Database) (store.Store, error) {
+	if db.Driver == "postgres" {
+		return postgres.Open(ctx, db.URL)
+	}
+	path, _, _ := strings.Cut(strings.TrimPrefix(db.URL, "file:"), "?")
+	if dir := path[:strings.LastIndexAny(path, `/\`)+1]; dir != "" {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return nil, err
+		}
+	}
+	return sqlite.Open(ctx, path)
+}
+
+func (e *Engine) start(ctx context.Context, cfg *config.Config) error {
+	for name := range cfg.Embedders {
+		emb, _ := e.embedders.Get(name)
+		id, err := e.st.RegisterSpace(ctx, emb.Space(), emb.MaxTokens())
+		if err != nil {
+			return err
+		}
+		e.spaces[id], e.byName[name] = emb, id
+	}
+	sys := system(e.principal.TenantID)
+	if err := e.st.EnsureTenant(ctx, sys.TenantID); err != nil {
+		return err
+	}
+	cols, err := e.st.ListCollections(ctx, sys)
+	if err != nil {
+		return err
+	}
+	have := map[string]rag.Collection{}
+	for _, c := range cols {
+		have[c.Name] = c
+	}
+	for _, c := range cfg.Collections {
+		space := e.byName[c.Embedder]
+		cur, ok := have[c.Name]
+		switch {
+		case !ok:
+			_, err = e.st.CreateCollection(ctx, sys, rag.CollectionSpec{Name: c.Name, Embedder: c.Embedder, FTSLanguage: c.FTSLanguage}, space)
+		case cur.SpaceID != space:
+			err = e.reembed(ctx, sys, c.Name, space)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	if _, _, err = EnqueueRestamp(ctx, e.st, e.rules, sys); err != nil {
+		return err
+	}
+	return e.sweepPending(ctx)
+}
+
+// sweepPending queues an embed job for every collection, of any tenant, with
+// pending documents, so a version saved before a crash lost its enqueue is
+// still embedded.
+func (e *Engine) sweepPending(ctx context.Context) error {
+	cols, err := e.st.PendingCollections(ctx)
+	if err != nil {
+		return err
+	}
+	for _, c := range cols {
+		if _, err := e.enqueueEmbed(ctx, system(c.TenantID), rag.JobEmbedDocument, c.Name); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// reembed moves a collection to another space and queues its re-embedding;
+// until it completes, its documents are pending (lexical search still works).
+func (e *Engine) reembed(ctx context.Context, p rag.Principal, name string, space rag.SpaceID) error {
+	if err := e.st.SetCollectionSpace(ctx, p, name, space); err != nil {
+		return err
+	}
+	_, err := e.enqueueEmbed(ctx, p, rag.JobReembedCollection, name)
+	return err
+}
+
+// system is the worker identity for a tenant.
+func system(t rag.TenantID) rag.Principal {
+	return rag.Principal{Subject: "system", TenantID: t, Admin: true}
+}
+
+// embedPayload names the collection; Nonce differs per enqueue so one that
+// coalesces into a running job replaces its payload, which makes the queue
+// run the job again on completion (a write after its last check is not lost).
+type embedPayload struct {
+	Collection string `json:"collection"`
+	Nonce      string `json:"nonce"`
+}
+
+// enqueueEmbed queues embedding of a collection's missing chunk hashes,
+// deduplicated per collection: a burst of ingests coalesces into one job.
+func (e *Engine) enqueueEmbed(ctx context.Context, p rag.Principal, kind rag.JobKind, collection string) (rag.JobID, error) {
+	nonce, err := uuid.NewV7()
+	if err != nil {
+		return "", err
+	}
+	pl, err := json.Marshal(embedPayload{Collection: collection, Nonce: nonce.String()})
+	if err != nil {
+		return "", err
+	}
+	return e.st.EnqueueJob(ctx, p, queue.Enqueue{Kind: kind, Payload: pl, DedupKey: collection})
+}
+
+// waitPoll is how often wait re-checks a job scheduled to retry later.
+const waitPoll = 250 * time.Millisecond
+
+// wait runs due jobs inline (the same worker code as service mode) until job
+// id is finished, polling while a retry is scheduled for later.
+func (e *Engine) wait(ctx context.Context, p rag.Principal, id rag.JobID) error {
+	for {
+		if err := e.Drain(ctx); err != nil {
+			return err
+		}
+		j, err := e.st.GetJob(ctx, p, id)
+		if err != nil {
+			return err
+		}
+		switch j.Status {
+		case rag.JobDone:
+			return nil
+		case rag.JobFailed, rag.JobDead:
+			return fmt.Errorf("job %s %s: %s", id, j.Status, j.LastError)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(waitPoll):
+		}
+	}
 }
 
 // LocalPrincipal is the identity of local, unauthenticated commands.
 func (e *Engine) LocalPrincipal() rag.Principal { return e.principal }
 
-// Embedder returns the embedder configured under name.
-func (e *Engine) Embedder(name string) (embed.Embedder, bool) { return e.embedders.Get(name) }
+// Close releases the store.
+func (e *Engine) Close() error { return e.st.Close() }
+
+var errNotImplemented = errors.New("not implemented yet")
+
+// Drain runs every due job inline with the service-mode worker code: local
+// blocking mode calls it so queued work (a re-embed after a model change, a
+// restamp) finishes before the command returns.
+func (e *Engine) Drain(ctx context.Context) error { return e.worker.Drain(ctx) }
