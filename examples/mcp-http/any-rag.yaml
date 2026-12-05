@@ -1,0 +1,27 @@
+# MCP over streamable HTTP at /mcp, plus the HTTP API and the queue worker.
+# Without auth.oidc.issuer every client is the local principal, so keep the
+# listen address on loopback (serve refuses anything else without --insecure).
+# For a shared deployment add the auth.oidc block shown in examples/remote-client.
+database:
+  driver: sqlite
+  url: file:./http.db
+
+embedders:
+  minilm:
+    kind: local
+    model: sentence-transformers/all-MiniLM-L6-v2
+
+collections:
+  - name: notes
+    embedder: minilm
+
+access:
+  rules:
+    - collection: "*"
+      path: "**"
+      read: [users]
+      write: [users]
+
+server:
+  listen: 127.0.0.1:7878
+  roles: [api, mcp, worker]

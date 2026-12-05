@@ -1,0 +1,20 @@
+# MCP over stdio: the MCP client starts `any-rag mcp` in this directory; same local database as the CLI.
+database:
+  driver: sqlite
+  url: file:./mcp.db
+
+embedders:
+  minilm:
+    kind: local
+    model: sentence-transformers/all-MiniLM-L6-v2
+
+collections:
+  - name: notes
+    embedder: minilm
+
+access:
+  rules:
+    - collection: "*"
+      path: "**"
+      read: [users]
+      write: [users]

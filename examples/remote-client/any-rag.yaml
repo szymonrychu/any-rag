@@ -1,0 +1,10 @@
+# Client of a remote any-rag: every command runs against remote.url.
+# The token comes from `any-rag login` (cached) or from ANY_RAG_REMOTE__TOKEN
+# (CI); never write it in this file.
+remote:
+  url: https://rag.example.com
+
+auth:
+  oidc:
+    issuer: https://idp.example.com/realms/example
+    client_id: any-rag-cli

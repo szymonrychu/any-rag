@@ -1,0 +1,20 @@
+# Local CLI: SQLite file, in-process MiniLM embedder, no server and no auth.
+database:
+  driver: sqlite
+  url: file:./any-rag.db
+
+embedders:
+  minilm:
+    kind: local
+    model: sentence-transformers/all-MiniLM-L6-v2
+
+collections:
+  - name: notes
+    embedder: minilm
+
+access:
+  rules:
+    - collection: "*"
+      path: "**"
+      read: [users]
+      write: [users]

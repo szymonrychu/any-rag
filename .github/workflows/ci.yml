@@ -49,6 +49,25 @@ jobs:
       - name: Fail on stale references
         run: test -z "$(git status --porcelain -- docs/reference)"
 
+  quickstarts:
+    if: github.event.action != 'labeled'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ~/.cache/any-rag/models
+          key: any-rag-minilm-${{ hashFiles('internal/models/checksums.json') }}
+      - run: go build -o "$RUNNER_TEMP/any-rag" ./cmd/any-rag
+      - name: Every example config validates
+        run: |
+          for d in examples/*/; do
+            (cd "$d" && "$RUNNER_TEMP/any-rag" config validate)
+          done
+      - name: Run the local CLI and MCP stdio quickstarts verbatim
+        run: scripts/docs-quickstart.sh "$RUNNER_TEMP/any-rag" docs/quickstart/local-cli.md docs/quickstart/mcp-stdio.md
+
   # Optional: runs the real MiniLM embedding test (skipped in the normal test job).
   # Triggered manually or on the "local-model" PR label; the model files are cached.
   local-model:
