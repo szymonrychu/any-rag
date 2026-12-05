@@ -61,7 +61,7 @@ func openSQLiteFile(path string, foreignKeys bool) (*sql.DB, error) {
 // (//host/share/f.db becomes ////host/share/f.db, not host as authority).
 func uriPath(slashPath, volume string) string {
 	switch {
-	case len(volume) == driveVolumeLen && volume[1] == ':':
+	case len(volume) == driveVolumeLen && strings.HasSuffix(volume, ":"):
 		return "/" + slashPath
 	case strings.HasPrefix(slashPath, "//"):
 		return "//" + slashPath

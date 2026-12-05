@@ -6,8 +6,6 @@ import (
 	"errors"
 	"path/filepath"
 	"testing"
-
-	_ "modernc.org/sqlite"
 )
 
 func TestUriPath(t *testing.T) {
@@ -30,6 +28,9 @@ func TestUriPath(t *testing.T) {
 func busyError(t *testing.T) error {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "busy.db")
+	// Every handle is closed in t.Cleanup (registered after TempDir, so it runs first):
+	// Windows cannot delete a file a *sql.Conn still holds,
+	// and db.Close does not close a checked-out conn.
 	open := func() *sql.Conn {
 		db, err := sql.Open("sqlite", path)
 		if err != nil {
@@ -40,12 +41,14 @@ func busyError(t *testing.T) error {
 		if err != nil {
 			t.Fatal(err)
 		}
+		t.Cleanup(func() { _ = c.Close() })
 		return c
 	}
 	holder, other := open(), open()
 	if _, err := holder.ExecContext(context.Background(), "BEGIN IMMEDIATE"); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _, _ = holder.ExecContext(context.Background(), "ROLLBACK") })
 	_, err := other.ExecContext(context.Background(), "BEGIN IMMEDIATE")
 	if err == nil {
 		t.Fatal("want SQLITE_BUSY")

@@ -107,66 +107,73 @@ func TestRunCreatesDefaultTenant(t *testing.T) {
 }
 
 func TestRunCreatesFullTextSearchStructures(t *testing.T) {
+	queries := map[migrations.Driver][]struct{ name, query string }{
+		migrations.SQLite: {
+			{"fts table", "SELECT count(*) FROM sqlite_master WHERE name = 'chunks_fts'"},
+		},
+		migrations.Postgres: {
+			{"tsv column", `SELECT count(*) FROM information_schema.columns
+				WHERE table_schema = current_schema() AND table_name = 'chunks' AND column_name = 'tsv'`},
+			{"gin index", `SELECT count(*) FROM pg_indexes
+				WHERE schemaname = current_schema() AND tablename = 'chunks' AND indexdef LIKE '%USING gin (tsv)%'`},
+		},
+	}
 	eachDriver(t, func(t *testing.T, db *sql.DB, driver migrations.Driver) {
 		if _, err := migrations.Run(context.Background(), db, driver); err != nil {
 			t.Fatal(err)
 		}
-		q := "SELECT count(*) FROM sqlite_master WHERE name = 'chunks_fts'"
-		if driver == migrations.Postgres {
-			q = `SELECT (SELECT count(*) FROM information_schema.columns
-				WHERE table_name = 'chunks' AND column_name = 'tsv')
-				+ (SELECT count(*) FROM pg_indexes
-				WHERE tablename = 'chunks' AND indexdef LIKE '%USING gin (tsv)%')`
-		}
-		var n int
-		if err := db.QueryRow(q).Scan(&n); err != nil {
-			t.Fatal(err)
-		}
-		want := 1
-		if driver == migrations.Postgres {
-			want = 2
-		}
-		if n != want {
-			t.Errorf("full-text structures found = %d, want %d", n, want)
+		for _, tc := range queries[driver] {
+			var n int
+			if err := db.QueryRow(tc.query).Scan(&n); err != nil {
+				t.Fatalf("%s: %v", tc.name, err)
+			}
+			if n != 1 {
+				t.Errorf("%s: found %d, want 1", tc.name, n)
+			}
 		}
 	})
 }
 
-func TestRunKeepsOneStableInstanceIDAcrossRunsAndConcurrentStarts(t *testing.T) {
+func TestRunKeepsOneStableInstanceIDAcrossRuns(t *testing.T) {
 	eachDriver(t, func(t *testing.T, db *sql.DB, driver migrations.Driver) {
-		// Concurrent starts on one SQLite handle add nothing over the separate
-		// handles test below; only Postgres (advisory lock) needs them here.
-		starts := 1
-		if driver == migrations.Postgres {
-			starts = 4
+		first, err := migrations.Run(context.Background(), db, driver)
+		if err != nil {
+			t.Fatal(err)
 		}
-		ids := make([]string, starts)
-		var wg sync.WaitGroup
-		for i := range ids {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				id, err := migrations.Run(context.Background(), db, driver)
-				if err != nil {
-					t.Error(err)
-				}
-				ids[i] = id
-			}()
-		}
-		wg.Wait()
 		again, err := migrations.Run(context.Background(), db, driver)
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, id := range append(ids, again) {
-			if id != again {
-				t.Fatalf("instance ids differ: %v vs %s", ids, again)
-			}
+		if first != again {
+			t.Fatalf("instance ids differ: %s vs %s", first, again)
 		}
 		if len(again) != 36 || again[14] != '7' {
 			t.Errorf("instance id %q is not a UUIDv7", again)
 		}
 	})
+}
+
+func TestRunConcurrentStartsOnPostgresShareOneInstanceID(t *testing.T) {
+	db := openPostgres(t)
+	ids := make([]string, 4)
+	var wg sync.WaitGroup
+	for i := range ids {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			id, err := migrations.Run(context.Background(), db, migrations.Postgres)
+			if err != nil {
+				t.Error(err)
+			}
+			ids[i] = id
+		}()
+	}
+	wg.Wait()
+	for _, id := range ids {
+		if id != ids[0] || id == "" {
+			t.Fatalf("instance ids differ: %v", ids)
+		}
+	}
 }
 
 func TestRunFromSeparateHandlesOnOneFileAllSucceed(t *testing.T) {
