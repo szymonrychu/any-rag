@@ -388,3 +388,45 @@ func TestEmbedderConfigErrorsAreInvalidConfig(t *testing.T) {
 		})
 	}
 }
+
+func TestFailedFileStillQueuesEmbeddingOfEarlierFiles(t *testing.T) {
+	for name, db := range databases(t) {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			var n atomic.Int64
+			e := open(t, stubConfig(db(t), "a"), &n)
+			p := e.LocalPrincipal()
+			files := []rag.IngestFile{birds[0], {Path: "bad.md", Content: []byte("---\nkey: [unclosed\n---\n\nbody\n")}}
+			if _, err := e.Ingest(ctx, p, rag.IngestRequest{Collection: "docs", Files: files}); err == nil {
+				t.Fatal("ingest of a malformed file succeeded")
+			}
+			if err := e.Drain(ctx); err != nil {
+				t.Fatal(err)
+			}
+			wantSearchable(t, e)
+		})
+	}
+}
+
+// shortEmbedder returns one vector fewer than it was asked for.
+type shortEmbedder struct{ stub }
+
+func (s shortEmbedder) EmbedDocuments(ctx context.Context, ts []string) ([][]float32, error) {
+	out, err := s.stub.EmbedDocuments(ctx, ts)
+	return out[:len(out)-1], err
+}
+
+func TestEmbedderReturningTooFewVectorsFailsTheJob(t *testing.T) {
+	cfg := stubConfig(config.Database{Driver: "sqlite", URL: "file:" + filepath.Join(t.TempDir(), "a.db")}, "a")
+	e, err := engine.New(context.Background(), &cfg, engine.WithLocalFactory(func(c config.Embedder) (embed.Embedder, error) {
+		return shortEmbedder{stub{model: c.Model, embedded: new(atomic.Int64)}}, nil
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = e.Close() })
+	_, err = e.Ingest(context.Background(), e.LocalPrincipal(), rag.IngestRequest{Collection: "docs", Files: birds, Wait: true})
+	if err == nil || !strings.Contains(err.Error(), "vectors") {
+		t.Fatalf("ingest = %v, want an error about the vector count", err)
+	}
+}

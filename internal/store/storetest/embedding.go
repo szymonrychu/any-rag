@@ -111,6 +111,24 @@ func RunEmbedding(t *testing.T, open Opener) {
 		}
 	})
 
+	t.Run("PendingCollectionsListsLivePendingDocumentsPerTenant", func(t *testing.T) {
+		f := vecSetup(t, open)
+		f.put(t, f.a, "docs", "ready.md", "r1", "h1")
+		f.embed(t, f.a, store.Embedding{ChunkHash: "h1", Vector: vec(1)})
+		f.put(t, f.a, "docs", "gone.md", "r1", "h2")
+		if err := f.s.DeleteDocument(ctx, f.a, rag.DocRef{Collection: "docs", Path: "gone.md"}); err != nil {
+			t.Fatal(err)
+		}
+		if got := f.pending(t); len(got) != 0 {
+			t.Fatalf("ready and deleted documents only: pending = %v, want none", got)
+		}
+		f.put(t, f.b, "docs", "new.md", "r1", "h3")
+		want := []store.TenantCollection{{TenantID: f.b.TenantID, Name: "docs"}}
+		if got := f.pending(t); !slices.Equal(got, want) {
+			t.Fatalf("pending = %v, want only the other tenant %v", got, want)
+		}
+	})
+
 	t.Run("DocRefsMapsOnlyReadableDocumentsOfTheTenant", func(t *testing.T) {
 		f := vecSetup(t, open)
 		f.put(t, f.a, "docs", "a.md", "r1", "h1")

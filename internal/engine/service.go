@@ -59,6 +59,12 @@ func (e *Engine) Ingest(ctx context.Context, p rag.Principal, req rag.IngestRequ
 		ref := rag.DocRef{Collection: req.Collection, Path: f.Path}
 		ok, err := e.ingestFile(ctx, p, ref, f.Content)
 		if err != nil {
+			// Files already written still need their embedding.
+			if len(changed) > 0 {
+				if _, qerr := e.enqueueEmbed(ctx, p, rag.JobEmbedDocument, req.Collection); qerr != nil {
+					err = errors.Join(err, qerr)
+				}
+			}
 			return res, err
 		}
 		if ok {
@@ -232,6 +238,9 @@ func (e *Engine) embed(ctx context.Context, p rag.Principal, emb embed.Embedder,
 	vecs, err := emb.EmbedDocuments(ctx, texts)
 	if err != nil {
 		return err
+	}
+	if len(vecs) != len(texts) {
+		return queue.Permanent(fmt.Errorf("embedder returned %d vectors for %d texts", len(vecs), len(texts)))
 	}
 	for i := range es {
 		es[i].Vector = vecs[i]
