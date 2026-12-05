@@ -120,11 +120,28 @@ func TestE2ELocalCLI(t *testing.T) {
 	if out := run("", "get", "--chunk", hits[0].Chunk.ID); !strings.Contains(out, "giraffe") {
 		t.Fatalf("get chunk: %s", out)
 	}
-	if out := run("", "jobs", "list", "--status", "done"); !strings.Contains(out, "embed_document") {
-		t.Fatalf("jobs: %s", out)
+	var jobs []struct {
+		ID     string `json:"id"`
+		Kind   string `json:"kind"`
+		Status string `json:"status"`
+	}
+	if err := json.Unmarshal([]byte(run("", "jobs", "list", "--status", "done", "-o", "json")), &jobs); err != nil || len(jobs) == 0 {
+		t.Fatalf("jobs list: %v %v", jobs, err)
+	}
+	if jobs[0].ID == "" || jobs[0].Kind != "embed_document" || jobs[0].Status != "done" {
+		t.Fatalf("job = %+v, want a done embed_document with an id", jobs[0])
+	}
+	if out := run("", "jobs", "get", jobs[0].ID); !strings.Contains(out, jobs[0].ID) {
+		t.Fatalf("jobs get: %s", out)
+	}
+	if out := run("", "ingest", docs, "--collection", "notes"); !strings.Contains(out, "unchanged alpha.md") {
+		t.Fatalf("re-ingest does not report unchanged: %s", out)
 	}
 	run("", "delete", "notes/alpha.md")
 	if out := run("", "search", "giraffe acacia", "--collection", "notes", "-o", "json"); strings.Contains(out, "alpha.md") {
 		t.Fatalf("deleted document still found: %s", out)
+	}
+	if out := run("", "search", "submarines ocean", "--collection", "notes", "-o", "json"); !strings.Contains(out, "sub/beta.md") {
+		t.Fatalf("beta.md lost after deleting alpha.md: %s", out)
 	}
 }

@@ -69,6 +69,8 @@ func (e *Engine) Ingest(ctx context.Context, p rag.Principal, req rag.IngestRequ
 		}
 		if ok {
 			changed = append(changed, ref)
+		} else {
+			res.Unchanged = append(res.Unchanged, f.Path)
 		}
 	}
 	if len(changed) == 0 {

@@ -45,12 +45,20 @@ documents are named by their path below the glob's fixed directory prefix.
 					return err
 				}
 				out := struct {
-					Files  int         `json:"files"`
-					JobIDs []rag.JobID `json:"job_ids"`
-				}{len(files), res.JobIDs}
+					Files     int         `json:"files"`
+					JobIDs    []rag.JobID `json:"job_ids"`
+					Unchanged []string    `json:"unchanged,omitempty"`
+				}{len(files), res.JobIDs, res.Unchanged}
 				return printResult(cmd, out, func(w io.Writer) error {
-					_, err := fmt.Fprintf(w, "ingested %d files into %s, %d jobs\n", len(files), col, len(res.JobIDs))
-					return err
+					if _, err := fmt.Fprintf(w, "ingested %d files into %s, %d jobs\n", len(files), col, len(res.JobIDs)); err != nil {
+						return err
+					}
+					for _, u := range res.Unchanged {
+						if _, err := fmt.Fprintf(w, "unchanged %s\n", u); err != nil {
+							return err
+						}
+					}
+					return nil
 				})
 			})
 		},
@@ -113,7 +121,11 @@ func expand(arg string) (paths []string, base string, err error) {
 	sort.Strings(paths)
 	// The fixed prefix: the directory part before the first wildcard.
 	prefix := arg[:strings.IndexAny(arg, "*?[")]
-	if i := strings.LastIndexAny(prefix, `/\`); i >= 0 {
+	seps := "/"
+	if filepath.Separator != '/' {
+		seps += string(filepath.Separator)
+	}
+	if i := strings.LastIndexAny(prefix, seps); i >= 0 {
 		return paths, prefix[:i+1], nil
 	}
 	return paths, "", nil

@@ -166,8 +166,8 @@ func TestUnchangedContentIsANoOp(t *testing.T) {
 			}
 			embedded := n.Load()
 			res, err := e.Ingest(ctx, writer(e), rag.IngestRequest{Collection: "docs", Files: corpus, Wait: true})
-			if err != nil || len(res.JobIDs) != 0 {
-				t.Fatalf("re-ingest = %+v, %v; want no job", res, err)
+			if err != nil || len(res.JobIDs) != 0 || len(res.Unchanged) != len(corpus) {
+				t.Fatalf("re-ingest = %+v, %v; want no job and %d unchanged", res, err, len(corpus))
 			}
 			doc, err := e.GetDocument(ctx, p, rag.DocRef{Collection: "docs", Path: "cats.md"})
 			if err != nil || doc.Version != 1 || doc.Status != rag.DocReady || n.Load() != embedded {

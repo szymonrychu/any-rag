@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -20,6 +21,29 @@ func withService(cmd *cobra.Command, f func(ctx context.Context, svc rag.Service
 	}
 	defer func() { err = errors.Join(err, closeFn()) }()
 	return f(cmd.Context(), svc, p)
+}
+
+// result is what a data command produces: the value for -o json and its text
+// rendering.
+type result struct {
+	v    any
+	text func(w io.Writer) error
+}
+
+// line renders v as one formatted text line.
+func line(v any, format string, a ...any) (result, error) {
+	return result{v, func(w io.Writer) error { _, err := fmt.Fprintf(w, format, a...); return err }}, nil
+}
+
+// serve runs f against the service and prints its result in the chosen format.
+func serve(cmd *cobra.Command, f func(ctx context.Context, svc rag.Service, p rag.Principal) (result, error)) error {
+	return withService(cmd, func(ctx context.Context, svc rag.Service, p rag.Principal) error {
+		r, err := f(ctx, svc, p)
+		if err != nil {
+			return err
+		}
+		return printResult(cmd, r.v, r.text)
+	})
 }
 
 func usagef(format string, a ...any) error { return &UsageError{Err: fmt.Errorf(format, a...)} }
@@ -45,12 +69,12 @@ func newCollectionsCmd() *cobra.Command {
 			if emb == "" {
 				return usagef("--embedder is required")
 			}
-			return withService(cmd, func(ctx context.Context, svc rag.Service, p rag.Principal) error {
+			return serve(cmd, func(ctx context.Context, svc rag.Service, p rag.Principal) (result, error) {
 				c, err := svc.CreateCollection(ctx, p, rag.CollectionSpec{Name: args[0], Embedder: emb, FTSLanguage: lang})
 				if err != nil {
-					return err
+					return result{}, err
 				}
-				return printResult(cmd, c, func(w io.Writer) error { _, err := fmt.Fprintf(w, "created %s\n", c.Name); return err })
+				return line(c, "created %s\n", c.Name)
 			})
 		},
 	}
@@ -61,19 +85,19 @@ func newCollectionsCmd() *cobra.Command {
 		Short: "List collections",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return withService(cmd, func(ctx context.Context, svc rag.Service, p rag.Principal) error {
+			return serve(cmd, func(ctx context.Context, svc rag.Service, p rag.Principal) (result, error) {
 				cols, err := svc.ListCollections(ctx, p)
 				if err != nil {
-					return err
+					return result{}, err
 				}
-				return printResult(cmd, cols, func(w io.Writer) error {
+				return result{cols, func(w io.Writer) error {
 					for _, c := range cols {
 						if _, err := fmt.Fprintf(w, "%s\t%s\n", c.Name, c.FTSLanguage); err != nil {
 							return err
 						}
 					}
 					return nil
-				})
+				}}, nil
 			})
 		},
 	}, create, &cobra.Command{
@@ -81,14 +105,11 @@ func newCollectionsCmd() *cobra.Command {
 		Short: "Delete a collection and its documents",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return withService(cmd, func(ctx context.Context, svc rag.Service, p rag.Principal) error {
+			return serve(cmd, func(ctx context.Context, svc rag.Service, p rag.Principal) (result, error) {
 				if err := svc.DeleteCollection(ctx, p, args[0]); err != nil {
-					return err
+					return result{}, err
 				}
-				return printResult(cmd, map[string]string{"deleted": args[0]}, func(w io.Writer) error {
-					_, err := fmt.Fprintf(w, "deleted %s\n", args[0])
-					return err
-				})
+				return line(map[string]string{"deleted": args[0]}, "deleted %s\n", args[0])
 			})
 		},
 	})
@@ -108,12 +129,12 @@ func newSearchCmd() *cobra.Command {
 				return usagef("--mode: %q is not hybrid, vector or lexical", mode)
 			}
 			req := rag.SearchRequest{Query: strings.Join(args, " "), Collections: cols, Limit: k, Mode: rag.SearchMode(mode)}
-			return withService(cmd, func(ctx context.Context, svc rag.Service, p rag.Principal) error {
+			return serve(cmd, func(ctx context.Context, svc rag.Service, p rag.Principal) (result, error) {
 				hits, err := svc.Search(ctx, p, req)
 				if err != nil {
-					return err
+					return result{}, err
 				}
-				return printResult(cmd, hits, func(w io.Writer) error {
+				return result{hits, func(w io.Writer) error {
 					for _, h := range hits {
 						if _, err := fmt.Fprintf(w, "%.4f\t%s/%s:%d-%d\t%s\n", h.Score, h.Collection, h.Path,
 							h.Chunk.StartLine, h.Chunk.EndLine, strings.Join(strings.Fields(h.Snippet), " ")); err != nil {
@@ -121,7 +142,7 @@ func newSearchCmd() *cobra.Command {
 						}
 					}
 					return nil
-				})
+				}}, nil
 			})
 		},
 	}
@@ -142,31 +163,25 @@ func newGetCmd() *cobra.Command {
 				return usagef("give either <collection>/<path> or --chunk <id>")
 			}
 			if chunk != "" {
-				return withService(cmd, func(ctx context.Context, svc rag.Service, p rag.Principal) error {
+				return serve(cmd, func(ctx context.Context, svc rag.Service, p rag.Principal) (result, error) {
 					c, err := svc.GetChunk(ctx, p, rag.ChunkID(chunk))
 					if err != nil {
-						return err
+						return result{}, err
 					}
-					return printResult(cmd, c, func(w io.Writer) error {
-						_, err := fmt.Fprintf(w, "%s\nlines %d-%d\n\n%s\n", c.HeadingPath, c.StartLine, c.EndLine, c.Text)
-						return err
-					})
+					return line(c, "%s\nlines %d-%d\n\n%s\n", c.HeadingPath, c.StartLine, c.EndLine, c.Text)
 				})
 			}
 			ref, err := splitRef(args[0])
 			if err != nil {
 				return err
 			}
-			return withService(cmd, func(ctx context.Context, svc rag.Service, p rag.Principal) error {
+			return serve(cmd, func(ctx context.Context, svc rag.Service, p rag.Principal) (result, error) {
 				d, err := svc.GetDocument(ctx, p, ref)
 				if err != nil {
-					return err
+					return result{}, err
 				}
-				return printResult(cmd, d, func(w io.Writer) error {
-					_, err := fmt.Fprintf(w, "%s/%s\nstatus: %s\nversion: %d\nsize: %d\nhash: %s\nupdated: %s\n",
-						d.Collection, d.Path, d.Status, d.Version, d.SizeBytes, d.ContentHash, d.UpdatedAt.Format("2006-01-02T15:04:05Z07:00"))
-					return err
-				})
+				return line(d, "%s/%s\nstatus: %s\nversion: %d\nsize: %d\nhash: %s\nupdated: %s\n",
+					d.Collection, d.Path, d.Status, d.Version, d.SizeBytes, d.ContentHash, d.UpdatedAt.Format("2006-01-02T15:04:05Z07:00"))
 			})
 		},
 	}
@@ -184,18 +199,17 @@ func newDeleteCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return withService(cmd, func(ctx context.Context, svc rag.Service, p rag.Principal) error {
+			return serve(cmd, func(ctx context.Context, svc rag.Service, p rag.Principal) (result, error) {
 				if err := svc.DeleteDocument(ctx, p, ref); err != nil {
-					return err
+					return result{}, err
 				}
-				return printResult(cmd, ref, func(w io.Writer) error {
-					_, err := fmt.Fprintf(w, "deleted %s/%s\n", ref.Collection, ref.Path)
-					return err
-				})
+				return line(ref, "deleted %s/%s\n", ref.Collection, ref.Path)
 			})
 		},
 	}
 }
+
+var jobStatuses = []rag.JobStatus{rag.JobQueued, rag.JobRunning, rag.JobDone, rag.JobFailed, rag.JobDead}
 
 func newJobsCmd() *cobra.Command {
 	list := &cobra.Command{
@@ -206,19 +220,22 @@ func newJobsCmd() *cobra.Command {
 			status, _ := cmd.Flags().GetString("status")
 			kind, _ := cmd.Flags().GetString("kind")
 			limit, _ := cmd.Flags().GetInt("limit")
-			return withService(cmd, func(ctx context.Context, svc rag.Service, p rag.Principal) error {
+			if status != "" && !slices.Contains(jobStatuses, rag.JobStatus(status)) {
+				return usagef("--status: %q is not one of queued, running, done, failed, dead", status)
+			}
+			return serve(cmd, func(ctx context.Context, svc rag.Service, p rag.Principal) (result, error) {
 				jobs, err := svc.ListJobs(ctx, p, rag.JobFilter{Status: rag.JobStatus(status), Kind: rag.JobKind(kind), Limit: limit})
 				if err != nil {
-					return err
+					return result{}, err
 				}
-				return printResult(cmd, jobs, func(w io.Writer) error {
+				return result{jobs, func(w io.Writer) error {
 					for _, j := range jobs {
 						if err := printJob(w, j); err != nil {
 							return err
 						}
 					}
 					return nil
-				})
+				}}, nil
 			})
 		},
 	}
@@ -231,12 +248,12 @@ func newJobsCmd() *cobra.Command {
 		Short: "Show one job",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return withService(cmd, func(ctx context.Context, svc rag.Service, p rag.Principal) error {
+			return serve(cmd, func(ctx context.Context, svc rag.Service, p rag.Principal) (result, error) {
 				j, err := svc.Job(ctx, p, rag.JobID(args[0]))
 				if err != nil {
-					return err
+					return result{}, err
 				}
-				return printResult(cmd, j, func(w io.Writer) error { return printJob(w, j) })
+				return result{j, func(w io.Writer) error { return printJob(w, j) }}, nil
 			})
 		},
 	})

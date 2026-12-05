@@ -164,8 +164,8 @@ func RunQueue(t *testing.T, open Opener) {
 		if err != nil || len(all) != 2 {
 			t.Fatalf("ListJobs = %v, %v; want the tenant's 2 jobs", all, err)
 		}
-		if all[0].ID != second && all[0].ID != first {
-			t.Fatalf("unexpected jobs %v", all)
+		if all[0].ID != second || all[1].ID != first {
+			t.Fatalf("ListJobs order = [%s %s], want newest first [%s %s]", all[0].ID, all[1].ID, second, first)
 		}
 		for _, jf := range []rag.JobFilter{{Status: rag.JobDone}, {Kind: kind, Limit: 1}} {
 			got, err := f.s.ListJobs(ctx, f.a, jf)
