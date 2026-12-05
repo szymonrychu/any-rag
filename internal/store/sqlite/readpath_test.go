@@ -37,7 +37,12 @@ func TestReadDoesNotWaitForOpenWriteTx(t *testing.T) {
 		})
 	}()
 	<-held
-	defer func() { close(release); _ = <-done }()
+	defer func() {
+		close(release)
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}()
 
 	read := make(chan error, 1)
 	go func() { _, err := s.ListCollections(ctx, p); read <- err }()
