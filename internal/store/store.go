@@ -79,7 +79,7 @@ type VectorIndex interface {
 	// one call.
 	PutEmbeddings(ctx context.Context, p rag.Principal, space rag.SpaceID, es []Embedding) error
 	// KNN returns up to K chunks of ready, live documents the principal may read
-	// (a read group in Principal.Groups, or Admin), best first. The read-group
+	// (a read group in Principal.Groups, or BypassACL), best first. The read-group
 	// filter runs inside the query, never on its results.
 	KNN(ctx context.Context, p rag.Principal, q VectorQuery) ([]VectorHit, error)
 }

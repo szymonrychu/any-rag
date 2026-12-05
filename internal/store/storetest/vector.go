@@ -198,6 +198,18 @@ func RunVector(t *testing.T, open Opener, exact bool) {
 		if got, _ := f.s.KNN(ctx, admin, query); len(got) != 34 {
 			t.Errorf("admin sees %d hits, want 34 (30 secret, shared, 3 open): %v", len(got), hitIDs(got))
 		}
+		wild := rag.Principal{Subject: "w", TenantID: f.a.TenantID, Groups: []string{"*"}}
+		if got, _ := f.s.KNN(ctx, wild, query); len(got) != 0 {
+			t.Errorf("literal * group without AllGroups sees %v", hitIDs(got))
+		}
+		wild.AllGroups = true // trusted flag, as the local loader sets it
+		if got, _ := f.s.KNN(ctx, wild, query); len(got) != 34 {
+			t.Errorf("AllGroups principal sees %d hits, want 34: %v", len(got), hitIDs(got))
+		}
+		wild.TenantID = f.b.TenantID
+		if got, _ := f.s.KNN(ctx, wild, query); len(got) != 1 {
+			t.Errorf("AllGroups principal of tenant b sees %v, want only its own", hitIDs(got))
+		}
 	})
 
 	t.Run("DocumentIsReadyOnceEveryChunkHashHasAnEmbedding", func(t *testing.T) {

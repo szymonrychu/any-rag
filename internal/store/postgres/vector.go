@@ -108,7 +108,7 @@ func (s *Store) KNN(ctx context.Context, p rag.Principal, q store.VectorQuery) (
 	if err != nil {
 		return nil, err
 	}
-	args := []any{p.TenantID, q.Collections, p.Admin, string(groups), pgvector.NewHalfVector(q.Vector)}
+	args := []any{p.TenantID, q.Collections, p.BypassACL(), string(groups), pgvector.NewHalfVector(q.Vector)}
 	var hits []store.VectorHit
 	err = s.readTx(ctx, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, "SET LOCAL hnsw.iterative_scan = relaxed_order"); err != nil {

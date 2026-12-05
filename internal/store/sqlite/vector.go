@@ -122,7 +122,7 @@ func (s *Store) KNN(ctx context.Context, p rag.Principal, q store.VectorQuery) (
 	if err != nil {
 		return nil, err
 	}
-	args := []any{p.TenantID, q.Space, string(cols), p.Admin, string(groups), encodeVector(q.Vector)}
+	args := []any{p.TenantID, q.Space, string(cols), p.BypassACL(), string(groups), encodeVector(q.Vector)}
 	if !s.bruteForce {
 		hits, ok, err := store.NearestChunks(q.K, vec0MaxK, func(limit int) ([]store.WindowMatch, error) {
 			return s.windowMatches(ctx, visibleChunks+`,
