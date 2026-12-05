@@ -15,5 +15,6 @@ RAG service, CLI and MCP server in a single binary
 ### SEE ALSO
 
 * [any-rag config](any-rag_config.md)	 - Inspect the effective configuration
+* [any-rag models](any-rag_models.md)	 - Manage the local embedding model cache
 * [any-rag version](any-rag_version.md)	 - Print build information
 

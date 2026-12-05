@@ -5,6 +5,8 @@ import (
 	"errors"
 
 	"github.com/spf13/cobra"
+
+	"github.com/szymonrychu/any-rag/internal/models"
 )
 
 // Process exit codes.
@@ -42,8 +44,24 @@ func ExitCode(err error) int {
 	}
 }
 
+// RootOption customises NewRootCmd (tests inject collaborators).
+type RootOption func(*rootDeps)
+
+type rootDeps struct {
+	modelManager func(cacheDir string) *models.Manager
+}
+
+// WithModelManager replaces how the model cache manager is built from models.cache_dir.
+func WithModelManager(f func(cacheDir string) *models.Manager) RootOption {
+	return func(d *rootDeps) { d.modelManager = f }
+}
+
 // NewRootCmd builds the any-rag root command.
-func NewRootCmd() *cobra.Command {
+func NewRootCmd(opts ...RootOption) *cobra.Command {
+	deps := &rootDeps{modelManager: func(dir string) *models.Manager { return models.NewManager(dir) }}
+	for _, o := range opts {
+		o(deps)
+	}
 	root := &cobra.Command{
 		Use:           "any-rag",
 		Short:         "RAG service, CLI and MCP server in a single binary",
@@ -52,6 +70,6 @@ func NewRootCmd() *cobra.Command {
 	}
 	root.SetFlagErrorFunc(func(_ *cobra.Command, err error) error { return &UsageError{Err: err} })
 	addConfigFlags(root)
-	root.AddCommand(newVersionCmd(), newConfigCmd())
+	root.AddCommand(newVersionCmd(), newConfigCmd(), newModelsCmd(deps))
 	return root
 }
