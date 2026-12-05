@@ -51,21 +51,21 @@ func openPostgres(t *testing.T) *sql.DB {
 
 // eachDriver runs fn as a subtest against a fresh migrated-or-empty database for
 // every supported driver.
-func eachDriver(t *testing.T, fn func(t *testing.T, db *sql.DB, driver string)) {
+func eachDriver(t *testing.T, fn func(t *testing.T, db *sql.DB, driver migrations.Driver)) {
 	t.Helper()
 	opens := []struct {
-		driver string
+		driver migrations.Driver
 		open   func(*testing.T) *sql.DB
-	}{{"sqlite", openSQLite}, {"postgres", openPostgres}}
+	}{{migrations.SQLite, openSQLite}, {migrations.Postgres, openPostgres}}
 	for _, o := range opens {
-		t.Run(o.driver, func(t *testing.T) { fn(t, o.open(t), o.driver) })
+		t.Run(string(o.driver), func(t *testing.T) { fn(t, o.open(t), o.driver) })
 	}
 }
 
-func exists(t *testing.T, db *sql.DB, driver, table string) bool {
+func exists(t *testing.T, db *sql.DB, driver migrations.Driver, table string) bool {
 	t.Helper()
 	q := "SELECT count(*) FROM sqlite_master WHERE name = ?"
-	if driver == "postgres" {
+	if driver == migrations.Postgres {
 		q = "SELECT count(*) FROM information_schema.tables WHERE table_name = $1"
 	}
 	var n int
@@ -76,7 +76,7 @@ func exists(t *testing.T, db *sql.DB, driver, table string) bool {
 }
 
 func TestRunAppliesAllTablesFromEmpty(t *testing.T) {
-	eachDriver(t, func(t *testing.T, db *sql.DB, driver string) {
+	eachDriver(t, func(t *testing.T, db *sql.DB, driver migrations.Driver) {
 		if _, err := migrations.Run(context.Background(), db, driver); err != nil {
 			t.Fatal(err)
 		}
@@ -93,7 +93,7 @@ func TestRunAppliesAllTablesFromEmpty(t *testing.T) {
 }
 
 func TestRunKeepsOneStableInstanceIDAcrossRunsAndConcurrentStarts(t *testing.T) {
-	eachDriver(t, func(t *testing.T, db *sql.DB, driver string) {
+	eachDriver(t, func(t *testing.T, db *sql.DB, driver migrations.Driver) {
 		ids := make([]string, 4)
 		var wg sync.WaitGroup
 		for i := range ids {
@@ -143,7 +143,7 @@ func TestRunFromSeparateHandlesOnOneFileAllSucceed(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			id, err := migrations.Run(context.Background(), db, "sqlite")
+			id, err := migrations.Run(context.Background(), db, migrations.SQLite)
 			if err != nil {
 				t.Error(err)
 			}
@@ -166,18 +166,18 @@ func TestRunFromSeparateHandlesOnOneFileAllSucceed(t *testing.T) {
 }
 
 func TestRunRejectsUnknownDriver(t *testing.T) {
-	if _, err := migrations.Run(context.Background(), openSQLite(t), "mysql"); err == nil {
+	if _, err := migrations.Run(context.Background(), openSQLite(t), migrations.Driver("mysql")); err == nil {
 		t.Fatal("want error")
 	}
 }
 
 func TestCrossTenantReferencesAreRejected(t *testing.T) {
-	eachDriver(t, func(t *testing.T, db *sql.DB, driver string) {
+	eachDriver(t, func(t *testing.T, db *sql.DB, driver migrations.Driver) {
 		if _, err := migrations.Run(context.Background(), db, driver); err != nil {
 			t.Fatal(err)
 		}
 		ph := func(n int) string {
-			if driver == "postgres" {
+			if driver == migrations.Postgres {
 				return "$" + strconv.Itoa(n)
 			}
 			return "?"
@@ -211,9 +211,35 @@ func TestCrossTenantReferencesAreRejected(t *testing.T) {
 	})
 }
 
+func TestChangesOutliveDeletedDocument(t *testing.T) {
+	eachDriver(t, func(t *testing.T, db *sql.DB, driver migrations.Driver) {
+		if _, err := migrations.Run(context.Background(), db, driver); err != nil {
+			t.Fatal(err)
+		}
+		for _, s := range []string{
+			"INSERT INTO embedding_spaces (space_key, provider, model, dims) VALUES ('k', 'p', 'm', 3)",
+			"INSERT INTO collections (id, tenant_id, name, space_id) VALUES ('c1', 'default', 'c', 1)",
+			"INSERT INTO documents (id, tenant_id, collection_id, path, content_hash, origin_instance_id) VALUES ('d1', 'default', 'c1', 'a.md', 'h', 'o')",
+			"INSERT INTO changes (tenant_id, collection_id, document_id, version, op) VALUES ('default', 'c1', 'd1', 2, 'delete')",
+			"DELETE FROM documents WHERE id = 'd1'",
+		} {
+			if _, err := db.Exec(s); err != nil {
+				t.Fatalf("%s: %v", s, err)
+			}
+		}
+		var n int
+		if err := db.QueryRow("SELECT count(*) FROM changes WHERE document_id = 'd1'").Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		if n != 1 {
+			t.Errorf("change rows after document hard delete = %d, want 1", n)
+		}
+	})
+}
+
 func TestSQLiteFTSStaysInSyncAfterVacuum(t *testing.T) {
 	db := openSQLite(t)
-	if _, err := migrations.Run(context.Background(), db, "sqlite"); err != nil {
+	if _, err := migrations.Run(context.Background(), db, migrations.SQLite); err != nil {
 		t.Fatal(err)
 	}
 	stmts := []string{

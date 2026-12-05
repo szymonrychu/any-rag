@@ -144,8 +144,7 @@ CREATE TABLE changes (
     version       INTEGER NOT NULL,
     op            TEXT NOT NULL CHECK (op IN ('upsert', 'delete')),
     at            TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
-    FOREIGN KEY (tenant_id, collection_id) REFERENCES collections (tenant_id, id),
-    FOREIGN KEY (tenant_id, document_id) REFERENCES documents (tenant_id, id) ON DELETE CASCADE
+    FOREIGN KEY (tenant_id, collection_id) REFERENCES collections (tenant_id, id)
 );
 CREATE INDEX changes_feed ON changes (tenant_id, collection_id, seq);
 

@@ -61,12 +61,21 @@ func lockSQLite(ctx context.Context, db *sql.DB) (func(), error) {
 	return release, nil
 }
 
+// Driver names a supported database backend.
+type Driver string
+
+// Supported drivers.
+const (
+	SQLite   Driver = "sqlite"
+	Postgres Driver = "postgres"
+)
+
 //go:embed sqlite/*.sql postgres/*.sql
 var files embed.FS
 
-// Run applies pending migrations for driver ("sqlite" or "postgres") and
+// Run applies pending migrations for driver (SQLite or Postgres) and
 // returns the instance id, creating it on first start.
-func Run(ctx context.Context, db *sql.DB, driver string) (string, error) {
+func Run(ctx context.Context, db *sql.DB, driver Driver) (string, error) {
 	var (
 		dialect     goose.Dialect
 		opts        []goose.ProviderOption
@@ -74,10 +83,10 @@ func Run(ctx context.Context, db *sql.DB, driver string) (string, error) {
 		selectQuery = "SELECT id FROM instance WHERE singleton = 1"
 	)
 	switch driver {
-	case "sqlite":
+	case SQLite:
 		dialect = goose.DialectSQLite3
 		insertQuery = "INSERT INTO instance (singleton, id) VALUES (1, ?) ON CONFLICT DO NOTHING"
-	case "postgres":
+	case Postgres:
 		dialect = goose.DialectPostgres
 		locker, err := lock.NewPostgresSessionLocker()
 		if err != nil {
@@ -88,7 +97,7 @@ func Run(ctx context.Context, db *sql.DB, driver string) (string, error) {
 	default:
 		return "", fmt.Errorf("migrations: unknown driver %q", driver)
 	}
-	sub, err := fs.Sub(files, driver)
+	sub, err := fs.Sub(files, string(driver))
 	if err != nil {
 		return "", fmt.Errorf("migrations: %w", err)
 	}
@@ -96,7 +105,7 @@ func Run(ctx context.Context, db *sql.DB, driver string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("migrations: %w", err)
 	}
-	if driver == "sqlite" {
+	if driver == SQLite {
 		release, err := lockSQLite(ctx, db)
 		if err != nil {
 			return "", fmt.Errorf("migrations: lock: %w", err)

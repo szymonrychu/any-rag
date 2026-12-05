@@ -2,3 +2,4 @@
 /any-rag
 /any-rag.exe
 *.test
+*.migrate-lock
