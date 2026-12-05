@@ -15,6 +15,8 @@ import (
 	"github.com/szymonrychu/any-rag/internal/auth"
 	"github.com/szymonrychu/any-rag/internal/config"
 	"github.com/szymonrychu/any-rag/internal/engine"
+	"github.com/szymonrychu/any-rag/internal/mcpserver"
+	"github.com/szymonrychu/any-rag/internal/rag"
 	"github.com/szymonrychu/any-rag/internal/web"
 )
 
@@ -64,7 +66,7 @@ func runServe(ctx context.Context, cmd *cobra.Command, cfg *config.Config, deps 
 	o := api.Options{Log: log}
 	authn := api.Local(e.LocalPrincipal())
 	var login *web.OIDC
-	if iss := cfg.Auth.OIDC.Issuer; iss != "" && (cfg.Server.Has(config.RoleAPI) || cfg.Server.Has(config.RoleUI)) {
+	if iss := cfg.Auth.OIDC.Issuer; iss != "" && (cfg.Server.Has(config.RoleAPI) || cfg.Server.Has(config.RoleMCP) || cfg.Server.Has(config.RoleUI)) {
 		v, err := auth.New(ctx, cfg.Auth, cfg.Tenancy, e.Resolve)
 		if err != nil {
 			return err
@@ -83,6 +85,15 @@ func runServe(ctx context.Context, cmd *cobra.Command, cfg *config.Config, deps 
 	}
 	if cfg.Server.Has(config.RoleAPI) {
 		o.Service, o.Auth = e, authn
+	}
+	if cfg.Server.Has(config.RoleMCP) {
+		o.Auth = authn
+		o.MCP = mcpserver.Handler(e, func(ctx context.Context) (rag.Principal, error) {
+			if p, ok := api.PrincipalFrom(ctx); ok {
+				return p, nil
+			}
+			return rag.Principal{}, rag.ErrUnauthenticated
+		}, log, mcpserver.Options{MaxContent: o.MaxUpload})
 	}
 	if cfg.Server.Has(config.RoleUI) {
 		wo := web.Options{Service: e, Auth: authn, Resource: o.Resource, Log: log}
