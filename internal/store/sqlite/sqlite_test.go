@@ -25,6 +25,7 @@ func openWith(t *testing.T, opts ...sqlite.Option) store.Store {
 func TestConformancePart1(t *testing.T) { storetest.Run(t, open) }
 
 func TestConformanceVectorVec0(t *testing.T) { storetest.RunVector(t, open, true) }
+func TestConformanceLexical(t *testing.T)    { storetest.RunLexical(t, open) }
 
 func TestConformanceVectorBruteForce(t *testing.T) {
 	storetest.RunVector(t, func(t *testing.T) store.Store { return openWith(t, sqlite.BruteForce()) }, true)

@@ -103,6 +103,9 @@ func (s *Store) CreateCollection(ctx context.Context, p rag.Principal, c rag.Col
 	}
 	var created rag.Collection
 	err = s.tx(ctx, func(tx *sql.Tx) error {
+		if err := checkLanguage(ctx, tx, lang); err != nil {
+			return err
+		}
 		if _, err := getCollection(ctx, tx, p, c.Name); err == nil {
 			return fmt.Errorf("collection %q: %w", c.Name, store.ErrExists)
 		} else if !errors.Is(err, store.ErrNotFound) {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"math/rand/v2"
 	"net/url"
 	"os"
 	"strings"
@@ -62,7 +63,8 @@ func openURL(t *testing.T) (store.Store, string) {
 func TestConformancePart1(t *testing.T) { storetest.Run(t, open) }
 
 // HNSW is approximate: the suite checks recall at 10 instead of exact order.
-func TestConformanceVector(t *testing.T) { storetest.RunVector(t, open, false) }
+func TestConformanceVector(t *testing.T)  { storetest.RunVector(t, open, false) }
+func TestConformanceLexical(t *testing.T) { storetest.RunLexical(t, open) }
 
 // The KNN query must walk the space's partial HNSW index rather than sort a
 // semijoin: the plan of the real query text over windows readers can half
@@ -88,6 +90,15 @@ func TestKNNPlansAnIndexScanOnTheSpaceHNSW(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// One connection, so setseed makes the random() vectors reproducible.
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	if _, err := conn.ExecContext(ctx, "SELECT setseed(0.42)"); err != nil {
+		t.Fatal(err)
+	}
 	for _, seed := range []struct {
 		sql  string
 		args []any
@@ -102,13 +113,14 @@ func TestKNNPlansAnIndexScanOnTheSpaceHNSW(t *testing.T) {
 			SELECT 'default', $1, 'h' || i, 0, ARRAY(SELECT random() - 0.5 FROM generate_series(1, $2) WHERE i > 0)::halfvec
 			FROM generate_series(1, $3) i`, []any{space, dims, windows}},
 	} {
-		if _, err := db.ExecContext(ctx, seed.sql, seed.args...); err != nil {
+		if _, err := conn.ExecContext(ctx, seed.sql, seed.args...); err != nil {
 			t.Fatal(err)
 		}
 	}
 	if _, err := db.ExecContext(ctx, "ANALYZE"); err != nil {
 		t.Fatal(err)
 	}
+	assertRecall(ctx, t, s, db, space, dims)
 	q := make([]float32, dims)
 	q[0] = 1
 	rows, err := db.QueryContext(ctx, "EXPLAIN "+postgres.KNNQuery(space, dims),
@@ -130,5 +142,85 @@ func TestKNNPlansAnIndexScanOnTheSpaceHNSW(t *testing.T) {
 	}
 	if want := fmt.Sprintf("Index Scan using embeddings_hnsw_%d on embeddings", space); !strings.Contains(plan.String(), want) {
 		t.Errorf("KNN plan lacks %q:\n%s", want, plan.String())
+	}
+}
+
+// assertRecall checks the HNSW-backed KNN against an exact scan of the same
+// readable set (group r1: the odd chunks) on the 10000-window corpus.
+func assertRecall(ctx context.Context, t *testing.T, s store.Store, db *sql.DB, space rag.SpaceID, dims int) {
+	t.Helper()
+	const queries, k = 20, 10
+	reader := rag.Principal{Subject: "u", TenantID: "default", Groups: []string{"r1"}}
+	r := rand.New(rand.NewPCG(7, 8))
+	found := 0
+	for range queries {
+		q := make([]float32, dims)
+		for i := range q {
+			q[i] = float32(r.NormFloat64())
+		}
+		hits, err := s.KNN(ctx, reader, store.VectorQuery{Space: space, Collections: []string{"docs"}, Vector: q, K: k})
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows, err := db.QueryContext(ctx, `SELECT c.id FROM chunks c JOIN embeddings e ON e.tenant_id = c.tenant_id AND e.chunk_hash = c.chunk_hash
+			JOIN document_groups g ON g.tenant_id = c.tenant_id AND g.document_id = c.document_id AND g.group_name = 'r1'
+			ORDER BY (e.vector::halfvec(`+fmt.Sprint(dims)+`)) <=> $1::halfvec(`+fmt.Sprint(dims)+`) LIMIT $2`, pgvector.NewHalfVector(q), k)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := map[string]bool{}
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				t.Fatal(err)
+			}
+			want[id] = true
+		}
+		if err := rows.Close(); err != nil {
+			t.Fatal(err)
+		}
+		for _, h := range hits {
+			if want[string(h.ChunkID)] {
+				found++
+			}
+		}
+	}
+	if recall := float64(found) / (queries * k); recall < 0.9 {
+		t.Errorf("recall at %d on 10000 windows = %.3f, want >= 0.9", k, recall)
+	}
+}
+
+// An english collection stems words at query time (run finds running) where a
+// simple one matches exact words only, and an unknown language is rejected.
+func TestLexicalHonoursTheCollectionLanguage(t *testing.T) {
+	ctx := context.Background()
+	s := open(t)
+	p := rag.Principal{Subject: "u", TenantID: "default", Admin: true}
+	space, err := s.RegisterSpace(ctx, embed.Space{Provider: "stub", Model: "lang", Dims: 2}, 256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, lang := range []string{"simple", "english"} {
+		if _, err := s.CreateCollection(ctx, p, rag.CollectionSpec{Name: lang, FTSLanguage: lang}, space); err != nil {
+			t.Fatal(err)
+		}
+		w := store.DocumentWrite{Ref: rag.DocRef{Collection: lang, Path: "a.md"}, ContentHash: "a", OriginInstanceID: "o",
+			Chunks: []rag.Chunk{{ID: rag.ChunkID(lang), Kind: rag.KindParagraph, ChunkHash: lang, Text: "the runners were running"}}}
+		if _, err := s.PutDocument(ctx, p, w); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for lang, want := range map[string]int{"simple": 0, "english": 1} {
+		hits, err := s.Lexical(ctx, p, store.LexicalQuery{Collections: []string{lang}, Query: "run", K: 5})
+		if err != nil || len(hits) != want {
+			t.Errorf("%s: hits = %v, %v; want %d", lang, hits, err, want)
+		}
+	}
+	both, err := s.Lexical(ctx, p, store.LexicalQuery{Collections: []string{"simple", "english"}, Query: "running", K: 5})
+	if err != nil || len(both) != 2 {
+		t.Errorf("both collections: hits = %v, %v; want 2", both, err)
+	}
+	if _, err := s.CreateCollection(ctx, p, rag.CollectionSpec{Name: "bad", FTSLanguage: "klingon"}, space); err == nil {
+		t.Error("CreateCollection accepted an unknown fts_language")
 	}
 }

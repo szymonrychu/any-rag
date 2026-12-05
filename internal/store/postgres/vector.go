@@ -100,7 +100,11 @@ func knnIndexQuery(space rag.SpaceID, dims int) string {
 }
 
 // knnExactQuery returns every readable window of the space with its distance;
-// without ORDER BY it cannot use the index, so nothing is missed.
+// without ORDER BY it cannot use the index, so nothing is missed. It is the
+// rare path, reached only when the index scan yields fewer than K chunks (the
+// principal can read fewer than K chunks, or the scan hit hnsw.max_scan_tuples),
+// and it reads every readable window of the space: no cap, because a cap could
+// drop a nearest window and break the "never fewer hits than readable" promise.
 func knnExactQuery(space rag.SpaceID, dims int) string {
 	return fmt.Sprintf(`SELECT e.chunk_hash, e."window", c.id, c.document_id,
 		(e.vector::halfvec(%[2]d)) <=> $5::halfvec(%[2]d) FROM embeddings e, `+visibleChunks+readACL(3)+`
@@ -134,18 +138,15 @@ func (s *Store) KNN(ctx context.Context, p rag.Principal, q store.VectorQuery) (
 		if _, err := tx.ExecContext(ctx, "SET LOCAL hnsw.iterative_scan = relaxed_order"); err != nil {
 			return err
 		}
-		short := false
 		var err error
 		hits, _, err = store.NearestChunks(q.K, 0, func(limit int) ([]store.WindowMatch, error) {
 			// ef_search at least the limit (pgvector's maximum is 1000) keeps recall up.
 			if _, err := tx.ExecContext(ctx, "SELECT set_config('hnsw.ef_search', $1, true)", fmt.Sprint(min(max(limit, 40), 1000))); err != nil {
 				return nil, err
 			}
-			ms, err := windowMatches(ctx, tx, knnIndexQuery(q.Space, dims), append(args, limit)...)
-			short = store.CountWindows(ms) < limit
-			return ms, err
+			return windowMatches(ctx, tx, knnIndexQuery(q.Space, dims), append(args, limit)...)
 		})
-		if err != nil || !short || len(hits) == q.K {
+		if err != nil || len(hits) == q.K {
 			return err
 		}
 		ms, err := windowMatches(ctx, tx, knnExactQuery(q.Space, dims), args...)
