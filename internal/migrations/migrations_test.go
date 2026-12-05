@@ -234,6 +234,15 @@ func TestChangesOutliveDeletedDocument(t *testing.T) {
 		if n != 1 {
 			t.Errorf("change rows after document hard delete = %d, want 1", n)
 		}
+		if _, err := db.Exec("DELETE FROM collections WHERE id = 'c1'"); err != nil {
+			t.Fatalf("delete collection: %v", err)
+		}
+		if err := db.QueryRow("SELECT count(*) FROM changes WHERE collection_id = 'c1'").Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		if n != 1 {
+			t.Errorf("change rows after collection delete = %d, want 1", n)
+		}
 	})
 }
 

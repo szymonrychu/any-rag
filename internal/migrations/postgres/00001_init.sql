@@ -128,8 +128,7 @@ CREATE TABLE changes (
     document_id   TEXT NOT NULL,
     version       BIGINT NOT NULL,
     op            TEXT NOT NULL CHECK (op IN ('upsert', 'delete')),
-    at            TIMESTAMPTZ NOT NULL DEFAULT now(),
-    FOREIGN KEY (tenant_id, collection_id) REFERENCES collections (tenant_id, id)
+    at            TIMESTAMPTZ NOT NULL DEFAULT now(
 );
 CREATE INDEX changes_feed ON changes (tenant_id, collection_id, seq);
 

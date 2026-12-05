@@ -21,35 +21,49 @@ import (
 // lockTimeout bounds how long a SQLite start waits for another migrator.
 const lockTimeout = 60 * time.Second
 
-// lockSQLite takes a cross-process migration lock for the SQLite file behind db
+// busyTimeoutPragma sets the SQLite wait for a competing writer to lockTimeout.
+var busyTimeoutPragma = fmt.Sprintf("PRAGMA busy_timeout = %d", lockTimeout.Milliseconds())
+
+// openSQLiteFile opens path as its own handle whose every pooled connection
+// has busy_timeout set, so a writer outside the migrator never surfaces
+// SQLITE_BUSY here.
+func openSQLiteFile(path string) (*sql.DB, error) {
+	return sql.Open("sqlite", fmt.Sprintf("%s?_pragma=busy_timeout(%d)", path, lockTimeout.Milliseconds()))
+}
+
+// sqliteFile returns the on-disk path of db's main database, "" for in-memory.
+// Another starting process may hold the file write-locked and busy_timeout is
+// per connection, so the timeout is set on a pinned connection first.
+func sqliteFile(ctx context.Context, db *sql.DB) (string, error) {
+	locate := func() (string, error) {
+		conn, err := db.Conn(ctx)
+		if err != nil {
+			return "", err
+		}
+		defer func() { _ = conn.Close() }()
+		if _, err := conn.ExecContext(ctx, busyTimeoutPragma); err != nil {
+			return "", err
+		}
+		var path string
+		err = conn.QueryRowContext(ctx, "SELECT file FROM pragma_database_list WHERE name = 'main'").Scan(&path)
+		return path, err
+	}
+	path, err := locate()
+	if err != nil {
+		return "", fmt.Errorf("locate database file: %w", err)
+	}
+	return path, nil
+}
+
+// lockSQLite takes a cross-process migration lock for the SQLite file at path
 // and returns its release. goose reads the schema version before it opens the
 // migration transaction, so two starts could both try to apply; and goose's own
 // writes cannot run under a BEGIN IMMEDIATE on the main file (they would block
 // on it). So the lock lives in a sidecar SQLite database next to the file:
 // BEGIN IMMEDIATE there is exclusive across processes and goroutines, works on
-// every OS SQLite does, and is dropped by the OS if the holder dies. In-memory
-// databases have no file, are private to one handle, and need no lock.
-func lockSQLite(ctx context.Context, db *sql.DB) (func(), error) {
-	// Locating the file reads the main database, which another starting process
-	// may hold write-locked; busy_timeout is per connection, so set it on the
-	// pinned connection before the first statement touches the file.
-	var path string
-	mc, err := db.Conn(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("locate database file: %w", err)
-	}
-	defer func() { _ = mc.Close() }()
-	if _, err := mc.ExecContext(ctx, fmt.Sprintf("PRAGMA busy_timeout = %d", lockTimeout.Milliseconds())); err != nil {
-		return nil, fmt.Errorf("locate database file: %w", err)
-	}
-	err = mc.QueryRowContext(ctx, "SELECT file FROM pragma_database_list WHERE name = 'main'").Scan(&path)
-	if err != nil {
-		return nil, fmt.Errorf("locate database file: %w", err)
-	}
-	if path == "" {
-		return func() {}, nil
-	}
-	ldb, err := sql.Open("sqlite", path+".migrate-lock")
+// every OS SQLite does, and is dropped by the OS if the holder dies.
+func lockSQLite(ctx context.Context, path string) (func(), error) {
+	ldb, err := openSQLiteFile(path + ".migrate-lock")
 	if err != nil {
 		return nil, err
 	}
@@ -63,11 +77,9 @@ func lockSQLite(ctx context.Context, db *sql.DB) (func(), error) {
 		_ = conn.Close()
 		_ = ldb.Close()
 	}
-	for _, q := range []string{fmt.Sprintf("PRAGMA busy_timeout = %d", lockTimeout.Milliseconds()), "BEGIN IMMEDIATE"} {
-		if _, err := conn.ExecContext(ctx, q); err != nil {
-			release()
-			return nil, err
-		}
+	if _, err := conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
+		release()
+		return nil, err
 	}
 	return release, nil
 }
@@ -112,16 +124,30 @@ func Run(ctx context.Context, db *sql.DB, driver Driver) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("migrations: %w", err)
 	}
+	if driver == SQLite {
+		// In-memory databases have no file, are private to one handle, and
+		// need neither lock nor a second handle.
+		path, err := sqliteFile(ctx, db)
+		if err != nil {
+			return "", fmt.Errorf("migrations: %w", err)
+		}
+		if path != "" {
+			fdb, err := openSQLiteFile(path)
+			if err != nil {
+				return "", fmt.Errorf("migrations: %w", err)
+			}
+			defer func() { _ = fdb.Close() }()
+			db = fdb
+			release, err := lockSQLite(ctx, path)
+			if err != nil {
+				return "", fmt.Errorf("migrations: lock: %w", err)
+			}
+			defer release()
+		}
+	}
 	p, err := goose.NewProvider(dialect, db, sub, opts...)
 	if err != nil {
 		return "", fmt.Errorf("migrations: %w", err)
-	}
-	if driver == SQLite {
-		release, err := lockSQLite(ctx, db)
-		if err != nil {
-			return "", fmt.Errorf("migrations: lock: %w", err)
-		}
-		defer release()
 	}
 	if _, err := p.Up(ctx); err != nil {
 		return "", fmt.Errorf("migrations: up: %w", err)
