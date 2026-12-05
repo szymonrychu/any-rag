@@ -2,9 +2,8 @@
 //
 // Every data method takes the Principal and reads the tenant from
 // Principal.TenantID, so isolation is enforced below the engine and there is no
-// second tenant argument to get out of step. The VectorIndex interface arrives
-// with the vector milestone (M11) and LexicalIndex with the lexical-search
-// milestone (M12); neither has a consumer before then.
+// second tenant argument to get out of step. LexicalIndex arrives with the
+// lexical-search milestone (M12).
 package store
 
 import (
@@ -48,15 +47,54 @@ type DocumentWrite struct {
 	Chunks []rag.Chunk
 }
 
-// Store is the persistence seam. Jobs, embeddings and indexes extend it in
-// later milestones.
+// Embedding is one vector of a chunk hash: Window numbers the overlapping
+// windows of a long chunk (0 for a chunk that fits the model).
+type Embedding struct {
+	ChunkHash string
+	Window    int
+	Vector    []float32
+}
+
+// VectorQuery asks for the K chunks nearest to Vector among the named
+// collections, which must all use Space.
+type VectorQuery struct {
+	Space       rag.SpaceID
+	Collections []string
+	Vector      []float32
+	K           int
+}
+
+// VectorHit is a chunk scored by the cosine similarity of its best window.
+type VectorHit struct {
+	ChunkID    rag.ChunkID
+	DocumentID rag.DocumentID
+	Score      float64
+}
+
+// VectorIndex stores embeddings and answers nearest-neighbour queries.
+type VectorIndex interface {
+	// PutEmbeddings stores vectors in the space (existing chunk hash and window
+	// pairs are kept) and marks ready every pending document of the space whose
+	// chunk hashes all have an embedding. All windows of a chunk hash belong in
+	// one call.
+	PutEmbeddings(ctx context.Context, p rag.Principal, space rag.SpaceID, es []Embedding) error
+	// KNN returns up to K chunks of ready, live documents the principal may read
+	// (a read group in Principal.Groups, or BypassACL), best first. The read-group
+	// filter runs inside the query, never on its results.
+	KNN(ctx context.Context, p rag.Principal, q VectorQuery) ([]VectorHit, error)
+}
+
+// Store is the persistence seam. Jobs and the lexical index extend it in later
+// milestones.
 type Store interface {
+	VectorIndex
 	// InstanceID returns the id of this database (origin for sync).
 	InstanceID(ctx context.Context) (rag.InstanceID, error)
 	// EnsureTenant creates the tenant when it does not exist yet.
 	EnsureTenant(ctx context.Context, id rag.TenantID) error
-	// RegisterSpace records an embedding space (idempotent by space key) and
-	// returns its id, to be passed to CreateCollection.
+	// RegisterSpace records an embedding space (idempotent by space key),
+	// ensures its vector index and returns its id, to be passed to
+	// CreateCollection.
 	RegisterSpace(ctx context.Context, sp embed.Space, maxTokens int) (rag.SpaceID, error)
 
 	ListCollections(ctx context.Context, p rag.Principal) ([]rag.Collection, error)

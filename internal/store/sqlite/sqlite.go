@@ -6,6 +6,10 @@
 // busy_timeout covers other processes. Pure reads use the read-only pool so
 // they never queue behind the write connection (WAL allows concurrent readers).
 // Both pools open the same file, so in-memory databases are rejected.
+//
+// Vectors live in the embeddings table (float32 BLOBs) and in one sqlite-vec
+// vec0 table per embedding space, which answers KNN by default; BruteForce
+// scans the BLOBs in Go instead.
 package sqlite
 
 import (
@@ -32,15 +36,24 @@ const timeLayout = "2006-01-02T15:04:05.000Z"
 
 // Store is the SQLite-backed store.Store.
 type Store struct {
-	rw       *sql.DB // single write connection
-	ro       *sql.DB // read-only pool for pure reads
-	instance rag.InstanceID
+	rw         *sql.DB // single write connection
+	ro         *sql.DB // read-only pool for pure reads
+	instance   rag.InstanceID
+	bruteForce bool
 }
+
+// Option configures Open.
+type Option func(*Store)
+
+// BruteForce answers KNN with an exact Go scan over the stored vectors instead
+// of vec0: faster while the vectors fit in memory (M00 spike), and the oracle
+// the vec0 index is tested against.
+func BruteForce() Option { return func(s *Store) { s.bruteForce = true } }
 
 var _ store.Store = (*Store)(nil)
 
 // Open opens (creating if needed) the database file at path and migrates it.
-func Open(ctx context.Context, path string) (*Store, error) {
+func Open(ctx context.Context, path string, opts ...Option) (*Store, error) {
 	if inMemory(path) {
 		return nil, fmt.Errorf("open sqlite %q: in-memory databases are not supported (the read and write pools would see different databases)", path)
 	}
@@ -65,7 +78,11 @@ func Open(ctx context.Context, path string) (*Store, error) {
 		_ = rw.Close()
 		return nil, fmt.Errorf("open sqlite %q read-only: %w", path, err)
 	}
-	return &Store{rw: rw, ro: ro, instance: rag.InstanceID(id)}, nil
+	s := &Store{rw: rw, ro: ro, instance: rag.InstanceID(id)}
+	for _, o := range opts {
+		o(s)
+	}
+	return s, nil
 }
 
 // inMemory reports whether path names an in-memory database.
@@ -85,7 +102,7 @@ func (s *Store) EnsureTenant(ctx context.Context, id rag.TenantID) error {
 	return err
 }
 
-// RegisterSpace records the space and returns its id.
+// RegisterSpace records the space, ensures its vec0 table and returns its id.
 func (s *Store) RegisterSpace(ctx context.Context, sp embed.Space, maxTokens int) (rag.SpaceID, error) {
 	var id rag.SpaceID
 	err := s.tx(ctx, func(tx *sql.Tx) error {
@@ -95,7 +112,10 @@ func (s *Store) RegisterSpace(ctx context.Context, sp embed.Space, maxTokens int
 			sp.Key(), sp.Provider, sp.Model, sp.Revision, sp.Dims, sp.Normalised, sp.DocPrefix, sp.QueryPrefix, maxTokens); err != nil {
 			return err
 		}
-		return tx.QueryRowContext(ctx, "SELECT id FROM embedding_spaces WHERE space_key = ?", sp.Key()).Scan(&id)
+		if err := tx.QueryRowContext(ctx, "SELECT id FROM embedding_spaces WHERE space_key = ?", sp.Key()).Scan(&id); err != nil {
+			return err
+		}
+		return ensureVecTable(ctx, tx, id, sp.Dims)
 	})
 	return id, err
 }

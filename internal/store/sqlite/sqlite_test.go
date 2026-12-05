@@ -10,9 +10,11 @@ import (
 	"github.com/szymonrychu/any-rag/internal/store/storetest"
 )
 
-func open(t *testing.T) store.Store {
+func open(t *testing.T) store.Store { return openWith(t) }
+
+func openWith(t *testing.T, opts ...sqlite.Option) store.Store {
 	t.Helper()
-	s, err := sqlite.Open(context.Background(), filepath.Join(t.TempDir(), "any-rag.db"))
+	s, err := sqlite.Open(context.Background(), filepath.Join(t.TempDir(), "any-rag.db"), opts...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -21,6 +23,12 @@ func open(t *testing.T) store.Store {
 }
 
 func TestConformancePart1(t *testing.T) { storetest.Run(t, open) }
+
+func TestConformanceVectorVec0(t *testing.T) { storetest.RunVector(t, open, true) }
+
+func TestConformanceVectorBruteForce(t *testing.T) {
+	storetest.RunVector(t, func(t *testing.T) store.Store { return openWith(t, sqlite.BruteForce()) }, true)
+}
 
 func TestReopenKeepsInstanceIDAndData(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "any-rag.db")
