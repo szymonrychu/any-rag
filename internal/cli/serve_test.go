@@ -2,6 +2,7 @@ package cli_test
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net"
 	"net/http"
@@ -195,10 +196,54 @@ func TestServeWithIssuerRequiresTokens(t *testing.T) {
 		{"cross-tenant list", "GET", "/api/v1/collections", tok("globex", "admins", "w", "r"), "", 200, "[]"},
 		{"cross-tenant delete", "DELETE", "/api/v1/collections/notes", tok("globex", "admins"), "", 404, ""},
 	}
+	var jobs struct {
+		JobIDs []string `json:"job_ids"`
+	}
 	for _, st := range steps {
 		code, _, body := call(st.method, st.path, st.tok, st.body)
 		if code != st.want || !strings.Contains(body, st.has) {
 			t.Fatalf("%s: %s %s = %d %s, want %d containing %q", st.name, st.method, st.path, code, body, st.want, st.has)
+		}
+		if st.name == "writer uploads" {
+			if err := json.Unmarshal([]byte(body), &jobs); err != nil || len(jobs.JobIDs) != 1 {
+				t.Fatalf("upload body %s: %v", body, err)
+			}
+		}
+	}
+
+	// Once the worker has indexed a.md, the tenant finds it; another tenant
+	// with every group reaches none of its search hits, chunks, jobs or sync.
+	search := `{"query":"hello","mode":"lexical"}`
+	var hits []struct {
+		Chunk struct {
+			ID string `json:"id"`
+		} `json:"chunk"`
+	}
+	for deadline := time.Now().Add(30 * time.Second); len(hits) == 0; time.Sleep(20 * time.Millisecond) {
+		_, _, body := call("POST", "/api/v1/search", acme, search)
+		_ = json.Unmarshal([]byte(body), &hits)
+		if time.Now().After(deadline) {
+			t.Fatalf("acme never found its document: %s", body)
+		}
+	}
+	globex := tok("globex", "admins", "w", "r")
+	for _, st := range []struct {
+		name, method, path, body string
+		want                     int
+		has                      string
+	}{
+		{"cross-tenant search", "POST", "/api/v1/search", search, 200, "[]"},
+		{"cross-tenant chunk", "GET", "/api/v1/chunks/" + hits[0].Chunk.ID, "", 404, ""},
+		{"cross-tenant job list", "GET", "/api/v1/jobs", "", 200, "[]"},
+		{"cross-tenant job", "GET", "/api/v1/jobs/" + jobs.JobIDs[0], "", 404, ""},
+		// Sync arrives with M22; until then both routes answer 501 for every
+		// tenant, so a foreign tenant gets no change feed and applies nothing.
+		{"cross-tenant sync changes", "GET", "/api/v1/sync/changes?collection=notes", "", 501, ""},
+		{"cross-tenant sync apply", "POST", "/api/v1/sync/apply?collection=notes", "{}", 501, ""},
+	} {
+		code, _, body := call(st.method, st.path, globex, st.body)
+		if code != st.want || !strings.Contains(body, st.has) || strings.Contains(body, "a.md") {
+			t.Errorf("%s: %s %s = %d %s, want %d containing %q", st.name, st.method, st.path, code, body, st.want, st.has)
 		}
 	}
 }

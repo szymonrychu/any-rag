@@ -13,6 +13,16 @@ var ErrForbidden = errors.New("forbidden")
 // ErrUnauthenticated means a request carries no valid credentials (HTTP 401).
 var ErrUnauthenticated = errors.New("unauthenticated")
 
+// Unauthenticated is an ErrUnauthenticated with a fixed reason category
+// (missing token, expired, bad audience, ...). It never carries token or
+// claim values, so it is safe to log.
+type Unauthenticated struct{ Reason string }
+
+func (e Unauthenticated) Error() string { return "unauthenticated: " + e.Reason }
+
+// Is makes errors.Is(err, ErrUnauthenticated) hold.
+func (e Unauthenticated) Is(target error) bool { return target == ErrUnauthenticated }
+
 // Errors every Service implementation returns, matched with errors.Is.
 var (
 	ErrNotFound       = errors.New("not found")

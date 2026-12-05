@@ -6,7 +6,6 @@ import (
 	"net"
 	"os"
 	"os/signal"
-	"strings"
 	"syscall"
 
 	"github.com/spf13/cobra"
@@ -63,8 +62,7 @@ func runServe(ctx context.Context, cmd *cobra.Command, cfg *config.Config, deps 
 				return err
 			}
 			o.Auth = v.Authenticate
-			o.Resource = &api.ProtectedResource{Resource: strings.TrimSuffix(cfg.Server.PublicURL, "/"),
-				AuthorizationServers: []string{iss}, BearerMethodsSupported: []string{"header"}}
+			o.Resource = api.NewProtectedResource(cfg.Server.PublicURL, iss)
 		}
 	}
 	ln, err := net.Listen("tcp", cfg.Server.Listen)

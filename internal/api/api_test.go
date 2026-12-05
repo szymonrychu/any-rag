@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
+	"log/slog"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -269,6 +271,33 @@ func TestCheckBind(t *testing.T) {
 	} {
 		if err := api.CheckBind(tc.listen, tc.auth, tc.insecure); (err == nil) != tc.ok {
 			t.Errorf("CheckBind(%q, auth=%v, insecure=%v) = %v, want ok=%v", tc.listen, tc.auth, tc.insecure, err, tc.ok)
+		}
+	}
+}
+
+// TestUnauthenticatedIsLoggedAtDebugWithItsReasonOnly: a 401 is routine (every
+// expired token), so it logs at Debug and only the fixed reason category,
+// never the error text that may carry token or claim values.
+func TestUnauthenticatedIsLoggedAtDebugWithItsReasonOnly(t *testing.T) {
+	gate := make(chan struct{})
+	close(gate)
+	e := newEngine(t, gate)
+	deny := func(*http.Request) (rag.Principal, error) {
+		return rag.Principal{}, fmt.Errorf("%w: aud was other-audience", rag.Unauthenticated{Reason: "bad audience"})
+	}
+	for _, tc := range []struct {
+		level slog.Level
+		want  string
+	}{{slog.LevelInfo, ""}, {slog.LevelDebug, "reason=\"bad audience\""}} {
+		var logs bytes.Buffer
+		ts := httptest.NewServer(api.New(api.Options{Service: e, Auth: deny,
+			Log: slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: tc.level}))}).Handler())
+		code, body := do(t, "GET", ts.URL+"/api/v1/whoami", "", nil)
+		ts.Close()
+		wantStatus(t, code, body, http.StatusUnauthorized)
+		got := logs.String()
+		if !strings.Contains(got, tc.want) || (tc.want == "" && got != "") || strings.Contains(got, "other-audience") {
+			t.Errorf("level %v: logs %q, want %q and no claim values", tc.level, got, tc.want)
 		}
 	}
 }

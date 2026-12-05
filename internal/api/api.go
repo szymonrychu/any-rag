@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -56,6 +57,17 @@ type ProtectedResource struct {
 
 // MetadataPath is where the protected resource metadata is served.
 const MetadataPath = "/.well-known/oauth-protected-resource"
+
+// NewProtectedResource describes the resource at publicURL (a trailing slash
+// is dropped) whose tokens issuer signs, presented in the Authorization header.
+func NewProtectedResource(publicURL, issuer string) *ProtectedResource {
+	return &ProtectedResource{Resource: strings.TrimSuffix(publicURL, "/"),
+		AuthorizationServers: []string{issuer}, BearerMethodsSupported: []string{"header"}}
+}
+
+// MetadataURL is the absolute URL of the metadata document, as named in the
+// WWW-Authenticate header of a 401.
+func (p *ProtectedResource) MetadataURL() string { return p.Resource + MetadataPath }
 
 // Server is the HTTP server of one any-rag instance.
 type Server struct {

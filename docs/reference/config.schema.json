@@ -84,7 +84,7 @@
             "type": "string"
           },
           "type": "object",
-          "description": "Renames token groups to the group names used in access rules."
+          "description": "Renames token groups to the group names used in access rules; a target may not be empty or \"*\"."
         },
         "tenant": {
           "type": "string",
@@ -320,7 +320,7 @@
       "properties": {
         "issuer": {
           "type": "string",
-          "description": "OIDC issuer URL; empty disables token authentication."
+          "description": "OIDC issuer URL (https, or http on a loopback host); empty disables token authentication."
         },
         "audience": {
           "type": "string",

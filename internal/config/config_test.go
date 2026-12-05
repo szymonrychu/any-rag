@@ -471,6 +471,11 @@ func TestValidateRequiresTokenAuthSettings(t *testing.T) {
 			c.Auth.OIDC.Issuer, c.Auth.OIDC.Audience = "https://idp.example.com", "any-rag"
 		}, "server.public_url"},
 		"require claim without one": {func(c *config.Config) { c.Tenancy.RequireClaim = true }, "tenancy.require_claim"},
+		"plain http issuer off loopback": {func(c *config.Config) {
+			c.Auth.OIDC.Issuer, c.Auth.OIDC.Audience, c.Server.PublicURL = "http://idp.example.com", "any-rag", "https://rag.example.com"
+		}, "auth.oidc.issuer"},
+		"groups_map to the wildcard":   {func(c *config.Config) { c.Auth.Claims.GroupsMap = map[string]string{"idp-all": "*"} }, "auth.claims.groups_map"},
+		"groups_map to an empty group": {func(c *config.Config) { c.Auth.Claims.GroupsMap = map[string]string{"idp-x": ""} }, "auth.claims.groups_map"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			cfg := config.Default()

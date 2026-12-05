@@ -51,7 +51,7 @@ func newContract(t *testing.T) *contract {
 	close(gate)
 	e := newEngine(t, gate)
 	ts := httptest.NewServer(api.New(api.Options{Service: e, Auth: api.Local(e.LocalPrincipal()),
-		Resource: &api.ProtectedResource{Resource: "https://rag.example.com", AuthorizationServers: []string{"https://idp.example.com"}, BearerMethodsSupported: []string{"header"}}}).Handler())
+		Resource: api.NewProtectedResource("https://rag.example.com/", "https://idp.example.com")}).Handler())
 	t.Cleanup(ts.Close)
 	return &contract{t: t, router: router, base: ts.URL, seen: map[string]bool{}}
 }

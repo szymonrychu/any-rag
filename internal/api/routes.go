@@ -112,12 +112,22 @@ func (s *Server) fail(w http.ResponseWriter, err error) {
 	default:
 		code, msg = http.StatusInternalServerError, "internal error"
 	}
-	if code == http.StatusUnauthorized && s.o.Resource != nil {
-		w.Header().Set("WWW-Authenticate", `Bearer resource_metadata="`+s.o.Resource.Resource+MetadataPath+`"`)
-	}
-	if code == http.StatusInternalServerError {
+	switch code {
+	case http.StatusUnauthorized:
+		if s.o.Resource != nil {
+			w.Header().Set("WWW-Authenticate", `Bearer resource_metadata="`+s.o.Resource.MetadataURL()+`"`)
+		}
+		// Routine (every expired token) and the error text may carry token
+		// or claim values: Debug, and only the fixed reason category.
+		reason := "unauthenticated"
+		var ue rag.Unauthenticated
+		if errors.As(err, &ue) {
+			reason = ue.Reason
+		}
+		s.o.Log.Debug("request unauthenticated", "reason", reason)
+	case http.StatusInternalServerError:
 		s.o.Log.Error("request failed", "error", err)
-	} else {
+	default:
 		s.o.Log.Info("request rejected", "status", code, "error", err)
 	}
 	writeJSON(w, code, map[string]string{"error": msg})
