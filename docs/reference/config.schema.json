@@ -1,0 +1,487 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/szymonrychu/any-rag/internal/config/config",
+  "$ref": "#/$defs/Config",
+  "$defs": {
+    "Access": {
+      "properties": {
+        "admins": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "Groups with full access to every collection."
+        },
+        "rules": {
+          "items": {
+            "$ref": "#/$defs/AccessRule"
+          },
+          "type": "array",
+          "description": "Path rules, evaluated in order."
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "admins",
+        "rules"
+      ],
+      "description": "Access holds the admin groups and the path rules."
+    },
+    "AccessRule": {
+      "properties": {
+        "collection": {
+          "type": "string",
+          "description": "Collection the rule applies to; * matches all."
+        },
+        "path": {
+          "type": "string",
+          "description": "Document path glob; ** matches any depth."
+        },
+        "read": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "Groups allowed to read matching documents."
+        },
+        "write": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "Groups allowed to write matching documents."
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "collection",
+        "path",
+        "read",
+        "write"
+      ],
+      "description": "AccessRule grants read and write groups on a collection and path glob."
+    },
+    "Auth": {
+      "properties": {
+        "oidc": {
+          "$ref": "#/$defs/OIDC",
+          "description": "OIDC identity provider."
+        },
+        "claims": {
+          "$ref": "#/$defs/Claims",
+          "description": "Claim mapping."
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "oidc",
+        "claims"
+      ],
+      "description": "Auth configures OIDC and claim mapping."
+    },
+    "Claims": {
+      "properties": {
+        "groups": {
+          "type": "string",
+          "description": "Token claim that carries the group names."
+        },
+        "tenant": {
+          "type": "string",
+          "description": "Token claim that carries the tenant; empty means the static default tenant."
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "groups",
+        "tenant"
+      ],
+      "description": "Claims names the token claims that carry groups and tenant."
+    },
+    "Collection": {
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Collection name; lowercase letters, digits, - and _."
+        },
+        "embedder": {
+          "type": "string",
+          "description": "Name of the embedder (key under embedders) used by the collection."
+        },
+        "fts_language": {
+          "type": "string",
+          "description": "Full-text search language; simple when empty."
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "name",
+        "embedder",
+        "fts_language"
+      ],
+      "description": "Collection declares a named collection bound to an embedder."
+    },
+    "Config": {
+      "properties": {
+        "database": {
+          "$ref": "#/$defs/Database",
+          "description": "Store selection."
+        },
+        "embedders": {
+          "additionalProperties": {
+            "$ref": "#/$defs/Embedder"
+          },
+          "type": "object",
+          "description": "Embedders by name."
+        },
+        "collections": {
+          "items": {
+            "$ref": "#/$defs/Collection"
+          },
+          "type": "array",
+          "description": "Declared collections."
+        },
+        "access": {
+          "$ref": "#/$defs/Access",
+          "description": "Access control."
+        },
+        "auth": {
+          "$ref": "#/$defs/Auth",
+          "description": "Authentication."
+        },
+        "tenancy": {
+          "$ref": "#/$defs/Tenancy",
+          "description": "Tenant derivation."
+        },
+        "local": {
+          "$ref": "#/$defs/Local",
+          "description": "Local command identity."
+        },
+        "remote": {
+          "$ref": "#/$defs/Remote",
+          "description": "Remote instance."
+        },
+        "server": {
+          "$ref": "#/$defs/Server",
+          "description": "HTTP server."
+        },
+        "ui": {
+          "$ref": "#/$defs/UI",
+          "description": "Web UI."
+        },
+        "queue": {
+          "$ref": "#/$defs/Queue",
+          "description": "Job queue."
+        },
+        "sync": {
+          "$ref": "#/$defs/Sync",
+          "description": "Change feed."
+        },
+        "models": {
+          "$ref": "#/$defs/Models",
+          "description": "Local models."
+        },
+        "log": {
+          "$ref": "#/$defs/Log",
+          "description": "Logging."
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "database",
+        "embedders",
+        "collections",
+        "access",
+        "auth",
+        "tenancy",
+        "local",
+        "remote",
+        "server",
+        "ui",
+        "queue",
+        "sync",
+        "models",
+        "log"
+      ],
+      "description": "Config is the single source of truth for every setting."
+    },
+    "Database": {
+      "properties": {
+        "driver": {
+          "type": "string",
+          "description": "Store backend: sqlite or postgres."
+        },
+        "url": {
+          "type": "string",
+          "description": "Database URL; a sqlite file: URL or a postgres:// URL."
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "driver",
+        "url"
+      ],
+      "description": "Database selects the store: sqlite or postgres."
+    },
+    "Embedder": {
+      "properties": {
+        "kind": {
+          "type": "string",
+          "description": "Embedder kind: openai (HTTP API) or local (in-process model)."
+        },
+        "base_url": {
+          "type": "string",
+          "description": "Base URL of the OpenAI-compatible API (kind openai)."
+        },
+        "model": {
+          "type": "string",
+          "description": "Model name."
+        },
+        "dimensions": {
+          "type": "integer",
+          "description": "Embedding vector size."
+        },
+        "api_key": {
+          "type": "string",
+          "description": "API key for the embedding API; reference an ENV variable with ${VAR}."
+        },
+        "batch_size": {
+          "type": "integer",
+          "description": "Texts sent per embedding request."
+        },
+        "max_tokens": {
+          "type": "integer",
+          "description": "Maximum input tokens per text."
+        },
+        "extra_body": {
+          "type": "object",
+          "description": "Extra JSON fields merged into every embedding request body."
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "kind",
+        "base_url",
+        "model",
+        "dimensions",
+        "api_key",
+        "batch_size",
+        "max_tokens",
+        "extra_body"
+      ],
+      "description": "Embedder describes one embedding model: kind openai or local."
+    },
+    "Local": {
+      "properties": {
+        "principal": {
+          "$ref": "#/$defs/Principal",
+          "description": "Identity of local, unauthenticated commands."
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "principal"
+      ],
+      "description": "Local is the identity used by local, unauthenticated commands."
+    },
+    "Log": {
+      "properties": {
+        "level": {
+          "type": "string",
+          "description": "Log level: debug, info, warn or error."
+        },
+        "format": {
+          "type": "string",
+          "description": "Log format: text or json."
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "level",
+        "format"
+      ],
+      "description": "Log configures the stderr logger."
+    },
+    "Models": {
+      "properties": {
+        "cache_dir": {
+          "type": "string",
+          "description": "Directory for downloaded local models; the user cache dir when empty."
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "cache_dir"
+      ],
+      "description": "Models configures the local model cache."
+    },
+    "OIDC": {
+      "properties": {
+        "issuer": {
+          "type": "string",
+          "description": "OIDC issuer URL; empty disables token authentication."
+        },
+        "audience": {
+          "type": "string",
+          "description": "Expected token audience."
+        },
+        "client_id": {
+          "type": "string",
+          "description": "Client ID used by login and the UI."
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "issuer",
+        "audience",
+        "client_id"
+      ],
+      "description": "OIDC identifies the identity provider."
+    },
+    "Principal": {
+      "properties": {
+        "subject": {
+          "type": "string",
+          "description": "Subject name."
+        },
+        "groups": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "Group memberships; * matches every group."
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "subject",
+        "groups"
+      ],
+      "description": "Principal is a subject with group memberships."
+    },
+    "Queue": {
+      "properties": {
+        "workers": {
+          "type": "integer",
+          "description": "Concurrent job workers."
+        },
+        "lease": {
+          "type": "integer",
+          "description": "Job lease duration before another worker may retry it."
+        },
+        "max_attempts": {
+          "type": "integer",
+          "description": "Attempts before a job is marked failed."
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "workers",
+        "lease",
+        "max_attempts"
+      ],
+      "description": "Queue configures the job workers."
+    },
+    "Remote": {
+      "properties": {
+        "url": {
+          "type": "string",
+          "description": "Base URL of a remote any-rag instance; when set, commands run against it."
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "url"
+      ],
+      "description": "Remote points the CLI at a remote instance when URL is set."
+    },
+    "Server": {
+      "properties": {
+        "listen": {
+          "type": "string",
+          "description": "HTTP listen address."
+        },
+        "roles": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "Roles the server runs: api, mcp, ui, worker."
+        },
+        "public_url": {
+          "type": "string",
+          "description": "Externally visible base URL, used in OAuth metadata and links."
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "listen",
+        "roles",
+        "public_url"
+      ],
+      "description": "Server configures the HTTP listener and the roles it serves."
+    },
+    "Sync": {
+      "properties": {
+        "tombstone_retention": {
+          "type": "integer",
+          "description": "How long deletion tombstones stay in the change feed."
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "tombstone_retention"
+      ],
+      "description": "Sync configures change-feed retention."
+    },
+    "Tenancy": {
+      "properties": {
+        "default_tenant": {
+          "type": "string",
+          "description": "Tenant used when no tenant claim is mapped."
+        },
+        "require_claim": {
+          "type": "boolean",
+          "description": "Reject tokens that lack the tenant claim."
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "default_tenant",
+        "require_claim"
+      ],
+      "description": "Tenancy configures tenant derivation."
+    },
+    "UI": {
+      "properties": {
+        "session_key": {
+          "type": "string",
+          "description": "Secret that signs UI session cookies."
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "session_key"
+      ],
+      "description": "UI configures the web UI."
+    }
+  }
+}

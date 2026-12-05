@@ -2,6 +2,7 @@ package cli_test
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -132,5 +133,25 @@ func TestIgnoredEnvWarningFollowsLogFlags(t *testing.T) {
 				t.Errorf("want %q in %s", tc.contains, out)
 			}
 		})
+	}
+}
+
+func TestConfigSchemaPrintsJSONSchemaWithDescriptions(t *testing.T) {
+	out, err := runCLI(t, "config", "schema")
+	if err != nil {
+		t.Fatalf("schema: %v", err)
+	}
+	var doc struct {
+		Defs map[string]struct {
+			Properties map[string]struct {
+				Description string `json:"description"`
+			} `json:"properties"`
+		} `json:"$defs"`
+	}
+	if err := json.Unmarshal([]byte(out), &doc); err != nil {
+		t.Fatalf("output is not JSON: %v", err)
+	}
+	if doc.Defs["Log"].Properties["level"].Description == "" {
+		t.Errorf("log.level has no description in schema: %s", out)
 	}
 }

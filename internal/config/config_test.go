@@ -296,6 +296,8 @@ func FuzzRedactURL(f *testing.F) {
 		}
 		cfg := config.Default()
 		cfg.Database.URL = in
+		cfg.Remote.URL = in
+		cfg.Embedders = map[string]config.Embedder{"e": {BaseURL: in}}
 		if out := cfg.Redacted().String(); strings.Contains(out, token) {
 			t.Fatalf("input %q leaks the token:\n%s", in, out)
 		}

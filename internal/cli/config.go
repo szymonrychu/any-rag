@@ -5,6 +5,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/szymonrychu/any-rag/docs/reference"
 	"github.com/szymonrychu/any-rag/internal/config"
 )
 
@@ -60,6 +61,14 @@ func newConfigCmd() *cobra.Command {
 				return err
 			}
 			_, err = fmt.Fprint(cmd.OutOrStdout(), cfg.Redacted().String())
+			return err
+		},
+	}, &cobra.Command{
+		Use:   "schema",
+		Short: "Print the JSON Schema of the configuration",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			_, err := cmd.OutOrStdout().Write(reference.ConfigSchema)
 			return err
 		},
 	})
