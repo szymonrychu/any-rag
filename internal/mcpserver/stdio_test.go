@@ -85,7 +85,7 @@ func TestStdioTransportHoldsEOFWhilePending(t *testing.T) {
 			}
 			close(in.eof)
 			select {
-			case <-done:
+			case _ = <-done:
 				if !c.wantEOF {
 					t.Fatal("EOF reached while a request was still pending")
 				}
