@@ -62,6 +62,8 @@ func openURL(t *testing.T) (store.Store, string) {
 
 func TestConformancePart1(t *testing.T) { storetest.Run(t, open) }
 
+func TestConformanceQueue(t *testing.T) { storetest.RunQueue(t, open) }
+
 // HNSW is approximate: the suite checks recall at 10 instead of exact order.
 func TestConformanceVector(t *testing.T)  { storetest.RunVector(t, open, false) }
 func TestConformanceLexical(t *testing.T) { storetest.RunLexical(t, open) }

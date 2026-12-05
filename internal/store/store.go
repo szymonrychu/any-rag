@@ -12,6 +12,7 @@ import (
 
 	"github.com/szymonrychu/any-rag/internal/access"
 	"github.com/szymonrychu/any-rag/internal/embed"
+	"github.com/szymonrychu/any-rag/internal/queue"
 	"github.com/szymonrychu/any-rag/internal/rag"
 )
 
@@ -110,10 +111,16 @@ type LexicalIndex interface {
 	Lexical(ctx context.Context, p rag.Principal, q LexicalQuery) ([]LexicalHit, error)
 }
 
-// Store is the persistence seam. Jobs extend it in a later milestone.
+// Store is the persistence seam.
 type Store interface {
 	VectorIndex
 	LexicalIndex
+	// Backend is the jobs table the queue workers claim from (all tenants).
+	queue.Backend
+	// EnqueueJob adds a job to the principal's tenant (see queue.Enqueue for dedup).
+	EnqueueJob(ctx context.Context, p rag.Principal, e queue.Enqueue) (rag.JobID, error)
+	// GetJob returns a job of the principal's tenant.
+	GetJob(ctx context.Context, p rag.Principal, id rag.JobID) (rag.Job, error)
 	// InstanceID returns the id of this database (origin for sync).
 	InstanceID(ctx context.Context) (rag.InstanceID, error)
 	// EnsureTenant creates the tenant when it does not exist yet.

@@ -36,6 +36,7 @@ const timeLayout = "2006-01-02T15:04:05.000Z"
 
 // Store is the SQLite-backed store.Store.
 type Store struct {
+	*store.Jobs
 	rw         *sql.DB // single write connection
 	ro         *sql.DB // read-only pool for pure reads
 	instance   rag.InstanceID
@@ -78,11 +79,22 @@ func Open(ctx context.Context, path string, opts ...Option) (*Store, error) {
 		_ = rw.Close()
 		return nil, fmt.Errorf("open sqlite %q read-only: %w", path, err)
 	}
-	s := &Store{rw: rw, ro: ro, instance: rag.InstanceID(id)}
+	s := &Store{Jobs: store.NewJobs(rw, jobsDialect), rw: rw, ro: ro, instance: rag.InstanceID(id)}
 	for _, o := range opts {
 		o(s)
 	}
 	return s, nil
+}
+
+// jobsDialect claims under the single write connection (BEGIN IMMEDIATE
+// semantics, so no SKIP LOCKED is needed) and keeps timestamps as UTC text;
+// wake-up hints stay in-process (one process owns the file).
+var jobsDialect = store.JobsDialect{
+	Rewrite: strings.NewReplacer(
+		"{now}", `strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`,
+		"{later}", `strftime('%Y-%m-%dT%H:%M:%fZ', 'now', ?)`,
+		"{json}", "?").Replace,
+	Duration: func(d time.Duration) any { return fmt.Sprintf("%+.3f seconds", d.Seconds()) },
 }
 
 // inMemory reports whether path names an in-memory database.
