@@ -80,6 +80,8 @@ func TestE2ELocalCLI(t *testing.T) {
 	write("alpha.md", "# Alpha\n\nThe giraffe eats acacia leaves.\n")
 	write("sub/beta.md", "# Beta\n\nSubmarines dive under the ocean.\n")
 	write("skip.txt", "not markdown")
+	write("sub/note.txt", "plain text beside beta")
+	write("sub/gamma.markdown", "# Gamma\n\nA different extension than the glob.\n")
 
 	run := func(stdin string, args ...string) string {
 		t.Helper()
@@ -155,8 +157,14 @@ func TestE2ELocalCLI(t *testing.T) {
 	if out := run("", "get", "globbed/beta.md"); !strings.Contains(out, "status: ready") {
 		t.Fatalf("glob doc beta.md not named below the pattern prefix: %s", out)
 	}
-	if out := run("", "search", "giraffe acacia", "--collection", "globbed", "-o", "json"); strings.Contains(out, "alpha.md") {
-		t.Fatalf("glob ingested a non-matching file: %s", out)
+	// Re-ingesting the same glob reports every document it holds as unchanged,
+	// so that list is exactly what the first glob ingest stored.
+	var glRe struct {
+		Files     int      `json:"files"`
+		Unchanged []string `json:"unchanged"`
+	}
+	if err := json.Unmarshal([]byte(run("", "ingest", filepath.Join(docs, "sub", "*.md"), "--collection", "globbed", "-o", "json")), &glRe); err != nil || !slices.Equal(glRe.Unchanged, []string{"beta.md"}) {
+		t.Fatalf("glob documents = %+v, %v; want exactly beta.md", glRe, err)
 	}
 	run("", "delete", "notes/alpha.md")
 	if out := run("", "search", "giraffe acacia", "--collection", "notes", "-o", "json"); strings.Contains(out, "alpha.md") {
