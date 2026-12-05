@@ -28,6 +28,7 @@ Dependency direction: `cli`, `api`, `mcpserver`, `web` depend on `rag` only (plu
     mise install          # toolchain and modules
     mise run test         # go test ./...
     mise run test:critical
+    mise run test:race    # auth and api under -race (cgo on, needs a C compiler)
     mise run lint         # golangci-lint
     mise run fmt
 

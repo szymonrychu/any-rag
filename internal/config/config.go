@@ -82,15 +82,17 @@ type Auth struct {
 
 // OIDC identifies the identity provider.
 type OIDC struct {
-	Issuer   string `koanf:"issuer" yaml:"issuer"`       // OIDC issuer URL; empty disables token authentication.
+	Issuer   string `koanf:"issuer" yaml:"issuer"`       // OIDC issuer URL (https, or http on a loopback host); empty disables token authentication.
 	Audience string `koanf:"audience" yaml:"audience"`   // Expected token audience.
 	ClientID string `koanf:"client_id" yaml:"client_id"` // Client ID used by login and the UI.
 }
 
 // Claims names the token claims that carry groups and tenant.
 type Claims struct {
-	Groups string `koanf:"groups" yaml:"groups"` // Token claim that carries the group names.
-	Tenant string `koanf:"tenant" yaml:"tenant"` // Token claim that carries the tenant; empty means the static default tenant.
+	Groups       string            `koanf:"groups" yaml:"groups"`               // Token claim that carries the group names: a top-level claim name, else a dotted path such as realm_access.roles.
+	GroupsPrefix string            `koanf:"groups_prefix" yaml:"groups_prefix"` // Prefix stripped from group names that carry it, before groups_map applies.
+	GroupsMap    map[string]string `koanf:"groups_map" yaml:"groups_map"`       // Renames token groups to the group names used in access rules; a target may not be empty or "*".
+	Tenant       string            `koanf:"tenant" yaml:"tenant"`               // Token claim that carries the tenant (same path syntax as groups); empty means tenancy.default_tenant.
 }
 
 // Tenancy configures tenant derivation.

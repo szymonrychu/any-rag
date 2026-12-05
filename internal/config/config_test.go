@@ -362,7 +362,7 @@ func TestLoadStrictTypes(t *testing.T) {
 				}
 			}},
 		{name: "env fractional for int", env: map[string]string{"ANY_RAG_QUEUE__WORKERS": "3.7"}, wantErr: "queue.workers"},
-		{name: "env string for bool", env: map[string]string{"ANY_RAG_TENANCY__REQUIRE_CLAIM": "true"},
+		{name: "env string for bool", yaml: "auth:\n  claims:\n    tenant: org\n", env: map[string]string{"ANY_RAG_TENANCY__REQUIRE_CLAIM": "true"},
 			check: func(t *testing.T, c *config.Config) {
 				if !c.Tenancy.RequireClaim {
 					t.Error("require_claim not true")
@@ -456,5 +456,55 @@ func TestValidateRejectsMalformedAccessGlob(t *testing.T) {
 	cfg.Access.Rules = []config.AccessRule{{Collection: "*", Path: "docs/[x"}}
 	if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "access.rules[0]") {
 		t.Fatalf("error %v, want mention of access.rules[0]", err)
+	}
+}
+
+func TestValidateRequiresTokenAuthSettings(t *testing.T) {
+	for name, tc := range map[string]struct {
+		mut  func(*config.Config)
+		want string
+	}{
+		"issuer without audience": {func(c *config.Config) {
+			c.Auth.OIDC.Issuer, c.Server.PublicURL = "https://idp.example.com", "https://rag.example.com"
+		}, "auth.oidc.audience"},
+		"issuer without public url": {func(c *config.Config) {
+			c.Auth.OIDC.Issuer, c.Auth.OIDC.Audience = "https://idp.example.com", "any-rag"
+		}, "server.public_url"},
+		"require claim without one": {func(c *config.Config) { c.Tenancy.RequireClaim = true }, "tenancy.require_claim"},
+		"plain http issuer off loopback": {func(c *config.Config) {
+			c.Auth.OIDC.Issuer, c.Auth.OIDC.Audience, c.Server.PublicURL = "http://idp.example.com", "any-rag", "https://rag.example.com"
+		}, "auth.oidc.issuer"},
+		"groups_map to the wildcard":   {func(c *config.Config) { c.Auth.Claims.GroupsMap = map[string]string{"idp-all": "*"} }, "auth.claims.groups_map"},
+		"groups_map to an empty group": {func(c *config.Config) { c.Auth.Claims.GroupsMap = map[string]string{"idp-x": ""} }, "auth.claims.groups_map"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg := config.Default()
+			tc.mut(&cfg)
+			if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("error %v, want mention of %s", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestValidateRejectsMalformedDefaultTenant(t *testing.T) {
+	for name, tenant := range map[string]string{
+		"empty":           "",
+		"uppercase":       "Acme",
+		"path characters": "a/../b",
+		"over 64":         strings.Repeat("a", 65),
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg := config.Default()
+			cfg.Tenancy.DefaultTenant = tenant
+			if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "tenancy.default_tenant") {
+				t.Fatalf("error %v, want mention of tenancy.default_tenant", err)
+			}
+		})
+	}
+	cfg := config.Default()
+	cfg.Tenancy.DefaultTenant = strings.Repeat("a", 64)
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("64-character default tenant: %v", err)
 	}
 }

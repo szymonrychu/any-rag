@@ -2,12 +2,27 @@ package rag
 
 import (
 	"errors"
+	"regexp"
 	"slices"
 	"time"
 )
 
-// ErrForbidden means the principal lacks a write group for the target.
+// ErrForbidden means the principal lacks a write group for the target, or a
+// token lacks a required claim.
 var ErrForbidden = errors.New("forbidden")
+
+// ErrUnauthenticated means a request carries no valid credentials (HTTP 401).
+var ErrUnauthenticated = errors.New("unauthenticated")
+
+// Unauthenticated is an ErrUnauthenticated with a fixed reason category
+// (missing token, expired, bad audience, ...). It never carries token or
+// claim values, so it is safe to log.
+type Unauthenticated struct{ Reason string }
+
+func (e Unauthenticated) Error() string { return "unauthenticated: " + e.Reason }
+
+// Is makes errors.Is(err, ErrUnauthenticated) hold.
+func (e Unauthenticated) Is(target error) bool { return target == ErrUnauthenticated }
 
 // Errors every Service implementation returns, matched with errors.Is.
 var (
@@ -257,3 +272,13 @@ type JobFilter struct {
 	Kind   JobKind   `json:"kind,omitempty"`
 	Limit  int       `json:"limit,omitempty"`
 }
+
+// tenantRe is the tenant id shape: the lowercase [a-z0-9_-] of config names,
+// at most 64 characters, since a tenant id is stored and comes from tokens.
+var tenantRe = regexp.MustCompile(`^[a-z0-9_-]{1,64}$`)
+
+// TenantPattern describes the valid tenant id shape for error messages.
+const TenantPattern = "[a-z0-9_-]{1,64}"
+
+// Valid reports whether t has the tenant id shape, TenantPattern.
+func (t TenantID) Valid() bool { return tenantRe.MatchString(string(t)) }

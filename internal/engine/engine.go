@@ -229,6 +229,10 @@ func (e *Engine) wait(ctx context.Context, p rag.Principal, id rag.JobID) error 
 // LocalPrincipal is the identity of local, unauthenticated commands.
 func (e *Engine) LocalPrincipal() rag.Principal { return e.principal }
 
+// Resolve sets Admin on a principal from another source (a verified token)
+// from access.admins.
+func (e *Engine) Resolve(p rag.Principal) rag.Principal { return e.rules.Resolve(p) }
+
 // Close releases the store.
 func (e *Engine) Close() error { return e.st.Close() }
 

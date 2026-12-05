@@ -3,6 +3,9 @@ package config
 import (
 	"errors"
 	"fmt"
+	"maps"
+	"net"
+	"net/url"
 	"path"
 	"regexp"
 	"slices"
@@ -88,6 +91,28 @@ func (c Config) Validate() error {
 	if c.Queue.MaxAttempts < 1 {
 		bad("queue.max_attempts: must be at least 1")
 	}
+	if iss := c.Auth.OIDC.Issuer; iss != "" {
+		if u, err := url.Parse(iss); err != nil || u.Host == "" || u.Scheme != "https" && (u.Scheme != "http" || !loopback(u.Hostname())) {
+			bad("auth.oidc.issuer: %q must be an https URL (http only on a loopback host)", iss)
+		}
+		if c.Auth.OIDC.Audience == "" {
+			bad("auth.oidc.audience: required when auth.oidc.issuer is set")
+		}
+		if c.Server.PublicURL == "" {
+			bad("server.public_url: required when auth.oidc.issuer is set (it names the protected resource)")
+		}
+	}
+	for _, from := range slices.Sorted(maps.Keys(c.Auth.Claims.GroupsMap)) {
+		if to := c.Auth.Claims.GroupsMap[from]; to == "" || to == rag.WildcardGroup {
+			bad("auth.claims.groups_map.%s: %q is not a group a token may grant (empty, or the wildcard reserved for local.principal.groups)", from, to)
+		}
+	}
+	if !rag.TenantID(c.Tenancy.DefaultTenant).Valid() {
+		bad("tenancy.default_tenant: %q must match %s", c.Tenancy.DefaultTenant, rag.TenantPattern)
+	}
+	if c.Tenancy.RequireClaim && c.Auth.Claims.Tenant == "" {
+		bad("tenancy.require_claim: needs auth.claims.tenant")
+	}
 	if err := c.Access.Validate(); err != nil {
 		errs = append(errs, err)
 	}
@@ -115,4 +140,13 @@ func (a Access) Validate() error {
 		}
 	}
 	return nil
+}
+
+// loopback reports whether host is localhost or a loopback IP.
+func loopback(host string) bool {
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }

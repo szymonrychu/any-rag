@@ -72,12 +72,23 @@
       "properties": {
         "groups": {
           "type": "string",
-          "description": "Token claim that carries the group names.",
+          "description": "Token claim that carries the group names: a top-level claim name, else a dotted path such as realm_access.roles.",
           "default": "groups"
+        },
+        "groups_prefix": {
+          "type": "string",
+          "description": "Prefix stripped from group names that carry it, before groups_map applies."
+        },
+        "groups_map": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object",
+          "description": "Renames token groups to the group names used in access rules; a target may not be empty or \"*\"."
         },
         "tenant": {
           "type": "string",
-          "description": "Token claim that carries the tenant; empty means the static default tenant."
+          "description": "Token claim that carries the tenant (same path syntax as groups); empty means tenancy.default_tenant."
         }
       },
       "additionalProperties": false,
@@ -309,7 +320,7 @@
       "properties": {
         "issuer": {
           "type": "string",
-          "description": "OIDC issuer URL; empty disables token authentication."
+          "description": "OIDC issuer URL (https, or http on a loopback host); empty disables token authentication."
         },
         "audience": {
           "type": "string",

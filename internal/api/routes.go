@@ -15,10 +15,19 @@ import (
 )
 
 type route struct {
-	pattern      string // "METHOD /path" as registered on the mux
-	h            http.HandlerFunc
-	needsService bool // registered only when the server has a Service
+	pattern string // "METHOD /path" as registered on the mux
+	h       http.HandlerFunc
+	needs   need
 }
+
+// need names what a route is registered on.
+type need int
+
+const (
+	always       need = iota
+	needService       // the server has a Service
+	needResource      // token authentication is on (Options.Resource)
+)
 
 // Routes lists the registered routes ("METHOD /path"), health included; the
 // OpenAPI contract test walks it.
@@ -32,12 +41,14 @@ func Routes() []string {
 
 type apiHandler func(s *Server, p rag.Principal, w http.ResponseWriter, r *http.Request) error
 
-// routes is the single list of routes: health, readiness and the /api/v1 set.
+// routes is the single list of routes: health, readiness, resource metadata
+// and the /api/v1 set.
 func (s *Server) routes() []route {
-	api := func(pattern string, h apiHandler) route { return route{pattern, s.handle(h), true} }
+	api := func(pattern string, h apiHandler) route { return route{pattern, s.handle(h), needService} }
 	return []route{
-		{"GET /healthz", s.healthz, false},
-		{"GET /readyz", s.readyz, false},
+		{"GET /healthz", s.healthz, always},
+		{"GET /readyz", s.readyz, always},
+		{"GET " + MetadataPath, s.resourceMetadata, needResource},
 		api("GET /api/v1/collections", (*Server).listCollections),
 		api("POST /api/v1/collections", (*Server).createCollection),
 		api("DELETE /api/v1/collections/{c}", (*Server).deleteCollection),
@@ -82,7 +93,7 @@ func (s *Server) fail(w http.ResponseWriter, err error) {
 	var code int
 	var msg string
 	switch {
-	case errors.Is(err, ErrUnauthenticated):
+	case errors.Is(err, rag.ErrUnauthenticated):
 		code, msg = http.StatusUnauthorized, "unauthenticated"
 	case errors.Is(err, rag.ErrForbidden):
 		code, msg = http.StatusForbidden, "forbidden"
@@ -101,9 +112,22 @@ func (s *Server) fail(w http.ResponseWriter, err error) {
 	default:
 		code, msg = http.StatusInternalServerError, "internal error"
 	}
-	if code == http.StatusInternalServerError {
+	switch code {
+	case http.StatusUnauthorized:
+		if s.o.Resource != nil {
+			w.Header().Set("WWW-Authenticate", `Bearer resource_metadata="`+s.o.Resource.MetadataURL()+`"`)
+		}
+		// Routine (every expired token) and the error text may carry token
+		// or claim values: Debug, and only the fixed reason category.
+		reason := "unauthenticated"
+		var ue rag.Unauthenticated
+		if errors.As(err, &ue) {
+			reason = ue.Reason
+		}
+		s.o.Log.Debug("request unauthenticated", "reason", reason)
+	case http.StatusInternalServerError:
 		s.o.Log.Error("request failed", "error", err)
-	} else {
+	default:
 		s.o.Log.Info("request rejected", "status", code, "error", err)
 	}
 	writeJSON(w, code, map[string]string{"error": msg})

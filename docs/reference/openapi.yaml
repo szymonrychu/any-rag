@@ -14,10 +14,14 @@ paths:
     get:
       summary: Readiness; 503 while shutting down or when the store is unreachable
       responses: {"200": {description: Ready, content: {application/json: {schema: {$ref: "#/components/schemas/Status"}}}}, "503": {description: Shutting down or the store is unreachable, content: {application/json: {schema: {$ref: "#/components/schemas/Status"}}}}}
+  /.well-known/oauth-protected-resource:
+    get:
+      summary: RFC 9728 protected resource metadata; served only when auth.oidc.issuer is set
+      responses: {"200": {description: Metadata, content: {application/json: {schema: {$ref: "#/components/schemas/ProtectedResource"}}}}}
   /api/v1/collections:
     get:
       summary: List collections of the caller's tenant
-      responses: {"200": {description: Array of collections, content: {application/json: {schema: {type: array, items: {$ref: "#/components/schemas/Collection"}}}}}, "401": {$ref: "#/components/responses/E401"}}
+      responses: {"200": {description: Array of collections, content: {application/json: {schema: {type: array, items: {$ref: "#/components/schemas/Collection"}}}}}, "401": {$ref: "#/components/responses/E401"}, "403": {$ref: "#/components/responses/E403"}}
     post:
       summary: Create a collection (admins)
       requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/CollectionSpec"}}}}
@@ -38,7 +42,7 @@ paths:
     parameters: [{name: c, in: path, required: true, schema: {type: string}}, {name: path, in: path, required: true, schema: {type: string}}]
     get:
       summary: Document metadata
-      responses: {"200": {description: Document, content: {application/json: {schema: {$ref: "#/components/schemas/Document"}}}}, "401": {$ref: "#/components/responses/E401"}, "404": {$ref: "#/components/responses/E404"}}
+      responses: {"200": {description: Document, content: {application/json: {schema: {$ref: "#/components/schemas/Document"}}}}, "401": {$ref: "#/components/responses/E401"}, "403": {$ref: "#/components/responses/E403"}, "404": {$ref: "#/components/responses/E404"}}
     delete:
       summary: Delete a document
       responses: {"204": {description: Deleted}, "401": {$ref: "#/components/responses/E401"}, "403": {$ref: "#/components/responses/E403"}, "404": {$ref: "#/components/responses/E404"}}
@@ -46,37 +50,37 @@ paths:
     parameters: [{name: id, in: path, required: true, schema: {type: string}}]
     get:
       summary: One chunk
-      responses: {"200": {description: Chunk, content: {application/json: {schema: {$ref: "#/components/schemas/Chunk"}}}}, "401": {$ref: "#/components/responses/E401"}, "404": {$ref: "#/components/responses/E404"}}
+      responses: {"200": {description: Chunk, content: {application/json: {schema: {$ref: "#/components/schemas/Chunk"}}}}, "401": {$ref: "#/components/responses/E401"}, "403": {$ref: "#/components/responses/E403"}, "404": {$ref: "#/components/responses/E404"}}
   /api/v1/search:
     post:
       summary: Hybrid, vector or lexical search
       requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/SearchRequest"}}}}
-      responses: {"200": {description: Ranked hits, content: {application/json: {schema: {type: array, items: {$ref: "#/components/schemas/SearchHit"}}}}}, "400": {$ref: "#/components/responses/E400"}, "401": {$ref: "#/components/responses/E401"}, "404": {$ref: "#/components/responses/E404"}}
+      responses: {"200": {description: Ranked hits, content: {application/json: {schema: {type: array, items: {$ref: "#/components/schemas/SearchHit"}}}}}, "400": {$ref: "#/components/responses/E400"}, "401": {$ref: "#/components/responses/E401"}, "403": {$ref: "#/components/responses/E403"}, "404": {$ref: "#/components/responses/E404"}}
   /api/v1/jobs:
     get:
       summary: List jobs
       parameters: [{name: status, in: query, schema: {type: string}}, {name: kind, in: query, schema: {type: string}}, {name: limit, in: query, schema: {type: integer, minimum: 1}}]
-      responses: {"200": {description: Array of jobs, content: {application/json: {schema: {type: array, items: {$ref: "#/components/schemas/Job"}}}}}, "400": {$ref: "#/components/responses/E400"}, "401": {$ref: "#/components/responses/E401"}}
+      responses: {"200": {description: Array of jobs, content: {application/json: {schema: {type: array, items: {$ref: "#/components/schemas/Job"}}}}}, "400": {$ref: "#/components/responses/E400"}, "401": {$ref: "#/components/responses/E401"}, "403": {$ref: "#/components/responses/E403"}}
   /api/v1/jobs/{id}:
     parameters: [{name: id, in: path, required: true, schema: {type: string}}]
     get:
       summary: One job
-      responses: {"200": {description: Job, content: {application/json: {schema: {$ref: "#/components/schemas/Job"}}}}, "401": {$ref: "#/components/responses/E401"}, "404": {$ref: "#/components/responses/E404"}}
+      responses: {"200": {description: Job, content: {application/json: {schema: {$ref: "#/components/schemas/Job"}}}}, "401": {$ref: "#/components/responses/E401"}, "403": {$ref: "#/components/responses/E403"}, "404": {$ref: "#/components/responses/E404"}}
   /api/v1/sync/changes:
     get:
       summary: Change feed as NDJSON
       parameters: [{name: collection, in: query, required: true, schema: {type: string}}, {name: after, in: query, schema: {type: integer, minimum: 0}}, {name: limit, in: query, schema: {type: integer, minimum: 1}}]
-      responses: {"200": {description: NDJSON records, content: {application/x-ndjson: {schema: {type: string}}}}, "400": {$ref: "#/components/responses/E400"}, "401": {$ref: "#/components/responses/E401"}, "501": {$ref: "#/components/responses/E501"}}
+      responses: {"200": {description: NDJSON records, content: {application/x-ndjson: {schema: {type: string}}}}, "400": {$ref: "#/components/responses/E400"}, "401": {$ref: "#/components/responses/E401"}, "403": {$ref: "#/components/responses/E403"}, "501": {$ref: "#/components/responses/E501"}}
   /api/v1/sync/apply:
     post:
       summary: Apply NDJSON records
       parameters: [{name: collection, in: query, required: true, schema: {type: string}}, {name: dry_run, in: query, schema: {type: boolean}}]
       requestBody: {required: true, content: {application/x-ndjson: {schema: {type: string}}}}
-      responses: {"200": {description: Apply report, content: {application/json: {schema: {$ref: "#/components/schemas/ApplyReport"}}}}, "400": {$ref: "#/components/responses/E400"}, "401": {$ref: "#/components/responses/E401"}, "501": {$ref: "#/components/responses/E501"}}
+      responses: {"200": {description: Apply report, content: {application/json: {schema: {$ref: "#/components/schemas/ApplyReport"}}}}, "400": {$ref: "#/components/responses/E400"}, "401": {$ref: "#/components/responses/E401"}, "403": {$ref: "#/components/responses/E403"}, "501": {$ref: "#/components/responses/E501"}}
   /api/v1/whoami:
     get:
       summary: The caller's principal
-      responses: {"200": {description: Principal, content: {application/json: {schema: {$ref: "#/components/schemas/Principal"}}}}, "401": {$ref: "#/components/responses/E401"}}
+      responses: {"200": {description: Principal, content: {application/json: {schema: {$ref: "#/components/schemas/Principal"}}}}, "401": {$ref: "#/components/responses/E401"}, "403": {$ref: "#/components/responses/E403"}}
 components:
   schemas:
     CollectionSpec:
@@ -164,6 +168,11 @@ components:
       required: [applied, skipped]
       additionalProperties: false
       properties: {applied: {type: integer}, skipped: {type: integer}, conflicts: {type: array, items: {type: string}}, forbidden: {type: array, items: {type: string}}}
+    ProtectedResource:
+      type: object
+      required: [resource, authorization_servers, bearer_methods_supported]
+      additionalProperties: false
+      properties: {resource: {type: string}, authorization_servers: {type: array, items: {type: string}}, bearer_methods_supported: {type: array, items: {type: string}}}
     Principal:
       type: object
       required: [subject, tenant_id, groups, admin]
@@ -171,8 +180,8 @@ components:
       properties: {subject: {type: string}, tenant_id: {type: string}, groups: {type: array, items: {type: string}}, admin: {type: boolean}}
   responses:
     E400: {description: Invalid request, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
-    E401: {description: Unauthenticated, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
-    E403: {description: Forbidden, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+    E401: {description: Unauthenticated, headers: {WWW-Authenticate: {description: 'With token authentication: Bearer resource_metadata="<server.public_url>/.well-known/oauth-protected-resource"', schema: {type: string}}}, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+    E403: {description: "Forbidden: missing write group, or a required tenant claim is absent", content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
     E404: {description: Not found, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
     E409: {description: Already exists, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
     E413: {description: Request body too large, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}

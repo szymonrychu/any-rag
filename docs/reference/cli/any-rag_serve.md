@@ -6,7 +6,7 @@ Run the HTTP service (API and queue worker, per server.roles)
 
 Serve the HTTP API and run queue workers, as selected by server.roles.
 
-A listen address that is not loopback is refused unless --insecure is given: until OIDC verification lands every client acts as the local principal.
+With auth.oidc.issuer set every API request needs a bearer token from that issuer. Without it every client acts as the local principal, so a listen address that is not loopback is refused unless --insecure is given.
 
 ```
 any-rag serve [flags]

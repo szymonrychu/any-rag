@@ -29,11 +29,13 @@ Load order: defaults, YAML file (`--config`, `ANY_RAG_CONFIG`, `./any-rag.yaml`,
 | `access.rules[].path` | YAML only | string |  | Document path glob; ** matches any depth, zero or more segments, so docs/** also matches docs itself; **.md is not recursive (only a whole ** segment is) and an empty path segment matches only **. Case-sensitive. |
 | `access.rules[].read` | YAML only | list of string |  | Groups allowed to read matching documents; empty hides them from everyone but admins. |
 | `access.rules[].write` | YAML only | list of string |  | Groups allowed to write matching documents. |
-| `auth.oidc.issuer` | `ANY_RAG_AUTH__OIDC__ISSUER` | string |  | OIDC issuer URL; empty disables token authentication. |
+| `auth.oidc.issuer` | `ANY_RAG_AUTH__OIDC__ISSUER` | string |  | OIDC issuer URL (https, or http on a loopback host); empty disables token authentication. |
 | `auth.oidc.audience` | `ANY_RAG_AUTH__OIDC__AUDIENCE` | string |  | Expected token audience. |
 | `auth.oidc.client_id` | `ANY_RAG_AUTH__OIDC__CLIENT_ID` | string |  | Client ID used by login and the UI. |
-| `auth.claims.groups` | `ANY_RAG_AUTH__CLAIMS__GROUPS` | string | `groups` | Token claim that carries the group names. |
-| `auth.claims.tenant` | `ANY_RAG_AUTH__CLAIMS__TENANT` | string |  | Token claim that carries the tenant; empty means the static default tenant. |
+| `auth.claims.groups` | `ANY_RAG_AUTH__CLAIMS__GROUPS` | string | `groups` | Token claim that carries the group names: a top-level claim name, else a dotted path such as realm_access.roles. |
+| `auth.claims.groups_prefix` | `ANY_RAG_AUTH__CLAIMS__GROUPS_PREFIX` | string |  | Prefix stripped from group names that carry it, before groups_map applies. |
+| `auth.claims.groups_map` | `ANY_RAG_AUTH__CLAIMS__GROUPS_MAP` | map |  | Renames token groups to the group names used in access rules; a target may not be empty or "*". |
+| `auth.claims.tenant` | `ANY_RAG_AUTH__CLAIMS__TENANT` | string |  | Token claim that carries the tenant (same path syntax as groups); empty means tenancy.default_tenant. |
 | `tenancy.default_tenant` | `ANY_RAG_TENANCY__DEFAULT_TENANT` | string | `default` | Tenant used when no tenant claim is mapped. |
 | `tenancy.require_claim` | `ANY_RAG_TENANCY__REQUIRE_CLAIM` | bool | `false` | Reject tokens that lack the tenant claim. |
 | `local.principal.subject` | `ANY_RAG_LOCAL__PRINCIPAL__SUBJECT` | string | `local` | Subject name. |
