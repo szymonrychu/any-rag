@@ -11,6 +11,8 @@ import (
 	"embed"
 	"fmt"
 	"io/fs"
+	"net/url"
+	"path/filepath"
 	"time"
 
 	"github.com/google/uuid"
@@ -21,38 +23,37 @@ import (
 // lockTimeout bounds how long a SQLite start waits for another migrator.
 const lockTimeout = 60 * time.Second
 
-// busyTimeoutPragma sets the SQLite wait for a competing writer to lockTimeout.
-var busyTimeoutPragma = fmt.Sprintf("PRAGMA busy_timeout = %d", lockTimeout.Milliseconds())
-
-// openSQLiteFile opens path as its own handle whose every pooled connection
-// has busy_timeout set, so a writer outside the migrator never surfaces
-// SQLITE_BUSY here.
-func openSQLiteFile(path string) (*sql.DB, error) {
-	return sql.Open("sqlite", fmt.Sprintf("%s?_pragma=busy_timeout(%d)", path, lockTimeout.Milliseconds()))
+// openSQLiteFile opens path as its own handle whose every pooled connection has
+// busy_timeout set (so a writer outside the migrator never surfaces SQLITE_BUSY)
+// and foreign_keys as given. The path goes into a file: URI, escaped so a name
+// holding ?, # or % still opens that file; a Windows path becomes /C:/dir/f.db.
+func openSQLiteFile(path string, foreignKeys bool) (*sql.DB, error) {
+	p := filepath.ToSlash(path)
+	if filepath.VolumeName(path) != "" {
+		p = "/" + p
+	}
+	fk := 0
+	if foreignKeys {
+		fk = 1
+	}
+	dsn := fmt.Sprintf("file:%s?_pragma=busy_timeout(%d)&_pragma=foreign_keys(%d)",
+		(&url.URL{Path: p}).EscapedPath(), lockTimeout.Milliseconds(), fk)
+	return sql.Open("sqlite", dsn)
 }
 
-// sqliteFile returns the on-disk path of db's main database, "" for in-memory.
-// Another starting process may hold the file write-locked and busy_timeout is
-// per connection, so the timeout is set on a pinned connection first.
-func sqliteFile(ctx context.Context, db *sql.DB) (string, error) {
-	locate := func() (string, error) {
-		conn, err := db.Conn(ctx)
-		if err != nil {
-			return "", err
-		}
-		defer func() { _ = conn.Close() }()
-		if _, err := conn.ExecContext(ctx, busyTimeoutPragma); err != nil {
-			return "", err
-		}
-		var path string
-		err = conn.QueryRowContext(ctx, "SELECT file FROM pragma_database_list WHERE name = 'main'").Scan(&path)
-		return path, err
-	}
-	path, err := locate()
+// sqliteFile returns the on-disk path of db's main database ("" for in-memory)
+// and whether the caller's connections enforce foreign keys. It only reads
+// connection-local state, so it never waits on a competing writer.
+func sqliteFile(ctx context.Context, db *sql.DB) (path string, foreignKeys bool, err error) {
+	conn, err := db.Conn(ctx)
 	if err != nil {
-		return "", fmt.Errorf("locate database file: %w", err)
+		return "", false, err
 	}
-	return path, nil
+	defer func() { _ = conn.Close() }()
+	err = conn.QueryRowContext(ctx, `SELECT
+		(SELECT file FROM pragma_database_list WHERE name = 'main'),
+		(SELECT foreign_keys FROM pragma_foreign_keys)`).Scan(&path, &foreignKeys)
+	return path, foreignKeys, err
 }
 
 // lockSQLite takes a cross-process migration lock for the SQLite file at path
@@ -63,7 +64,7 @@ func sqliteFile(ctx context.Context, db *sql.DB) (string, error) {
 // BEGIN IMMEDIATE there is exclusive across processes and goroutines, works on
 // every OS SQLite does, and is dropped by the OS if the holder dies.
 func lockSQLite(ctx context.Context, path string) (func(), error) {
-	ldb, err := openSQLiteFile(path + ".migrate-lock")
+	ldb, err := openSQLiteFile(path+".migrate-lock", false)
 	if err != nil {
 		return nil, err
 	}
@@ -99,6 +100,15 @@ var files embed.FS
 // Run applies pending migrations for driver (SQLite or Postgres) and
 // returns the instance id, creating it on first start.
 func Run(ctx context.Context, db *sql.DB, driver Driver) (string, error) {
+	id, err := run(ctx, db, driver)
+	if err != nil {
+		return "", fmt.Errorf("migrations: %w", err)
+	}
+	return id, nil
+}
+
+func run(ctx context.Context, db *sql.DB, driver Driver) (string, error) {
+	migrator := db
 	var (
 		dialect     goose.Dialect
 		opts        []goose.ProviderOption
@@ -113,55 +123,56 @@ func Run(ctx context.Context, db *sql.DB, driver Driver) (string, error) {
 		dialect = goose.DialectPostgres
 		locker, err := lock.NewPostgresSessionLocker()
 		if err != nil {
-			return "", fmt.Errorf("migrations: locker: %w", err)
+			return "", fmt.Errorf("locker: %w", err)
 		}
 		opts = append(opts, goose.WithSessionLocker(locker))
 		insertQuery = "INSERT INTO instance (singleton, id) VALUES (1, $1) ON CONFLICT DO NOTHING"
 	default:
-		return "", fmt.Errorf("migrations: unknown driver %q", driver)
+		return "", fmt.Errorf("unknown driver %q", driver)
 	}
 	sub, err := fs.Sub(files, string(driver))
 	if err != nil {
-		return "", fmt.Errorf("migrations: %w", err)
+		return "", err
 	}
 	if driver == SQLite {
 		// In-memory databases have no file, are private to one handle, and
-		// need neither lock nor a second handle.
-		path, err := sqliteFile(ctx, db)
+		// need neither lock nor a second handle. A file database migrates
+		// through a private handle so the caller's pool is left untouched.
+		path, fk, err := sqliteFile(ctx, db)
 		if err != nil {
-			return "", fmt.Errorf("migrations: %w", err)
+			return "", err
 		}
 		if path != "" {
-			fdb, err := openSQLiteFile(path)
+			mdb, err := openSQLiteFile(path, fk)
 			if err != nil {
-				return "", fmt.Errorf("migrations: %w", err)
+				return "", err
 			}
-			defer func() { _ = fdb.Close() }()
-			db = fdb
+			defer func() { _ = mdb.Close() }()
+			migrator = mdb
 			release, err := lockSQLite(ctx, path)
 			if err != nil {
-				return "", fmt.Errorf("migrations: lock: %w", err)
+				return "", fmt.Errorf("lock: %w", err)
 			}
 			defer release()
 		}
 	}
-	p, err := goose.NewProvider(dialect, db, sub, opts...)
+	p, err := goose.NewProvider(dialect, migrator, sub, opts...)
 	if err != nil {
-		return "", fmt.Errorf("migrations: %w", err)
+		return "", err
 	}
 	if _, err := p.Up(ctx); err != nil {
-		return "", fmt.Errorf("migrations: up: %w", err)
+		return "", fmt.Errorf("up: %w", err)
 	}
 	id, err := uuid.NewV7()
 	if err != nil {
-		return "", fmt.Errorf("migrations: instance id: %w", err)
+		return "", fmt.Errorf("instance id: %w", err)
 	}
-	if _, err := db.ExecContext(ctx, insertQuery, id.String()); err != nil {
-		return "", fmt.Errorf("migrations: instance row: %w", err)
+	if _, err := migrator.ExecContext(ctx, insertQuery, id.String()); err != nil {
+		return "", fmt.Errorf("instance row: %w", err)
 	}
 	var got string
-	if err := db.QueryRowContext(ctx, selectQuery).Scan(&got); err != nil {
-		return "", fmt.Errorf("migrations: read instance id: %w", err)
+	if err := migrator.QueryRowContext(ctx, selectQuery).Scan(&got); err != nil {
+		return "", fmt.Errorf("read instance id: %w", err)
 	}
 	return got, nil
 }

@@ -3,9 +3,11 @@ package migrations_test
 import (
 	"context"
 	"database/sql"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 
@@ -162,6 +164,31 @@ func TestRunFromSeparateHandlesOnOneFileAllSucceed(t *testing.T) {
 	}
 	if applied != 1 {
 		t.Errorf("applied migrations = %d, want 1 (latest)", applied)
+	}
+}
+
+func TestRunOpensFileWhoseNameHoldsURISpecialCharacters(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "a?b#c%d.db")
+	db, err := sql.Open("sqlite", "file:"+(&url.URL{Path: path}).EscapedPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if _, err := migrations.Run(context.Background(), db, migrations.SQLite); err != nil {
+		t.Fatal(err)
+	}
+	if !exists(t, db, migrations.SQLite, "chunks") {
+		t.Error("schema missing from the named file")
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if !strings.HasPrefix(e.Name(), "a?b#c%d.db") {
+			t.Errorf("stray file %q: a wrong path was opened", e.Name())
+		}
 	}
 }
 
