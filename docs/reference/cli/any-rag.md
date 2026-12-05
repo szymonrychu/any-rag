@@ -23,6 +23,7 @@ RAG service, CLI and MCP server in a single binary
 * [any-rag jobs](any-rag_jobs.md)	 - Inspect queue jobs
 * [any-rag models](any-rag_models.md)	 - Manage the local embedding model cache
 * [any-rag search](any-rag_search.md)	 - Search chunks and print ranked hits with citations
+* [any-rag serve](any-rag_serve.md)	 - Run the HTTP service (API and queue worker, per server.roles)
 * [any-rag version](any-rag_version.md)	 - Print build information
 * [any-rag whoami](any-rag_whoami.md)	 - Print the principal commands run as (subject, tenant, groups, admin)
 

@@ -1,0 +1,91 @@
+openapi: 3.1.0
+info:
+  title: any-rag HTTP API
+  version: v1
+  description: >-
+    Hand-maintained; internal/api tests check that it documents exactly the routes
+    the server registers. Errors are JSON objects with an "error" string.
+paths:
+  /healthz:
+    get:
+      summary: Liveness
+      responses: {"200": {description: Process is up}}
+  /readyz:
+    get:
+      summary: Readiness; 503 while shutting down
+      responses: {"200": {description: Ready}, "503": {description: Shutting down}}
+  /api/v1/collections:
+    get:
+      summary: List collections of the caller's tenant
+      responses: {"200": {description: Array of collections}, "401": {description: Unauthenticated}}
+    post:
+      summary: Create a collection (admins)
+      requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/CollectionSpec"}}}}
+      responses: {"201": {description: Created}, "400": {description: Invalid body}, "401": {description: Unauthenticated}, "403": {description: Forbidden}, "409": {description: Exists}}
+  /api/v1/collections/{c}:
+    parameters: [{name: c, in: path, required: true, schema: {type: string}}]
+    delete:
+      summary: Delete a collection (admins)
+      responses: {"204": {description: Deleted}, "401": {description: Unauthenticated}, "403": {description: Forbidden}, "404": {description: Not found}}
+  /api/v1/collections/{c}/documents:
+    parameters: [{name: c, in: path, required: true, schema: {type: string}}]
+    post:
+      summary: Upload Markdown, a single body (path query parameter) or multipart/form-data with one file part per document
+      parameters: [{name: path, in: query, schema: {type: string}}]
+      responses: {"202": {description: Accepted; job ids of the queued embedding}, "400": {description: Invalid request}, "401": {description: Unauthenticated}, "403": {description: Forbidden}, "404": {description: Not found}, "413": {description: Too large}}
+  /api/v1/collections/{c}/documents/{path}:
+    parameters: [{name: c, in: path, required: true, schema: {type: string}}, {name: path, in: path, required: true, schema: {type: string}}]
+    get:
+      summary: Document metadata
+      responses: {"200": {description: Document}, "401": {description: Unauthenticated}, "404": {description: Not found}}
+    delete:
+      summary: Delete a document
+      responses: {"204": {description: Deleted}, "401": {description: Unauthenticated}, "403": {description: Forbidden}, "404": {description: Not found}}
+  /api/v1/chunks/{id}:
+    parameters: [{name: id, in: path, required: true, schema: {type: string}}]
+    get:
+      summary: One chunk
+      responses: {"200": {description: Chunk}, "401": {description: Unauthenticated}, "404": {description: Not found}}
+  /api/v1/search:
+    post:
+      summary: Hybrid, vector or lexical search
+      requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/SearchRequest"}}}}
+      responses: {"200": {description: Ranked hits}, "400": {description: Invalid body}, "401": {description: Unauthenticated}, "404": {description: Unknown collection}}
+  /api/v1/jobs:
+    get:
+      summary: List jobs
+      parameters: [{name: status, in: query, schema: {type: string}}, {name: kind, in: query, schema: {type: string}}, {name: limit, in: query, schema: {type: integer, minimum: 1}}]
+      responses: {"200": {description: Array of jobs}, "400": {description: Invalid parameter}, "401": {description: Unauthenticated}, "501": {description: Not implemented}}
+  /api/v1/jobs/{id}:
+    parameters: [{name: id, in: path, required: true, schema: {type: string}}]
+    get:
+      summary: One job
+      responses: {"200": {description: Job}, "401": {description: Unauthenticated}, "404": {description: Not found}}
+  /api/v1/sync/changes:
+    get:
+      summary: Change feed as NDJSON
+      parameters: [{name: collection, in: query, required: true, schema: {type: string}}, {name: after, in: query, schema: {type: integer}}, {name: limit, in: query, schema: {type: integer}}]
+      responses: {"200": {description: NDJSON records}, "400": {description: Invalid parameter}, "401": {description: Unauthenticated}, "501": {description: Not implemented}}
+  /api/v1/sync/apply:
+    post:
+      summary: Apply NDJSON records
+      parameters: [{name: collection, in: query, required: true, schema: {type: string}}, {name: dry_run, in: query, schema: {type: boolean}}]
+      responses: {"200": {description: Apply report}, "400": {description: Invalid parameter}, "401": {description: Unauthenticated}, "501": {description: Not implemented}}
+  /api/v1/whoami:
+    get:
+      summary: The caller's principal
+      responses: {"200": {description: Principal}, "401": {description: Unauthenticated}}
+components:
+  schemas:
+    CollectionSpec:
+      type: object
+      required: [name, embedder]
+      properties: {name: {type: string}, embedder: {type: string}, fts_language: {type: string}}
+    SearchRequest:
+      type: object
+      required: [query]
+      properties:
+        query: {type: string}
+        collections: {type: array, items: {type: string}}
+        limit: {type: integer}
+        mode: {enum: [hybrid, vector, lexical]}

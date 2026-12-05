@@ -8,6 +8,13 @@ import (
 // ErrForbidden means the principal lacks a write group for the target.
 var ErrForbidden = errors.New("forbidden")
 
+// Errors every Service implementation returns, matched with errors.Is.
+var (
+	ErrNotFound       = errors.New("not found")
+	ErrExists         = errors.New("already exists")
+	ErrNotImplemented = errors.New("not implemented yet")
+)
+
 // Named identifiers keep the many string and integer ids from being mixed up.
 type (
 	// TenantID identifies a tenant; the only source of it is Principal.TenantID.

@@ -7,6 +7,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/szymonrychu/any-rag/internal/config"
+	"github.com/szymonrychu/any-rag/internal/engine"
 	"github.com/szymonrychu/any-rag/internal/models"
 )
 
@@ -50,6 +51,12 @@ type RootOption func(*rootDeps)
 
 type rootDeps struct {
 	modelManager func(cacheDir string) *models.Manager
+	engineOpts   []engine.Option
+}
+
+// WithEngineOptions passes options to the engine serve builds (tests inject a stub embedder).
+func WithEngineOptions(o ...engine.Option) RootOption {
+	return func(d *rootDeps) { d.engineOpts = append(d.engineOpts, o...) }
 }
 
 // WithModelManager replaces how the model cache manager is built from models.cache_dir.
@@ -73,6 +80,6 @@ func NewRootCmd(opts ...RootOption) *cobra.Command {
 	addConfigFlags(root)
 	addOutputFlag(root)
 	root.AddCommand(newVersionCmd(), newConfigCmd(), newModelsCmd(deps), newWhoamiCmd(),
-		newCollectionsCmd(), newIngestCmd(), newSearchCmd(), newGetCmd(), newDeleteCmd(), newJobsCmd())
+		newCollectionsCmd(), newIngestCmd(), newSearchCmd(), newGetCmd(), newDeleteCmd(), newJobsCmd(), newServeCmd(deps))
 	return root
 }

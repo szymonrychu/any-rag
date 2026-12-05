@@ -1,0 +1,35 @@
+## any-rag serve
+
+Run the HTTP service (API and queue worker, per server.roles)
+
+### Synopsis
+
+Serve the HTTP API and run queue workers, as selected by server.roles.
+
+A listen address that is not loopback is refused while auth.oidc.issuer is unset, unless --insecure is given.
+
+```
+any-rag serve [flags]
+```
+
+### Options
+
+```
+  -h, --help            help for serve
+      --insecure        allow a non-loopback listen address without authentication
+      --listen string   listen address (overrides server.listen)
+```
+
+### Options inherited from parent commands
+
+```
+      --config string         path to the config file (default: $ANY_RAG_CONFIG, ./any-rag.yaml, user config dir)
+      --database-url string   database URL
+      --log-format string     log format: text or json
+      --log-level string      log level: debug, info, warn, error
+```
+
+### SEE ALSO
+
+* [any-rag](any-rag.md)	 - RAG service, CLI and MCP server in a single binary
+

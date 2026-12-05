@@ -8,7 +8,6 @@ package store
 import (
 	"context"
 	"encoding/json"
-	"errors"
 
 	"github.com/szymonrychu/any-rag/internal/access"
 	"github.com/szymonrychu/any-rag/internal/embed"
@@ -18,8 +17,8 @@ import (
 
 // Errors every implementation returns, matched with errors.Is.
 var (
-	ErrNotFound = errors.New("not found")
-	ErrExists   = errors.New("already exists")
+	ErrNotFound = rag.ErrNotFound
+	ErrExists   = rag.ErrExists
 	// ErrForbidden: the principal can read the document but holds none of its write groups.
 	ErrForbidden = rag.ErrForbidden
 )
