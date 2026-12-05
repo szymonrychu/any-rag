@@ -46,7 +46,7 @@ type Embedder struct {
 	BatchSize   int            `koanf:"batch_size" yaml:"batch_size"`     // Texts sent per embedding request.
 	MaxTokens   int            `koanf:"max_tokens" yaml:"max_tokens"`     // Maximum input tokens per text.
 	ExtraBody   map[string]any `koanf:"extra_body" yaml:"extra_body"`     // Extra JSON fields merged into every embedding request body.
-	Concurrency int            `koanf:"concurrency" yaml:"concurrency"`   // Batches in flight at once; default 4.
+	Concurrency int            `koanf:"concurrency" yaml:"concurrency"`   // Batches in flight at once; 0 uses the built-in value.
 	DocPrefix   string         `koanf:"doc_prefix" yaml:"doc_prefix"`     // Text prepended to every document before embedding; part of the embedding-space identity.
 	QueryPrefix string         `koanf:"query_prefix" yaml:"query_prefix"` // Text prepended to every query before embedding; part of the embedding-space identity.
 	Normalise   bool           `koanf:"normalise" yaml:"normalise"`       // L2-normalise returned vectors; part of the embedding-space identity.

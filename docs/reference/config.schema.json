@@ -233,7 +233,7 @@
         },
         "concurrency": {
           "type": "integer",
-          "description": "Batches in flight at once; default 4."
+          "description": "Batches in flight at once; 0 uses the built-in value."
         },
         "doc_prefix": {
           "type": "string",
@@ -363,7 +363,7 @@
               "type": "integer"
             }
           ],
-          "description": "Job lease duration before another worker may retry it.",
+          "description": "Job lease duration before another worker may retry it. ENV values need a unit (for example 60s); a YAML integer means nanoseconds.",
           "default": "1m0s"
         },
         "max_attempts": {
@@ -396,7 +396,13 @@
         },
         "roles": {
           "items": {
-            "type": "string"
+            "type": "string",
+            "enum": [
+              "api",
+              "mcp",
+              "ui",
+              "worker"
+            ]
           },
           "type": "array",
           "description": "Roles the server runs: api, mcp, ui, worker.",
@@ -428,7 +434,7 @@
               "type": "integer"
             }
           ],
-          "description": "How long deletion tombstones stay in the change feed.",
+          "description": "How long deletion tombstones stay in the change feed. ENV values need a unit (for example 60s); a YAML integer means nanoseconds.",
           "default": "2160h0m0s"
         }
       },

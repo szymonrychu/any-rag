@@ -16,7 +16,7 @@ Load order: defaults, YAML file (`--config`, `ANY_RAG_CONFIG`, `./any-rag.yaml`,
 | `embedders.<name>.batch_size` | `ANY_RAG_EMBEDDERS__<NAME>__BATCH_SIZE` | int |  | Texts sent per embedding request. |
 | `embedders.<name>.max_tokens` | `ANY_RAG_EMBEDDERS__<NAME>__MAX_TOKENS` | int |  | Maximum input tokens per text. |
 | `embedders.<name>.extra_body` | `ANY_RAG_EMBEDDERS__<NAME>__EXTRA_BODY` | map |  | Extra JSON fields merged into every embedding request body. |
-| `embedders.<name>.concurrency` | `ANY_RAG_EMBEDDERS__<NAME>__CONCURRENCY` | int |  | Batches in flight at once; default 4. |
+| `embedders.<name>.concurrency` | `ANY_RAG_EMBEDDERS__<NAME>__CONCURRENCY` | int |  | Batches in flight at once; 0 uses the built-in value. |
 | `embedders.<name>.doc_prefix` | `ANY_RAG_EMBEDDERS__<NAME>__DOC_PREFIX` | string |  | Text prepended to every document before embedding; part of the embedding-space identity. |
 | `embedders.<name>.query_prefix` | `ANY_RAG_EMBEDDERS__<NAME>__QUERY_PREFIX` | string |  | Text prepended to every query before embedding; part of the embedding-space identity. |
 | `embedders.<name>.normalise` | `ANY_RAG_EMBEDDERS__<NAME>__NORMALISE` | bool |  | L2-normalise returned vectors; part of the embedding-space identity. |
@@ -44,9 +44,9 @@ Load order: defaults, YAML file (`--config`, `ANY_RAG_CONFIG`, `./any-rag.yaml`,
 | `server.public_url` | `ANY_RAG_SERVER__PUBLIC_URL` | string |  | Externally visible base URL, used in OAuth metadata and links. |
 | `ui.session_key` | `ANY_RAG_UI__SESSION_KEY` | string | `${ANY_RAG_UI_SESSION_KEY}` | Secret that signs UI session cookies. |
 | `queue.workers` | `ANY_RAG_QUEUE__WORKERS` | int | `2` | Concurrent job workers. |
-| `queue.lease` | `ANY_RAG_QUEUE__LEASE` | duration | `1m0s` | Job lease duration before another worker may retry it. |
+| `queue.lease` | `ANY_RAG_QUEUE__LEASE` | duration | `1m0s` | Job lease duration before another worker may retry it. ENV values need a unit (for example 60s); a YAML integer means nanoseconds. |
 | `queue.max_attempts` | `ANY_RAG_QUEUE__MAX_ATTEMPTS` | int | `8` | Attempts before a job is marked failed. |
-| `sync.tombstone_retention` | `ANY_RAG_SYNC__TOMBSTONE_RETENTION` | duration | `2160h0m0s` | How long deletion tombstones stay in the change feed. |
+| `sync.tombstone_retention` | `ANY_RAG_SYNC__TOMBSTONE_RETENTION` | duration | `2160h0m0s` | How long deletion tombstones stay in the change feed. ENV values need a unit (for example 60s); a YAML integer means nanoseconds. |
 | `models.cache_dir` | `ANY_RAG_MODELS__CACHE_DIR` | string |  | Directory for downloaded local models; the user cache dir when empty. |
 | `log.level` | `ANY_RAG_LOG__LEVEL` | string | `info` | Log level: debug, info, warn or error. |
 | `log.format` | `ANY_RAG_LOG__FORMAT` | string | `text` | Log format: text or json. |

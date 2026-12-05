@@ -22,7 +22,7 @@ type Opener func(t *testing.T) store.Store
 var testSpace = embed.Space{Provider: "stub", Model: "m", Dims: 3, Normalised: true}
 
 func principal(tenant rag.TenantID) rag.Principal {
-	return rag.Principal{Subject: "u", TenantID: tenant}
+	return rag.Principal{Subject: "u", TenantID: tenant, Admin: true}
 }
 
 // fixture is a store with two tenants and a registered space.
@@ -62,6 +62,10 @@ func chunk(id string, ordinal int, text string) rag.Chunk {
 func write(ref rag.DocRef, hash string, chunks ...rag.Chunk) store.DocumentWrite {
 	return store.DocumentWrite{Ref: ref, ContentHash: hash, OriginInstanceID: "origin", SizeBytes: 10,
 		FrontMatter: map[string]any{"title": "T"}, ReadGroups: []string{"r1", "r2"}, WriteGroups: []string{"w1"}, Chunks: chunks}
+}
+
+func reader(tenant rag.TenantID, groups ...string) rag.Principal {
+	return rag.Principal{Subject: "r", TenantID: tenant, Groups: groups}
 }
 
 // Run executes the part 1 conformance suite.
@@ -316,6 +320,119 @@ func Run(t *testing.T, open Opener) {
 			if feed[i].Seq <= feed[i-1].Seq {
 				t.Errorf("feed not strictly increasing: %+v", feed)
 			}
+		}
+	})
+
+	t.Run("ReadGroupsFilterEveryReadPathAndAdminsBypass", func(t *testing.T) {
+		f := setup(t, open)
+		f.collection(t, f.a, "docs")
+		refB := rag.DocRef{Collection: "docs", Path: "b.md"}
+		if _, err := f.s.PutDocument(ctx, f.a, write(ref, "h1", chunk("ca", 0, "a"))); err != nil { // read r1, r2
+			t.Fatal(err)
+		}
+		wb := write(refB, "h2", chunk("cb", 0, "b"))
+		wb.ReadGroups = []string{"r2"}
+		if _, err := f.s.PutDocument(ctx, f.a, wb); err != nil {
+			t.Fatal(err)
+		}
+		r1, none := reader("default", "r1"), reader("default")
+		if _, err := f.s.GetDocument(ctx, r1, ref); err != nil {
+			t.Errorf("r1 reads a.md: %v", err)
+		}
+		for name, err := range map[string]error{
+			"GetDocument no groups": func() error { _, err := f.s.GetDocument(ctx, none, ref); return err }(),
+			"GetDocument wrong grp": func() error { _, err := f.s.GetDocument(ctx, r1, refB); return err }(),
+			"GetChunk wrong group":  func() error { _, err := f.s.GetChunk(ctx, r1, "cb"); return err }(),
+		} {
+			if !errors.Is(err, store.ErrNotFound) {
+				t.Errorf("%s: %v, want ErrNotFound", name, err)
+			}
+		}
+		if c, err := f.s.GetChunk(ctx, r1, "ca"); err != nil || c.Text != "a" {
+			t.Errorf("GetChunk readable = %+v, %v", c, err)
+		}
+		if got, _ := f.s.ListChunks(ctx, r1, refB); len(got) != 0 {
+			t.Errorf("ListChunks of unreadable doc = %+v", got)
+		}
+		if err := f.s.DeleteDocument(ctx, f.a, refB); err != nil {
+			t.Fatal(err)
+		}
+		feed, _ := f.s.Changes(ctx, r1, "docs", 0, 0)
+		all, _ := f.s.Changes(ctx, f.a, "docs", 0, 0)
+		if len(feed) != 1 || len(all) != 3 {
+			t.Errorf("feed for r1 = %d (want 1), admin = %d (want 3)", len(feed), len(all))
+		}
+		if got, _ := f.s.Changes(ctx, none, "docs", 0, 0); len(got) != 0 {
+			t.Errorf("feed without groups = %+v", got)
+		}
+		if _, err := f.s.GetDocument(ctx, reader("other", "r1"), ref); !errors.Is(err, store.ErrNotFound) {
+			t.Errorf("same group in another tenant: %v", err)
+		}
+	})
+
+	t.Run("WritesNeedAStampedWriteGroup", func(t *testing.T) {
+		f := setup(t, open)
+		f.collection(t, f.a, "docs")
+		if _, err := f.s.PutDocument(ctx, f.a, write(ref, "h1", chunk("c1", 0, "x"))); err != nil { // read r1,r2 write w1
+			t.Fatal(err)
+		}
+		hidden, readOnly, writer := reader("default", "zz"), reader("default", "r1"), reader("default", "w1", "r1")
+		if err := f.s.DeleteDocument(ctx, hidden, ref); !errors.Is(err, store.ErrNotFound) {
+			t.Errorf("delete without read access: %v, want ErrNotFound", err)
+		}
+		if err := f.s.DeleteDocument(ctx, readOnly, ref); !errors.Is(err, store.ErrForbidden) {
+			t.Errorf("delete by reader: %v, want ErrForbidden", err)
+		}
+		if _, err := f.s.PutDocument(ctx, readOnly, write(ref, "h2")); !errors.Is(err, store.ErrForbidden) {
+			t.Errorf("overwrite by reader: %v, want ErrForbidden", err)
+		}
+		if _, err := f.s.PutDocument(ctx, writer, write(ref, "h2")); err != nil {
+			t.Errorf("overwrite by writer: %v", err)
+		}
+		if err := f.s.DeleteDocument(ctx, writer, ref); err != nil {
+			t.Errorf("delete by writer: %v", err)
+		}
+	})
+
+	t.Run("RestampReplacesGroupsOfStaleDocumentsOnly", func(t *testing.T) {
+		f := setup(t, open)
+		f.collection(t, f.a, "docs")
+		f.collection(t, f.b, "docs")
+		stale := write(ref, "h1", chunk("c1", 0, "x"))
+		stale.ACLRuleID, stale.ACLConfigHash = "rule-1", "old"
+		fresh := write(rag.DocRef{Collection: "docs", Path: "f.md"}, "h2", chunk("c2", 0, "y"))
+		fresh.ACLRuleID, fresh.ACLConfigHash = "rule-1", "new"
+		for _, w := range []store.DocumentWrite{stale, fresh} {
+			if _, err := f.s.PutDocument(ctx, f.a, w); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := f.s.PutDocument(ctx, f.b, stale); err != nil {
+			t.Fatal(err)
+		}
+		if ok, err := f.s.StaleACL(ctx, f.a, "new"); err != nil || !ok {
+			t.Fatalf("StaleACL = %v, %v", ok, err)
+		}
+		var seen []string
+		n, err := f.s.RestampACL(ctx, f.a, "new", func(r rag.DocRef) store.ACLStamp {
+			seen = append(seen, r.Path)
+			return store.ACLStamp{RuleID: "rule-2", Read: []string{"newr"}, Write: []string{"neww"}}
+		})
+		if err != nil || n != 1 || len(seen) != 1 || seen[0] != "a.md" {
+			t.Fatalf("restamped %d (%v), %v", n, seen, err)
+		}
+		if _, err := f.s.GetDocument(ctx, reader("default", "r1"), ref); !errors.Is(err, store.ErrNotFound) {
+			t.Errorf("old reader after restamp: %v", err)
+		}
+		got, err := f.s.GetDocument(ctx, reader("default", "newr"), ref)
+		if err != nil || !slices.Equal(got.WriteGroups, []string{"neww"}) || got.Version != 1 {
+			t.Errorf("new reader = %+v, %v", got, err)
+		}
+		if ok, _ := f.s.StaleACL(ctx, f.a, "new"); ok {
+			t.Error("still stale after restamp")
+		}
+		if ok, _ := f.s.StaleACL(ctx, f.b, "new"); !ok {
+			t.Error("other tenant's stamps were touched")
 		}
 	})
 }

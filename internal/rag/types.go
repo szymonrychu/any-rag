@@ -1,6 +1,12 @@
 package rag
 
-import "time"
+import (
+	"errors"
+	"time"
+)
+
+// ErrForbidden means the principal lacks a write group for the target.
+var ErrForbidden = errors.New("forbidden")
 
 // Named identifiers keep the many string and integer ids from being mixed up.
 type (

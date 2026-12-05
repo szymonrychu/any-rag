@@ -20,9 +20,101 @@ const (
 	statusPending      = "pending"
 )
 
-// Read paths below (GetDocument, GetChunk, ListChunks, Changes) filter by
-// tenant only. Read-group ACL filtering is deferred to M13 (access rules),
-// which adds the document_groups read join in SQL for both stores.
+// readACL is the read-group join on documents aliased d; its two placeholders
+// take aclArgs. Admins bypass.
+const readACL = `(? OR EXISTS (SELECT 1 FROM document_groups g WHERE g.tenant_id = d.tenant_id AND g.document_id = d.id
+	AND g.mode = 'read' AND g.group_name IN (SELECT value FROM json_each(?))))`
+
+func aclArgs(p rag.Principal) []any { return []any{p.Admin, store.GroupsJSON(p)} }
+
+// checkWrite requires a stamped write group on an existing document.
+func checkWrite(ctx context.Context, q queryer, p rag.Principal, id rag.DocumentID) error {
+	if p.Admin {
+		return nil
+	}
+	var w, r bool
+	err := q.QueryRowContext(ctx, `SELECT
+		EXISTS (SELECT 1 FROM document_groups WHERE tenant_id = ?1 AND document_id = ?2 AND mode = 'write' AND group_name IN (SELECT value FROM json_each(?3))),
+		EXISTS (SELECT 1 FROM document_groups WHERE tenant_id = ?1 AND document_id = ?2 AND mode = 'read' AND group_name IN (SELECT value FROM json_each(?3)))`,
+		p.TenantID, id, store.GroupsJSON(p)).Scan(&w, &r)
+	switch {
+	case err != nil:
+		return err
+	case w:
+		return nil
+	case r:
+		return fmt.Errorf("document %s: %w", id, store.ErrForbidden)
+	}
+	return fmt.Errorf("document %s: %w", id, store.ErrNotFound)
+}
+
+func insertGroups(ctx context.Context, tx *sql.Tx, p rag.Principal, id rag.DocumentID, read, write []string) error {
+	if _, err := tx.ExecContext(ctx, "DELETE FROM document_groups WHERE tenant_id = ? AND document_id = ?", p.TenantID, id); err != nil {
+		return err
+	}
+	for _, set := range []struct {
+		mode   string
+		groups []string
+	}{{modeRead, read}, {modeWrite, write}} {
+		for _, g := range set.groups {
+			if _, err := tx.ExecContext(ctx,
+				"INSERT INTO document_groups (tenant_id, document_id, group_name, mode) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING",
+				p.TenantID, id, g, set.mode); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// StaleACL reports whether a document carries a rules hash other than hash.
+func (s *Store) StaleACL(ctx context.Context, p rag.Principal, hash string) (bool, error) {
+	var stale bool
+	err := s.ro.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM documents WHERE tenant_id = ? AND acl_config_hash <> ?)", p.TenantID, hash).Scan(&stale)
+	return stale, err
+}
+
+// RestampACL rewrites the groups of stale documents in one transaction.
+func (s *Store) RestampACL(ctx context.Context, p rag.Principal, hash string, stamp func(rag.DocRef) store.ACLStamp) (int, error) {
+	var n int
+	err := s.tx(ctx, func(tx *sql.Tx) error {
+		type stale struct {
+			id  rag.DocumentID
+			ref rag.DocRef
+		}
+		rows, err := tx.QueryContext(ctx, `SELECT d.id, c.name, d.path FROM documents d
+			JOIN collections c ON c.tenant_id = d.tenant_id AND c.id = d.collection_id
+			WHERE d.tenant_id = ? AND d.acl_config_hash <> ? ORDER BY d.id`, p.TenantID, hash)
+		if err != nil {
+			return err
+		}
+		var docs []stale
+		for rows.Next() {
+			var d stale
+			if err := rows.Scan(&d.id, &d.ref.Collection, &d.ref.Path); err != nil {
+				_ = rows.Close()
+				return err
+			}
+			docs = append(docs, d)
+		}
+		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+			return err
+		}
+		for _, d := range docs {
+			st := stamp(d.ref)
+			if err := insertGroups(ctx, tx, p, d.id, st.Read, st.Write); err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, "UPDATE documents SET acl_rule_id = ?, acl_config_hash = ? WHERE tenant_id = ? AND id = ?",
+				st.RuleID, hash, p.TenantID, d.id); err != nil {
+				return err
+			}
+		}
+		n = len(docs)
+		return nil
+	})
+	return n, err
+}
 
 func now() string { return time.Now().UTC().Format(timeLayout) }
 
@@ -51,40 +143,31 @@ func (s *Store) PutDocument(ctx context.Context, p rag.Principal, w store.Docume
 			}
 			id, version = rag.DocumentID(u.String()), 1
 			_, err = tx.ExecContext(ctx, `INSERT INTO documents
-				(id, tenant_id, collection_id, path, content_hash, parent_hash, version, origin_instance_id, size_bytes, front_matter, updated_at)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-				id, p.TenantID, col, w.Ref.Path, w.ContentHash, w.ParentHash, version, w.OriginInstanceID, w.SizeBytes, string(fm), now())
+				(id, tenant_id, collection_id, path, content_hash, parent_hash, version, origin_instance_id, size_bytes, front_matter, acl_rule_id, acl_config_hash, updated_at)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				id, p.TenantID, col, w.Ref.Path, w.ContentHash, w.ParentHash, version, w.OriginInstanceID, w.SizeBytes, string(fm), w.ACLRuleID, w.ACLConfigHash, now())
 			if err != nil {
 				return err
 			}
 		case err != nil:
 			return err
 		default:
+			if err := checkWrite(ctx, tx, p, id); err != nil {
+				return err
+			}
 			version++
 			if _, err := tx.ExecContext(ctx, `UPDATE documents SET content_hash = ?, parent_hash = ?, version = ?,
-				origin_instance_id = ?, size_bytes = ?, front_matter = ?, status = ?, deleted_at = NULL, updated_at = ?
+				origin_instance_id = ?, size_bytes = ?, front_matter = ?, acl_rule_id = ?, acl_config_hash = ?, status = ?, deleted_at = NULL, updated_at = ?
 				WHERE tenant_id = ? AND id = ?`,
-				w.ContentHash, w.ParentHash, version, w.OriginInstanceID, w.SizeBytes, string(fm), statusPending, now(), p.TenantID, id); err != nil {
+				w.ContentHash, w.ParentHash, version, w.OriginInstanceID, w.SizeBytes, string(fm), w.ACLRuleID, w.ACLConfigHash, statusPending, now(), p.TenantID, id); err != nil {
 				return err
 			}
 		}
 		if err := dropChunks(ctx, tx, p, id); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, "DELETE FROM document_groups WHERE tenant_id = ? AND document_id = ?", p.TenantID, id); err != nil {
+		if err := insertGroups(ctx, tx, p, id, w.ReadGroups, w.WriteGroups); err != nil {
 			return err
-		}
-		for _, set := range []struct {
-			mode   string
-			groups []string
-		}{{modeRead, w.ReadGroups}, {modeWrite, w.WriteGroups}} {
-			for _, g := range set.groups {
-				if _, err := tx.ExecContext(ctx,
-					"INSERT INTO document_groups (tenant_id, document_id, group_name, mode) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING",
-					p.TenantID, id, g, set.mode); err != nil {
-					return err
-				}
-			}
 		}
 		for _, c := range w.Chunks {
 			if _, err := tx.ExecContext(ctx, `INSERT INTO chunks
@@ -98,7 +181,9 @@ func (s *Store) PutDocument(ctx context.Context, p rag.Principal, w store.Docume
 		if err := addChange(ctx, tx, changeRow{tenant: p.TenantID, collection: col, document: id, version: version, op: rag.ChangeUpsert}); err != nil {
 			return err
 		}
-		doc, err = getDocument(ctx, tx, p, w.Ref)
+		admin := p
+		admin.Admin = true // the writer sees what it just wrote
+		doc, err = getDocument(ctx, tx, admin, w.Ref)
 		return err
 	})
 	return doc, err
@@ -153,7 +238,7 @@ func getDocument(ctx context.Context, q queryer, p rag.Principal, ref rag.DocRef
 	err := q.QueryRowContext(ctx, `SELECT d.id, d.content_hash, d.parent_hash, d.version, d.origin_instance_id,
 		d.size_bytes, d.front_matter, d.status, d.deleted_at IS NOT NULL, d.updated_at
 		FROM documents d JOIN collections c ON c.tenant_id = d.tenant_id AND c.id = d.collection_id
-		WHERE d.tenant_id = ? AND c.name = ? AND d.path = ?`, p.TenantID, ref.Collection, ref.Path).
+		WHERE d.tenant_id = ? AND c.name = ? AND d.path = ? AND `+readACL, append([]any{p.TenantID, ref.Collection, ref.Path}, aclArgs(p)...)...).
 		Scan(&d.ID, &d.ContentHash, &d.ParentHash, &d.Version, &d.OriginInstanceID, &d.SizeBytes, &fm, &d.Status, &d.Deleted, &updated)
 	if errors.Is(err, sql.ErrNoRows) {
 		return rag.Document{}, fmt.Errorf("document %s/%s: %w", ref.Collection, ref.Path, store.ErrNotFound)
@@ -207,6 +292,9 @@ func (s *Store) DeleteDocument(ctx context.Context, p rag.Principal, ref rag.Doc
 		if found.deleted {
 			return fmt.Errorf("document %s/%s: %w", ref.Collection, ref.Path, store.ErrNotFound)
 		}
+		if err := checkWrite(ctx, tx, p, found.id); err != nil {
+			return err
+		}
 		id, version := found.id, found.version+1
 		at := now()
 		if _, err := tx.ExecContext(ctx, "UPDATE documents SET version = ?, deleted_at = ?, updated_at = ? WHERE tenant_id = ? AND id = ?",
@@ -231,7 +319,9 @@ func scanChunk(sc scanner) (rag.Chunk, error) {
 
 // GetChunk returns one chunk of the principal's tenant.
 func (s *Store) GetChunk(ctx context.Context, p rag.Principal, id rag.ChunkID) (rag.Chunk, error) {
-	c, err := scanChunk(s.ro.QueryRowContext(ctx, "SELECT "+chunkColumns+" FROM chunks WHERE tenant_id = ? AND id = ?", p.TenantID, id))
+	c, err := scanChunk(s.ro.QueryRowContext(ctx, "SELECT "+chunkColumns+` FROM chunks WHERE tenant_id = ? AND id = ?
+		AND EXISTS (SELECT 1 FROM documents d WHERE d.tenant_id = chunks.tenant_id AND d.id = chunks.document_id AND `+readACL+")",
+		append([]any{p.TenantID, id}, aclArgs(p)...)...))
 	if errors.Is(err, sql.ErrNoRows) {
 		return rag.Chunk{}, fmt.Errorf("chunk %s: %w", id, store.ErrNotFound)
 	}
@@ -242,7 +332,8 @@ func (s *Store) GetChunk(ctx context.Context, p rag.Principal, id rag.ChunkID) (
 func (s *Store) ListChunks(ctx context.Context, p rag.Principal, ref rag.DocRef) ([]rag.Chunk, error) {
 	rows, err := s.ro.QueryContext(ctx, "SELECT "+chunkColumns+` FROM chunks WHERE tenant_id = ? AND document_id =
 		(SELECT d.id FROM documents d JOIN collections c ON c.tenant_id = d.tenant_id AND c.id = d.collection_id
-		 WHERE d.tenant_id = chunks.tenant_id AND c.name = ? AND d.path = ?) ORDER BY ordinal`, p.TenantID, ref.Collection, ref.Path)
+		 WHERE d.tenant_id = chunks.tenant_id AND c.name = ? AND d.path = ? AND `+readACL+`) ORDER BY ordinal`,
+		append([]any{p.TenantID, ref.Collection, ref.Path}, aclArgs(p)...)...)
 	if err != nil {
 		return nil, err
 	}
@@ -268,7 +359,9 @@ func (s *Store) Changes(ctx context.Context, p rag.Principal, collection string,
 		return nil, err
 	}
 	rows, err := s.ro.QueryContext(ctx, `SELECT seq, document_id, version, op, at FROM changes
-		WHERE tenant_id = ? AND collection_id = ? AND seq > ? ORDER BY seq LIMIT ?`, p.TenantID, col, after, limit)
+		WHERE tenant_id = ? AND collection_id = ? AND seq > ?
+		AND EXISTS (SELECT 1 FROM documents d WHERE d.tenant_id = changes.tenant_id AND d.id = changes.document_id AND `+readACL+`)
+		ORDER BY seq LIMIT ?`, append(append([]any{p.TenantID, col, after}, aclArgs(p)...), limit)...)
 	if err != nil {
 		return nil, err
 	}
