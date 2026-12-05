@@ -95,7 +95,7 @@ func (s *Store) PutDocument(ctx context.Context, p rag.Principal, w store.Docume
 				return err
 			}
 		}
-		if err := addChange(ctx, tx, changeRow{p.TenantID, col, id, version, rag.ChangeUpsert}); err != nil {
+		if err := addChange(ctx, tx, changeRow{tenant: p.TenantID, collection: col, document: id, version: version, op: rag.ChangeUpsert}); err != nil {
 			return err
 		}
 		doc, err = getDocument(ctx, tx, p, w.Ref)
@@ -216,7 +216,7 @@ func (s *Store) DeleteDocument(ctx context.Context, p rag.Principal, ref rag.Doc
 		if err := dropChunks(ctx, tx, p, id); err != nil {
 			return err
 		}
-		return addChange(ctx, tx, changeRow{p.TenantID, col, id, version, rag.ChangeDelete})
+		return addChange(ctx, tx, changeRow{tenant: p.TenantID, collection: col, document: id, version: version, op: rag.ChangeDelete})
 	})
 }
 

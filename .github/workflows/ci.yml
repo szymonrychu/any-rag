@@ -80,6 +80,8 @@ jobs:
       - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
       - name: Apply migrations from empty
         run: go test -count=1 -v ./internal/migrations/...
+      - name: Store conformance on Postgres
+        run: go test -count=1 -v ./internal/store/postgres/...
 
   build:
     runs-on: ubuntu-latest
