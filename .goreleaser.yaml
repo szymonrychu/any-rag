@@ -45,7 +45,7 @@ dockers_v2:
     images:
       - ghcr.io/szymonrychu/any-rag
       # Empty (and dropped) when the Docker Hub namespace is not provided.
-      - '{{ if .Env.DOCKERHUB_NAMESPACE }}docker.io/{{ .Env.DOCKERHUB_NAMESPACE }}/any-rag{{ end }}'
+      - '{{ with index .Env "DOCKERHUB_NAMESPACE" }}docker.io/{{ . }}/any-rag{{ end }}'
     tags:
       - "{{ .Version }}"
       - "{{ .Major }}.{{ .Minor }}"
