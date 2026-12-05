@@ -2,11 +2,27 @@ package rag
 
 import "time"
 
+// Named identifiers keep the many string and integer ids from being mixed up.
+type (
+	// TenantID identifies a tenant; the only source of it is Principal.TenantID.
+	TenantID string
+	// CollectionID identifies a collection.
+	CollectionID string
+	// DocumentID identifies a document.
+	DocumentID string
+	// InstanceID identifies one database, the origin of its document versions.
+	InstanceID string
+	// SpaceID identifies a registered embedding space.
+	SpaceID int64
+	// Lang is a chunk's detected or declared language tag.
+	Lang string
+)
+
 // Principal is the authenticated caller; the tenant comes from it. Whoami
 // reports it as is.
 type Principal struct {
 	Subject  string   `json:"subject"`
-	TenantID string   `json:"tenant_id"`
+	TenantID TenantID `json:"tenant_id"`
 	Groups   []string `json:"groups"`
 	Admin    bool     `json:"admin"`
 }
@@ -20,11 +36,11 @@ type CollectionSpec struct {
 
 // Collection is a named set of documents bound to one embedding space.
 type Collection struct {
-	ID          string    `json:"id"`
-	Name        string    `json:"name"`
-	SpaceID     int64     `json:"space_id"`
-	FTSLanguage string    `json:"fts_language"`
-	CreatedAt   time.Time `json:"created_at"`
+	ID          CollectionID `json:"id"`
+	Name        string       `json:"name"`
+	SpaceID     SpaceID      `json:"space_id"`
+	FTSLanguage string       `json:"fts_language"`
+	CreatedAt   time.Time    `json:"created_at"`
 }
 
 // DocRef addresses a document by collection and path.
@@ -45,13 +61,13 @@ const (
 
 // Document is one markdown file version.
 type Document struct {
-	ID               string         `json:"id"`
+	ID               DocumentID     `json:"id"`
 	Collection       string         `json:"collection"`
 	Path             string         `json:"path"`
 	ContentHash      string         `json:"content_hash"`
 	ParentHash       string         `json:"parent_hash,omitempty"`
 	Version          int64          `json:"version"`
-	OriginInstanceID string         `json:"origin_instance_id"`
+	OriginInstanceID InstanceID     `json:"origin_instance_id"`
 	SizeBytes        int64          `json:"size_bytes"`
 	FrontMatter      map[string]any `json:"front_matter,omitempty"`
 	ReadGroups       []string       `json:"read_groups,omitempty"`
@@ -78,18 +94,37 @@ const (
 
 // Chunk is one paragraph-level unit of a document.
 type Chunk struct {
-	ID          ChunkID   `json:"id"`
-	DocumentID  string    `json:"document_id"`
-	Ordinal     int       `json:"ordinal"`
-	Kind        ChunkKind `json:"kind"`
-	ChunkHash   string    `json:"chunk_hash"`
-	HeadingPath string    `json:"heading_path"`
-	Text        string    `json:"text"`
-	StartLine   int       `json:"start_line"`
-	EndLine     int       `json:"end_line"`
-	StartByte   int       `json:"start_byte"`
-	EndByte     int       `json:"end_byte"`
-	Lang        string    `json:"lang,omitempty"`
+	ID          ChunkID    `json:"id"`
+	DocumentID  DocumentID `json:"document_id"`
+	Ordinal     int        `json:"ordinal"`
+	Kind        ChunkKind  `json:"kind"`
+	ChunkHash   string     `json:"chunk_hash"`
+	HeadingPath string     `json:"heading_path"`
+	Text        string     `json:"text"`
+	StartLine   int        `json:"start_line"`
+	EndLine     int        `json:"end_line"`
+	StartByte   int        `json:"start_byte"`
+	EndByte     int        `json:"end_byte"`
+	Lang        Lang       `json:"lang,omitempty"`
+}
+
+// ChangeOp is what a change-feed entry did to its document.
+type ChangeOp string
+
+// Change operations.
+const (
+	ChangeUpsert ChangeOp = "upsert"
+	ChangeDelete ChangeOp = "delete"
+)
+
+// Change is one entry of a collection's change feed, ordered by Seq.
+type Change struct {
+	Seq        int64      `json:"seq"`
+	Collection string     `json:"collection"`
+	DocumentID DocumentID `json:"document_id"`
+	Version    int64      `json:"version"`
+	Op         ChangeOp   `json:"op"`
+	At         time.Time  `json:"at"`
 }
 
 // IngestRequest carries markdown files into a collection.

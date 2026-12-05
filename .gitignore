@@ -3,3 +3,7 @@
 /any-rag.exe
 *.test
 *.migrate-lock
+file:*
+*.db
+*.db-wal
+*.db-shm
