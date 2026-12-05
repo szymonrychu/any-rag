@@ -3,11 +3,13 @@ package config
 import (
 	"errors"
 	"fmt"
-	"log/slog"
+	"math"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/go-viper/mapstructure/v2"
@@ -31,9 +33,6 @@ type Options struct {
 	Path string
 	// Flags holds the command-line overrides keyed by flag name, see FlagKeys.
 	Flags map[string]string
-	// NewLogger builds the logger for warnings (ignored ENV names) from the
-	// effective log settings; nil drops the warnings.
-	NewLogger func(Log) *slog.Logger
 }
 
 // FlagKeys maps override flag names to config key paths.
@@ -43,19 +42,21 @@ var FlagKeys = map[string]string{
 	"database-url": "database.url",
 }
 
-// Load merges defaults, YAML file, ENV and flags (later wins), decodes strictly and validates.
-func Load(opts Options) (*Config, error) {
+// Load merges defaults, YAML file, ENV and flags (later wins), decodes strictly and
+// validates. It also returns the sorted names of ANY_RAG_* ENV variables that were
+// ignored because they are not config keys (never their values); the caller reports them.
+func Load(opts Options) (*Config, []string, error) {
 	k := koanf.New(".")
 	if err := k.Load(structs.Provider(Default(), "koanf"), nil); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	sources, err := loadFile(k, opts.Path)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	env, ignored := envOverrides(os.Environ(), sources)
 	if err := k.Load(confmap.Provider(env, "."), nil); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	flags := map[string]any{}
 	for name, v := range opts.Flags {
@@ -64,36 +65,30 @@ func Load(opts Options) (*Config, error) {
 		}
 	}
 	if err := k.Load(confmap.Provider(flags, "."), nil); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	var cfg Config
 	err = k.UnmarshalWithConf("", &cfg, koanf.UnmarshalConf{
 		Tag: "koanf",
 		DecoderConfig: &mapstructure.DecoderConfig{
-			Result:           &cfg,
-			TagName:          "koanf",
-			ErrorUnused:      true,
-			WeaklyTypedInput: true,
+			Result:      &cfg,
+			TagName:     "koanf",
+			ErrorUnused: true,
 			DecodeHook: mapstructure.ComposeDecodeHookFunc(
 				mapstructure.StringToTimeDurationHookFunc(),
 				mapstructure.StringToSliceHookFunc(","),
+				strictScalars,
 			),
 		},
 	})
 	if err != nil {
-		return nil, fmt.Errorf("decode config: %w", fullKeyPaths(err))
-	}
-	if opts.NewLogger != nil && len(ignored) > 0 {
-		logger := opts.NewLogger(cfg.Log)
-		for _, name := range ignored {
-			logger.Warn("ignoring ENV variable: config keys need a __ nesting separator, e.g. ANY_RAG_LOG__LEVEL", "name", name)
-		}
+		return nil, nil, fmt.Errorf("decode config: %w", fullKeyPaths(err))
 	}
 	if err := cfg.Validate(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return &cfg, nil
+	return &cfg, ignored, nil
 }
 
 // loadFile merges the config file and returns the variable names its ${VAR} references use.
@@ -167,12 +162,45 @@ func envOverrides(environ []string, sources map[string]bool) (map[string]any, []
 	return out, ignored
 }
 
+// strictScalars lets ENV strings decode into ints and bools, and rejects numbers
+// with a fractional part for int fields; nothing else is coerced.
+func strictScalars(_, to reflect.Type, data any) (any, error) {
+	switch to.Kind() {
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		switch v := data.(type) {
+		case string:
+			n, err := strconv.ParseInt(v, 10, 64)
+			if err != nil {
+				return nil, fmt.Errorf("%q is not an integer", v)
+			}
+			return n, nil
+		case float32, float64:
+			f := reflect.ValueOf(v).Float()
+			if f != math.Trunc(f) {
+				return nil, fmt.Errorf("%v is not an integer", v)
+			}
+		}
+	case reflect.Bool:
+		if v, ok := data.(string); ok {
+			b, err := strconv.ParseBool(v)
+			if err != nil {
+				return nil, fmt.Errorf("%q is not a boolean", v)
+			}
+			return b, nil
+		}
+	}
+	return data, nil
+}
+
+// varOpen is the length of the "${" that opens a variable reference.
+const varOpen = len("${")
+
 var varRe = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}`)
 
 // expand replaces ${VAR} and ${VAR:-default}; the default applies when VAR is unset or empty.
 func expand(s string) string {
 	return varRe.ReplaceAllStringFunc(s, func(m string) string {
-		name, def, _ := strings.Cut(m[2:len(m)-1], ":-")
+		name, def, _ := strings.Cut(m[varOpen:len(m)-1], ":-")
 		if v := os.Getenv(name); v != "" {
 			return v
 		}
@@ -198,6 +226,9 @@ func expandAll(v any) any {
 	return v
 }
 
+// mapKeyRe matches mapstructure's "[name]" map-key notation; "[0]" list indexes stay (names start with a non-digit).
+var mapKeyRe = regexp.MustCompile(`\[(\D[^\]]*)\]`)
+
 var invalidKeysRe = regexp.MustCompile(`'([^']*)' has invalid keys: ([^\n]+)`)
 
 // fullKeyPaths rewrites mapstructure's "'queue' has invalid keys: wrokers" to name
@@ -210,7 +241,7 @@ func fullKeyPaths(err error) error {
 	var paths []string
 	for _, m := range invalidKeysRe.FindAllStringSubmatch(msg, -1) {
 		for _, key := range strings.Split(m[2], ", ") {
-			paths = append(paths, strings.TrimPrefix(m[1]+"."+key, "."))
+			paths = append(paths, strings.TrimPrefix(mapKeyRe.ReplaceAllString(m[1], ".$1")+"."+key, "."))
 		}
 	}
 	return fmt.Errorf("unknown config key(s): %s", strings.Join(paths, ", "))

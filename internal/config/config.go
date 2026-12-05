@@ -207,20 +207,17 @@ func maskValues(m map[string]any) map[string]any {
 	return out
 }
 
-// secretWords is the one list of key-name fragments whose values must never be shown.
-const secretWords = `password|secret|token|api_?key|key|sig|auth`
-
-// secretKeyRe matches URL query keys whose values must never be shown.
-var secretKeyRe = regexp.MustCompile(`(?i)` + secretWords)
-
-// dsnSecretRe matches secret-like key=value pairs of a libpq keyword DSN.
-var dsnSecretRe = regexp.MustCompile(`(?i)(\b[\w.-]*(?:` + secretWords + `)[\w.-]*\s*=\s*)('(?:[^'\\]|\\.)*'|\S+)`)
+// dsnSecretRe matches the secret-valued keys of a libpq keyword DSN; the list is
+// libpq's fixed vocabulary (password, passfile, sslpassword, sslkey).
+var dsnSecretRe = regexp.MustCompile(`(?i)((?:^|\s)(?:password|passfile|sslpassword|sslkey)\s*=\s*)('(?:[^'\\]|\\.)*'|\S+)`)
 
 // queryTokenRe splits a query into pairs and their "&" or ";" separators.
 var queryTokenRe = regexp.MustCompile(`[^&;]+|[&;]`)
 
-// redactURL masks the userinfo password and password-like query values of a URL,
-// and password-like values of a keyword DSN. An unparseable value is fully masked.
+// redactURL masks structurally, not by key name: the whole userinfo, every query
+// value (keys kept) and the fragment. The path is kept, so secrets must not be
+// embedded in paths. A keyword DSN has its libpq secret keys masked. An
+// unparseable value is fully masked.
 func redactURL(raw string) string {
 	if !strings.Contains(raw, "://") && strings.Contains(raw, "=") {
 		return dsnSecretRe.ReplaceAllString(raw, "${1}"+redacted)
@@ -229,34 +226,27 @@ func redactURL(raw string) string {
 	if err != nil {
 		return redacted
 	}
-	userinfo := ""
-	if u.User != nil {
-		if _, has := u.User.Password(); has {
-			userinfo = url.User(u.User.Username()).String() + ":" + redacted + "@"
-		} else {
-			userinfo = redacted + "@"
-		}
-	}
+	hasUser := u.User != nil
+	hasFragment := strings.Contains(raw, "#")
+	u.User = nil
+	u.Fragment, u.RawFragment = "", ""
 	u.RawQuery = queryTokenRe.ReplaceAllStringFunc(u.RawQuery, func(p string) string {
-		rawKey, _, hasVal := strings.Cut(p, "=")
-		key := rawKey
-		if k, err := url.QueryUnescape(rawKey); err == nil {
-			key = k
-		}
-		if hasVal && secretKeyRe.MatchString(key) {
+		if rawKey, _, hasVal := strings.Cut(p, "="); hasVal {
 			return rawKey + "=" + redacted
 		}
 		return p
 	})
-	u.User = nil
 	out := u.String()
-	if userinfo != "" {
+	if hasUser {
 		scheme := u.Scheme + "://"
 		if strings.HasPrefix(out, scheme) {
-			out = scheme + userinfo + out[len(scheme):]
+			out = scheme + redacted + "@" + out[len(scheme):]
 		} else {
-			out = userinfo + out
+			out = redacted + "@" + out
 		}
+	}
+	if hasFragment {
+		out += "#" + redacted
 	}
 	return out
 }

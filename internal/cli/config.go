@@ -2,7 +2,6 @@ package cli
 
 import (
 	"fmt"
-	"log/slog"
 
 	"github.com/spf13/cobra"
 
@@ -27,15 +26,13 @@ func loadConfig(cmd *cobra.Command) (*config.Config, error) {
 			flags[name] = f.Value.String()
 		}
 	}
-	cfg, err := config.Load(config.Options{
-		Path:  path,
-		Flags: flags,
-		NewLogger: func(l config.Log) *slog.Logger {
-			return NewLogger(cmd.ErrOrStderr(), l.Level, l.Format)
-		},
-	})
+	cfg, ignored, err := config.Load(config.Options{Path: path, Flags: flags})
 	if err != nil {
 		return nil, &ConfigError{Err: err}
+	}
+	logger := NewLogger(cmd.ErrOrStderr(), cfg.Log.Level, cfg.Log.Format)
+	for _, name := range ignored {
+		logger.Warn("ignoring ENV variable: config keys need a __ nesting separator, e.g. ANY_RAG_LOG__LEVEL", "name", name)
 	}
 	return cfg, nil
 }

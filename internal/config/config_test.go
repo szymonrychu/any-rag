@@ -1,10 +1,9 @@
 package config_test
 
 import (
-	"bytes"
-	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -25,7 +24,7 @@ func TestLoadPrecedenceDefaultsYAMLEnvFlags(t *testing.T) {
 	t.Setenv("ANY_RAG_LOG__LEVEL", "error")
 	flags := map[string]string{"log-format": "text"}
 
-	cfg, err := config.Load(config.Options{Path: path, Flags: flags})
+	cfg, _, err := config.Load(config.Options{Path: path, Flags: flags})
 	if err != nil {
 		t.Fatalf("load: %v", err)
 	}
@@ -49,7 +48,7 @@ func TestLoadEnvConfigPathAndTypedValues(t *testing.T) {
 	t.Setenv("ANY_RAG_QUEUE__LEASE", "90s")
 	t.Setenv("ANY_RAG_SERVER__ROLES", "api,mcp")
 
-	cfg, err := config.Load(config.Options{})
+	cfg, _, err := config.Load(config.Options{})
 	if err != nil {
 		t.Fatalf("load: %v", err)
 	}
@@ -77,7 +76,7 @@ embedders:
 ui:
   session_key: "${RAG_TEST_EMPTY:-fallback}"
 `)
-	cfg, err := config.Load(config.Options{Path: path})
+	cfg, _, err := config.Load(config.Options{Path: path})
 	if err != nil {
 		t.Fatalf("load: %v", err)
 	}
@@ -93,16 +92,8 @@ ui:
 	}
 }
 
-func TestLoadRejectsUnknownKeyWithPath(t *testing.T) {
-	path := writeYAML(t, "queue:\n  wrokers: 3\n")
-	_, err := config.Load(config.Options{Path: path})
-	if err == nil || !strings.Contains(err.Error(), "wrokers") {
-		t.Fatalf("want unknown key error naming wrokers, got %v", err)
-	}
-}
-
 func TestLoadRejectsMissingExplicitFile(t *testing.T) {
-	if _, err := config.Load(config.Options{Path: filepath.Join(t.TempDir(), "nope.yaml")}); err == nil {
+	if _, _, err := config.Load(config.Options{Path: filepath.Join(t.TempDir(), "nope.yaml")}); err == nil {
 		t.Fatal("want error for missing explicit config file")
 	}
 }
@@ -117,7 +108,7 @@ collections:
   - name: docs
     embedder: ghost
 `)
-	_, err := config.Load(config.Options{Path: path})
+	_, _, err := config.Load(config.Options{Path: path})
 	if err == nil {
 		t.Fatal("want validation error")
 	}
@@ -141,7 +132,7 @@ func TestRedactedHidesSecrets(t *testing.T) {
 			t.Errorf("redacted output leaks %q", leaked)
 		}
 	}
-	if !strings.Contains(out.String(), "user") || !strings.Contains(out.String(), "db.example.com") {
+	if !strings.Contains(out.String(), "db.example.com") {
 		t.Errorf("redaction should keep non-secret URL parts: %s", out.String())
 	}
 	if cfg.UI.SessionKey != "session-secret" {
@@ -149,25 +140,19 @@ func TestRedactedHidesSecrets(t *testing.T) {
 	}
 }
 
-func TestLoadWarnsOnIgnoredEnvNamesWithoutValue(t *testing.T) {
+func TestLoadReturnsIgnoredEnvNamesWithoutValues(t *testing.T) {
 	path := writeYAML(t, "embedders:\n  e:\n    kind: openai\n    model: m\n    api_key: ${ANY_RAG_KEY_SRC}\n")
 	t.Setenv("ANY_RAG_LOG_LEVEL", "topsecretvalue")
+	t.Setenv("ANY_RAG_A_TYPO", "x")
 	t.Setenv("ANY_RAG_UI_SESSION_KEY", "also-secret")
 	t.Setenv("ANY_RAG_KEY_SRC", "src-secret")
-	var buf bytes.Buffer
-	newLogger := func(config.Log) *slog.Logger { return slog.New(slog.NewTextHandler(&buf, nil)) }
 
-	if _, err := config.Load(config.Options{Path: path, NewLogger: newLogger}); err != nil {
+	_, ignored, err := config.Load(config.Options{Path: path})
+	if err != nil {
 		t.Fatalf("load: %v", err)
 	}
-	out := buf.String()
-	if !strings.Contains(out, "ANY_RAG_LOG_LEVEL") {
-		t.Errorf("want warning naming ANY_RAG_LOG_LEVEL, got %q", out)
-	}
-	for _, bad := range []string{"topsecretvalue", "also-secret", "src-secret", "ANY_RAG_UI_SESSION_KEY", "ANY_RAG_KEY_SRC"} {
-		if strings.Contains(out, bad) {
-			t.Errorf("warning output contains %q: %q", bad, out)
-		}
+	if want := []string{"ANY_RAG_A_TYPO", "ANY_RAG_LOG_LEVEL"}; !slices.Equal(ignored, want) {
+		t.Errorf("ignored = %v, want %v", ignored, want)
 	}
 }
 
@@ -181,7 +166,7 @@ collections:
   - name: Docs
     embedder: Big
 `)
-	_, err := config.Load(config.Options{Path: path})
+	_, _, err := config.Load(config.Options{Path: path})
 	if err == nil {
 		t.Fatal("want validation error")
 	}
@@ -207,7 +192,7 @@ func TestRedactedMasksExtraBodyAndURLPasswords(t *testing.T) {
 			t.Errorf("redacted output leaks %q: %s", leaked, out)
 		}
 	}
-	for _, want := range []string{"postgres://u:***@h.example.com/db", "token", "nested"} {
+	for _, want := range []string{"postgres://***@h.example.com/db", "token", "nested"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("redacted output missing %q: %s", want, out)
 		}
@@ -220,26 +205,30 @@ func TestRedactedMasksExtraBodyAndURLPasswords(t *testing.T) {
 func TestRedactURLMasksSecrets(t *testing.T) {
 	cases := []struct{ name, in, want string }{
 		{"unparseable", "postgres://u:p@%zz/db", "***"},
-		{"query password", "postgres://h.example.com/db?sslmode=require&sslpassword=hunter2", "postgres://h.example.com/db?sslmode=require&sslpassword=***"},
-		{"query token mixed case", "https://h.example.com/x?ApiToken=abc&a=b", "https://h.example.com/x?ApiToken=***&a=b"},
-		{"userinfo and query", "postgres://u:pw@h.example.com/db?client_secret=s", "postgres://u:***@h.example.com/db?client_secret=***"},
+		{"userinfo with password", "postgres://u:pw@h.example.com/db", "postgres://***@h.example.com/db"},
+		{"username only userinfo", "https://TOKEN@h.example.com/x", "https://***@h.example.com/x"},
+		{"every query value", "postgres://h.example.com/db?sslmode=require&anything=hunter2", "postgres://h.example.com/db?sslmode=***&anything=***"},
+		{"userinfo and query", "postgres://u:pw@h.example.com/db?x=s", "postgres://***@h.example.com/db?x=***"},
+		{"key without value kept", "https://h.example.com/x?flag&a=b", "https://h.example.com/x?flag&a=***"},
+		{"semicolon separator", "https://h.example.com/x?a=b;c=d", "https://h.example.com/x?a=***;c=***"},
+		{"escaped key kept", "https://h.example.com/x?pass%77ord=zz", "https://h.example.com/x?pass%77ord=***"},
+		{"fragment dropped", "https://h.example.com/x#tok3n", "https://h.example.com/x#***"},
+		{"path kept", "https://h.example.com/some/path", "https://h.example.com/some/path"},
+		{"plain url", "https://h.example.com/db", "https://h.example.com/db"},
 		{"keyword dsn", "host=h.example.com user=u password=hunter2 dbname=d", "host=h.example.com user=u password=*** dbname=d"},
 		{"keyword dsn quoted", "host=h password='a b' sslpassword=x", "host=h password=*** sslpassword=***"},
-		{"plain url", "https://h.example.com/db", "https://h.example.com/db"},
-		{"semicolon separator", "https://h.example.com/x?a=b;token=abc;c=d", "https://h.example.com/x?a=b;token=***;c=d"},
-		{"mixed separators", "https://h.example.com/x?sig=1&a=b;auth=2", "https://h.example.com/x?sig=***&a=b;auth=***"},
-		{"api_key query", "https://h.example.com/x?api_key=k1&apikey=k2&key=k3", "https://h.example.com/x?api_key=***&apikey=***&key=***"},
-		{"escaped key name", "https://h.example.com/x?pass%77ord=zz", "https://h.example.com/x?pass%77ord=***"},
-		{"username only userinfo", "https://TOKEN@h.example.com/x", "https://***@h.example.com/x"},
-		{"dsn api key and auth", "host=h apikey=k1 auth=a1 sig=s1 user=u", "host=h apikey=*** auth=*** sig=*** user=u"},
+		{"keyword dsn passfile and sslkey", "host=h passfile=/p sslkey=/k user=u", "host=h passfile=*** sslkey=*** user=u"},
+		{"keyword dsn other keys kept", "host=h apikey=k1 user=u", "host=h apikey=k1 user=u"},
 	}
 	for _, tc := range cases {
-		cfg := config.Default()
-		cfg.Database.URL = tc.in
-		out := cfg.Redacted().String()
-		if !strings.Contains(out, "url: "+tc.want) && !strings.Contains(out, "url: '"+tc.want+"'") && !strings.Contains(out, "url: \""+tc.want+"\"") {
-			t.Errorf("%s: want url %q in:\n%s", tc.name, tc.want, out)
-		}
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := config.Default()
+			cfg.Database.URL = tc.in
+			out := cfg.Redacted().String()
+			if !strings.Contains(out, "url: "+tc.want+"\n") && !strings.Contains(out, "url: '"+tc.want+"'") && !strings.Contains(out, "url: \""+tc.want+"\"") {
+				t.Errorf("want url %q in:\n%s", tc.want, out)
+			}
+		})
 	}
 }
 
@@ -255,7 +244,7 @@ func TestLoadEnvBeatsFileAndFlagBeatsEnvForSameKey(t *testing.T) {
 		{"flag beats env", map[string]string{"log-level": "debug"}, "debug"},
 	}
 	for _, tc := range cases {
-		cfg, err := config.Load(config.Options{Path: path, Flags: tc.flags})
+		cfg, _, err := config.Load(config.Options{Path: path, Flags: tc.flags})
 		if err != nil {
 			t.Fatalf("%s: load: %v", tc.name, err)
 		}
@@ -265,24 +254,84 @@ func TestLoadEnvBeatsFileAndFlagBeatsEnvForSameKey(t *testing.T) {
 	}
 }
 
-func TestLoadUnknownKeyErrorNamesFullPath(t *testing.T) {
-	path := writeYAML(t, "queue:\n  wrokers: 3\n")
-	_, err := config.Load(config.Options{Path: path})
-	if err == nil || !strings.Contains(err.Error(), "queue.wrokers") {
-		t.Fatalf("want error naming queue.wrokers, got %v", err)
-	}
-}
-
-func TestValidateEmbedderErrorsAreDeterministic(t *testing.T) {
+func TestValidateEmbedderErrorsAreSortedByName(t *testing.T) {
 	cfg := config.Default()
 	cfg.Embedders = map[string]config.Embedder{}
 	for _, n := range []string{"d", "b", "e", "a", "c"} {
 		cfg.Embedders[n] = config.Embedder{Kind: "bad"}
 	}
-	first := cfg.Validate().Error()
 	for i := 0; i < 20; i++ {
-		if got := cfg.Validate().Error(); got != first {
-			t.Fatalf("validate output varies:\n%s\nvs\n%s", first, got)
+		var got []string
+		for _, line := range strings.Split(cfg.Validate().Error(), "\n") {
+			if strings.Contains(line, ".kind:") {
+				got = append(got, line)
+			}
 		}
+		if len(got) != 5 || !slices.IsSorted(got) {
+			t.Fatalf("kind errors not in sorted order: %q", got)
+		}
+	}
+}
+
+func TestLoadStrictTypes(t *testing.T) {
+	cases := []struct {
+		name    string
+		yaml    string
+		env     map[string]string
+		wantErr string
+		check   func(*testing.T, *config.Config)
+	}{
+		{name: "fractional yaml number for int", yaml: "queue:\n  workers: 3.7\n", wantErr: "workers"},
+		{name: "yaml number for string", yaml: "log:\n  level: 5\n", wantErr: "level"},
+		{name: "env string for int", env: map[string]string{"ANY_RAG_QUEUE__WORKERS": "7"},
+			check: func(t *testing.T, c *config.Config) {
+				if c.Queue.Workers != 7 {
+					t.Errorf("workers = %d", c.Queue.Workers)
+				}
+			}},
+		{name: "env fractional for int", env: map[string]string{"ANY_RAG_QUEUE__WORKERS": "3.7"}, wantErr: "workers"},
+		{name: "env string for bool", env: map[string]string{"ANY_RAG_TENANCY__REQUIRE_CLAIM": "true"},
+			check: func(t *testing.T, c *config.Config) {
+				if !c.Tenancy.RequireClaim {
+					t.Error("require_claim not true")
+				}
+			}},
+		{name: "env bad bool", env: map[string]string{"ANY_RAG_TENANCY__REQUIRE_CLAIM": "maybe"}, wantErr: "require_claim"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			for k, v := range tc.env {
+				t.Setenv(k, v)
+			}
+			path := writeYAML(t, tc.yaml)
+			cfg, _, err := config.Load(config.Options{Path: path})
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("want error containing %q, got %v", tc.wantErr, err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("load: %v", err)
+			}
+			tc.check(t, cfg)
+		})
+	}
+}
+
+func TestLoadUnknownKeyPaths(t *testing.T) {
+	cases := []struct{ name, yaml, want string }{
+		{"top level", "wrokers: 1\n", "wrokers"},
+		{"nested struct", "queue:\n  wrokers: 3\n", "queue.wrokers"},
+		{"under embedders map", "embedders:\n  default:\n    kind: openai\n    model: m\n    typo: 1\n", "embedders.default.typo"},
+		{"under collections list", "collections:\n  - name: a\n    embedder: e\n    typo: 1\n", "collections[0].typo"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, _, err := config.Load(config.Options{Path: writeYAML(t, tc.yaml)})
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("want error naming %q, got %v", tc.want, err)
+			}
+		})
 	}
 }
