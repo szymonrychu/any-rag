@@ -67,7 +67,7 @@ while IFS= read -r md; do
       if [ -d "$file" ] || [ "${file##*.}" != md ]; then
         echo "$md: anchor on a non-Markdown target: $target" >&2
         bad=1
-      elif ! slugs "$file" | grep -qixF -- "$anchor"; then
+      elif ! slugs "$file" | LC_ALL=C.UTF-8 grep -qixF -- "$anchor"; then
         echo "$md: broken anchor: $target" >&2
         bad=1
       fi
