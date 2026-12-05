@@ -109,6 +109,7 @@ func TestOpenRefusesATokenOverCleartextToARemoteHost(t *testing.T) {
 		{"http://rag.example.com", "", true},
 		{"http://127.0.0.1:7878", "tok", true},
 		{"http://localhost:7878", "tok", true},
+		{"https://user:pw@rag.example.com", "", false},
 		{"ftp://rag.example.com", "", false},
 		{"rag.example.com", "", false},
 	} {
@@ -223,5 +224,31 @@ func TestDocumentPathsAreEscapedPerSegment(t *testing.T) {
 	}
 	if raw != "/api/v1/collections/notes/documents/a%20b/c%23d.md" {
 		t.Fatalf("escaped path = %q", raw)
+	}
+}
+
+// An https remote that redirects to http must not get the token in cleartext.
+func TestRedirectToCleartextNeverSendsTheToken(t *testing.T) {
+	var leaked atomic.Bool
+	plain := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "" {
+			leaked.Store(true)
+		}
+	}))
+	t.Cleanup(plain.Close)
+	tls := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, plain.URL+r.URL.Path, http.StatusTemporaryRedirect)
+	}))
+	t.Cleanup(tls.Close)
+	s, err := client.New(tls.URL, "tok", client.WithHTTPClient(tls.Client()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = s.Search(context.Background(), rag.Principal{}, rag.SearchRequest{Query: "q"})
+	if err == nil || !strings.Contains(err.Error(), "redirect") {
+		t.Errorf("err = %v, want a redirect refusal", err)
+	}
+	if leaked.Load() {
+		t.Error("token reached the cleartext server")
 	}
 }

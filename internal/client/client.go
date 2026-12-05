@@ -59,14 +59,36 @@ func New(rawURL, token string, opts ...Option) (*Service, error) {
 	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
 		return nil, fmt.Errorf("remote.url: want an http(s) URL with a host: %w", config.ErrInvalid)
 	}
+	if u.User != nil {
+		return nil, fmt.Errorf("remote.url: userinfo is not allowed, use remote.token: %w", config.ErrInvalid)
+	}
 	if token != "" && u.Scheme == "http" && !loopback(u.Hostname()) {
 		return nil, fmt.Errorf("remote.token: refusing to send a token over cleartext http to %s, use https: %w", u.Hostname(), config.ErrInvalid)
 	}
-	s := &Service{base: strings.TrimSuffix(u.String(), "/"), token: token, hc: &http.Client{}, poll: DefaultPollInterval}
+	s := &Service{base: strings.TrimSuffix(u.String(), "/"), token: token, hc: defaultHTTPClient(), poll: DefaultPollInterval}
 	for _, o := range opts {
 		o(s)
 	}
+	// Never follow redirects: Go keeps Authorization on same-host redirects, so
+	// an https remote redirecting to http would leak the token.
+	hc := *s.hc
+	hc.CheckRedirect = func(req *http.Request, _ []*http.Request) error {
+		return fmt.Errorf("remote redirected to %s: redirects are refused", req.URL.Redacted())
+	}
+	s.hc = &hc
 	return s, nil
+}
+
+// connectTimeout bounds dialing, the TLS handshake and waiting for response
+// headers. No overall Client.Timeout is set: Changes and Ingest stream.
+const connectTimeout = 30 * time.Second
+
+func defaultHTTPClient() *http.Client {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.DialContext = (&net.Dialer{Timeout: connectTimeout, KeepAlive: 30 * time.Second}).DialContext
+	t.TLSHandshakeTimeout = connectTimeout
+	t.ResponseHeaderTimeout = connectTimeout
+	return &http.Client{Transport: t}
 }
 
 // Open is how the CLI turns a configured remote.url into a service. The
