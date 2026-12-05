@@ -69,20 +69,21 @@ func hashes(t *testing.T, src string) []string {
 
 func TestHashesIgnoreLineEndingsUnicodeFormAndTrailingSpace(t *testing.T) {
 	base := "# Café\n\nnaïve text\n\nsecond\n"
-	variants := map[string]string{
-		"crlf":     strings.ReplaceAll(base, "\n", "\r\n"),
-		"nfd":      "# Cafe\u0301\n\nnai\u0308ve text\n\nsecond\n",
-		"trailing": "# Café  \n\nnaïve text \t\n\nsecond\n",
-	}
 	want := hashes(t, base)
 	if len(want) != 2 {
 		t.Fatalf("want 2 chunks, got %d", len(want))
 	}
-	for name, v := range variants {
-		got := hashes(t, v)
-		if strings.Join(got, ",") != strings.Join(want, ",") {
-			t.Errorf("%s: hashes differ: %v vs %v", name, got, want)
-		}
+	for _, tc := range []struct{ name, src string }{
+		{"crlf", strings.ReplaceAll(base, "\n", "\r\n")},
+		{"nfd", "# Cafe\u0301\n\nnai\u0308ve text\n\nsecond\n"},
+		{"trailing", "# Café  \n\nnaïve text \t\n\nsecond\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := hashes(t, tc.src)
+			if strings.Join(got, ",") != strings.Join(want, ",") {
+				t.Errorf("hashes differ: %v vs %v", got, want)
+			}
+		})
 	}
 }
 
@@ -240,6 +241,30 @@ func TestQuoteContainersAreQuoteChunks(t *testing.T) {
 				if c.Kind != KindQuote {
 					t.Errorf("kind = %q, want quote", c.Kind)
 				}
+			}
+		})
+	}
+}
+
+func TestContainerChunkSpansWholeLines(t *testing.T) {
+	for _, tc := range []struct{ name, src, want string }{
+		{"table in item", "- b\n  | a | b |\n  |---|---|\n  | 1 | 2 |", "b\n  | a | b |\n  |---|---|\n  | 1 | 2 |"},
+		{"empty fence ends item", "1. one\n   ```\n   ```", "one\n   ```\n   ```"},
+		{"empty fence then item", "1. one\n   ```\n   ```\n2. two\n", "one\n   ```\n   ```"},
+		{"before thematic break", "- a\n---\n", "a"},
+		{"quote blank line trimmed", "> - a\n>\n> text\n", "a"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			doc, err := Parse([]byte(tc.src))
+			if err != nil {
+				t.Fatal(err)
+			}
+			c := doc.Chunks[0]
+			if c.Text != tc.want {
+				t.Errorf("Text = %q, want %q", c.Text, tc.want)
+			}
+			if got := tc.src[c.StartByte:c.EndByte]; got != c.Text {
+				t.Errorf("offsets slice %q != text %q", got, c.Text)
 			}
 		})
 	}

@@ -33,8 +33,8 @@ const (
 	KindQuote     = "quote"
 )
 
-// HeadingSep joins heading titles in a heading path.
-const HeadingSep = " > "
+// headingSep joins heading titles in a heading path.
+const headingSep = " > "
 
 // Chunk is one retrievable unit. Offsets are into the normalised source
 // (see Normalize), lines are 1-based.
@@ -99,9 +99,9 @@ func Parse(src []byte) (*Document, error) {
 }
 
 const (
-	fmOpen     = "---\n"   // opening fence line
-	fmCloseBOL = "---\n"   // closing fence directly after the opening one
-	fmClose    = "\n---\n" // closing fence line after content
+	fmOpen       = "---\n"   // opening fence line
+	fmEmptyClose = "---\n"   // closing fence directly after the opening one
+	fmClose      = "\n---\n" // closing fence line after content
 )
 
 // splitFrontMatter splits a leading YAML block fenced by "---" lines. A block
@@ -115,8 +115,8 @@ func splitFrontMatter(src []byte) (map[string]any, int, error) {
 	}
 	rest := src[len(fmOpen):]
 	end, after := -1, 0
-	if bytes.HasPrefix(rest, []byte(fmCloseBOL)) || bytes.Equal(rest, []byte("---")) {
-		end, after = 0, min(len(fmCloseBOL), len(rest))
+	if bytes.HasPrefix(rest, []byte(fmEmptyClose)) || bytes.Equal(rest, []byte("---")) {
+		end, after = 0, min(len(fmEmptyClose), len(rest))
 	} else if i := bytes.Index(rest, []byte(fmClose)); i >= 0 {
 		end, after = i+1, i+len(fmClose)
 	} else if bytes.HasSuffix(rest, []byte("\n---")) {
@@ -147,34 +147,26 @@ type walker struct {
 }
 
 func (w *walker) block(n ast.Node, inQuote bool) {
+	textKind, itemKind := KindParagraph, KindListItem
+	if inQuote {
+		textKind, itemKind = KindQuote, KindQuote
+	}
 	for c := n.FirstChild(); c != nil; c = c.NextSibling() {
 		switch v := c.(type) {
 		case *ast.Heading:
 			w.heading(v)
 		case *ast.Paragraph, *ast.TextBlock:
-			kind := KindParagraph
-			if inQuote {
-				kind = KindQuote
-			}
-			w.emitLines(c, kind, "")
+			w.emitLines(c, textKind, "")
 		case *ast.FencedCodeBlock:
 			w.emitLines(c, KindCode, string(v.Language(w.body())))
 		case *ast.CodeBlock:
 			w.emitLines(c, KindCode, "")
 		case *ast.HTMLBlock:
-			kind := KindParagraph
-			if inQuote {
-				kind = KindQuote
-			}
 			// offsets point at the raw HTML block; the text is tag-stripped
-			w.emitLines(c, kind, "")
+			w.emitLines(c, textKind, "")
 		case *ast.List:
-			kind := KindListItem
-			if inQuote {
-				kind = KindQuote
-			}
 			for it := v.FirstChild(); it != nil; it = it.NextSibling() {
-				w.emitExtent(it, kind)
+				w.emitExtent(it, itemKind)
 			}
 		case *ast.Blockquote:
 			w.block(v, true)
@@ -215,7 +207,7 @@ func (w *walker) path() string {
 			parts = append(parts, h)
 		}
 	}
-	return strings.Join(parts, HeadingSep)
+	return strings.Join(parts, headingSep)
 }
 
 var tagRe = regexp.MustCompile(`<[^>]*>`)
@@ -248,67 +240,57 @@ func (w *walker) emitLines(n ast.Node, kind, lang string) {
 	w.add(kind, lang, txt, start, end)
 }
 
-// emitExtent emits a container block whose raw source is the span of its
-// descendants' lines and inline text.
+// emitExtent emits a container block (list item or table) as raw source
+// lines: from the start of its content (after a list marker) to the end of
+// the line before the next block in document order, trailing blank lines
+// trimmed.
 func (w *walker) emitExtent(n ast.Node, kind string) {
-	lo, hi := -1, -1
 	body := w.body()
-	_ = ast.Walk(n, func(c ast.Node, entering bool) (ast.WalkStatus, error) {
-		if !entering {
-			return ast.WalkContinue, nil
-		}
-		note := func(s, e int) {
-			if lo < 0 || s < lo {
-				lo = s
-			}
-			if e > hi {
-				hi = e
-			}
-		}
-		if fc, ok := c.(*ast.FencedCodeBlock); ok && fc.Lines().Len() > 0 {
-			// the fence lines are not part of Lines(): cover them too
-			ls := fc.Lines()
-			first, last := ls.At(0).Start, ls.At(ls.Len()-1).Stop
-			if cs := bytes.LastIndexByte(body[:first], '\n') + 1; cs > 0 {
-				ps := bytes.LastIndexByte(body[:cs-1], '\n') + 1
-				if k := bytes.IndexAny(body[ps:cs], "`~"); k >= 0 {
-					note(ps+k, ps+k)
-				}
-			}
-			if last < len(body) {
-				line := body[last:]
-				if i := bytes.IndexByte(line, '\n'); i >= 0 {
-					line = line[:i]
-				}
-				if t := bytes.TrimLeft(line, " \t>"); bytes.HasPrefix(t, []byte("```")) || bytes.HasPrefix(t, []byte("~~~")) {
-					note(last, last+len(line))
-				}
-			}
-		}
-		if t, ok := c.(*ast.Text); ok {
-			note(t.Segment.Start, t.Segment.Stop)
-		} else if c.Type() == ast.TypeBlock {
-			ls := c.Lines()
-			for i := 0; i < ls.Len(); i++ {
-				note(ls.At(i).Start, ls.At(i).Stop)
-			}
-		}
-		return ast.WalkContinue, nil
-	})
+	lo := blockStart(n)
 	if lo < 0 {
 		return
 	}
-	if kind == KindTable {
-		// widen to whole lines so the header row and pipes are kept
-		lo = bytes.LastIndexByte(body[:lo], '\n') + 1
-		if i := bytes.IndexByte(body[hi:], '\n'); i >= 0 {
-			hi += i
-		} else {
-			hi = len(body)
+	hi := len(body)
+	for p := n; p != nil; p = p.Parent() {
+		if next := p.NextSibling(); next != nil {
+			if s := blockStart(next); s >= lo {
+				hi = bytes.LastIndexByte(body[:s], '\n') + 1
+				break
+			}
 		}
 	}
-	hi = trimTrailingNewlines(body, lo, hi)
+	hi = trimBlankLines(body, lo, hi)
 	w.add(kind, "", string(body[lo:hi]), w.base+lo, w.base+hi)
+}
+
+// blockStart is the byte offset where a block's own content starts: a list
+// item starts at its first child, a table at its header row. It is -1 for a
+// block without content.
+func blockStart(n ast.Node) int {
+	switch n.(type) {
+	case *ast.ListItem, *ast.List, *east.Table:
+		if c := n.FirstChild(); c != nil {
+			return blockStart(c)
+		}
+		return -1
+	}
+	return n.Pos()
+}
+
+// trimBlankLines moves end back over trailing blank lines (empty, or only
+// whitespace and quote markers) and the final newline, never before start.
+func trimBlankLines(b []byte, start, end int) int {
+	for end > start {
+		ls := bytes.LastIndexByte(b[:end-1], '\n') + 1
+		if ls < start {
+			ls = start
+		}
+		if len(bytes.Trim(b[ls:end], " \t>\n")) > 0 {
+			break
+		}
+		end = ls
+	}
+	return trimTrailingNewlines(b, start, end)
 }
 
 // trimTrailingNewlines moves end back over newlines, never before start.
