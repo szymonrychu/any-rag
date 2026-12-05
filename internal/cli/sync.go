@@ -64,6 +64,11 @@ or to --collection.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			col, _ := cmd.Flags().GetString("collection")
 			wait, _ := cmd.Flags().GetBool("wait")
+			if wait && cmd.Flags().Changed("wait") {
+				if cfg, err := loadConfig(cmd); err == nil && cfg.Remote.URL != "" {
+					_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "warning: --wait has no effect against a remote: the apply endpoint returns no job ids, so import returns once the bundle is applied, not once it is embedded")
+				}
+			}
 			in := cmd.InOrStdin()
 			if args[0] != "-" {
 				f, err := os.Open(args[0])

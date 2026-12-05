@@ -252,3 +252,40 @@ func TestRedirectToCleartextNeverSendsTheToken(t *testing.T) {
 		t.Error("token reached the cleartext server")
 	}
 }
+
+func TestNewRefusesUserinfoInTheURL(t *testing.T) {
+	for _, u := range []string{"https://user:pw@rag.example.com", "https://user@rag.example.com"} {
+		_, err := client.New(u, "")
+		if err == nil || !errors.Is(err, config.ErrInvalid) || strings.Contains(err.Error(), "pw") {
+			t.Errorf("New(%s) err = %v, want a config error without the secret", u, err)
+		}
+	}
+}
+
+// A caller-supplied client with the default redirect policy must not weaken
+// the refusal: the token never reaches the redirect target.
+func TestWithHTTPClientCannotWeakenTheRedirectRefusal(t *testing.T) {
+	var leaked atomic.Bool
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "" {
+			leaked.Store(true)
+		}
+	}))
+	t.Cleanup(target.Close)
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, target.URL+r.URL.Path, http.StatusTemporaryRedirect)
+	}))
+	t.Cleanup(origin.Close)
+	permissive := &http.Client{} // CheckRedirect nil: follows up to 10 redirects
+	s, err := client.New(origin.URL, "tok", client.WithHTTPClient(permissive))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = s.Search(context.Background(), rag.Principal{}, rag.SearchRequest{Query: "q"})
+	if err == nil || !strings.Contains(err.Error(), "redirect") {
+		t.Errorf("err = %v, want a redirect refusal", err)
+	}
+	if leaked.Load() {
+		t.Error("token reached the redirect target")
+	}
+}

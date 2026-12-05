@@ -1,13 +1,19 @@
 package cli_test
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
+	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/szymonrychu/any-rag/internal/auth/authtest"
 	"github.com/szymonrychu/any-rag/internal/cli"
+	"github.com/szymonrychu/any-rag/internal/config"
+	"github.com/szymonrychu/any-rag/internal/rag"
 )
 
 // With remote.url set, data commands run against the remote: the token comes
@@ -59,3 +65,34 @@ func TestRemoteCommandsUseTheTokenFromTheEnvironment(t *testing.T) {
 }
 
 func writeFile(path, body string) error { return os.WriteFile(path, []byte(body), 0o600) }
+
+type importStub struct{ rag.Service }
+
+func (importStub) ImportBundle(context.Context, rag.Principal, io.Reader, rag.ApplyOptions) (map[string]rag.ApplyReport, error) {
+	return nil, nil
+}
+
+// import --wait cannot wait against a remote (apply returns no job ids), so
+// the CLI says so on stderr; locally it stays quiet.
+func TestImportWaitWarnsAgainstARemote(t *testing.T) {
+	bundle := filepath.Join(t.TempDir(), "b.tar.gz")
+	if err := writeFile(bundle, "x"); err != nil {
+		t.Fatal(err)
+	}
+	var stdout, stderr bytes.Buffer
+	root := cli.NewRootCmd(cli.WithRemote(func(*config.Config) (rag.Service, rag.Principal, error) {
+		return importStub{}, rag.Principal{}, nil
+	}))
+	root.SetOut(&stdout)
+	root.SetErr(&stderr)
+	root.SetArgs([]string{"import", bundle, "--wait", "--config", cfgFile(t, "remote:\n  url: https://rag.example.com\n")})
+	if err := root.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(stderr.String(), "--wait has no effect against a remote") {
+		t.Errorf("stderr = %q, want the --wait warning", stderr.String())
+	}
+	if strings.Contains(stdout.String(), "--wait has no effect") {
+		t.Errorf("warning leaked to stdout: %q", stdout.String())
+	}
+}

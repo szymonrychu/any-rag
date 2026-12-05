@@ -79,15 +79,20 @@ func New(rawURL, token string, opts ...Option) (*Service, error) {
 	return s, nil
 }
 
-// connectTimeout bounds dialing, the TLS handshake and waiting for response
-// headers. No overall Client.Timeout is set: Changes and Ingest stream.
+// connectTimeout bounds dialing and the TLS handshake. No overall
+// Client.Timeout is set: Changes and Ingest stream.
 const connectTimeout = 30 * time.Second
+
+// headerTimeout bounds the wait for response headers. It is longer than
+// connectTimeout because the server embeds a search query and applies large
+// bundles before it answers.
+const headerTimeout = 5 * time.Minute
 
 func defaultHTTPClient() *http.Client {
 	t := http.DefaultTransport.(*http.Transport).Clone()
 	t.DialContext = (&net.Dialer{Timeout: connectTimeout, KeepAlive: 30 * time.Second}).DialContext
 	t.TLSHandshakeTimeout = connectTimeout
-	t.ResponseHeaderTimeout = connectTimeout
+	t.ResponseHeaderTimeout = headerTimeout
 	return &http.Client{Transport: t}
 }
 
@@ -261,6 +266,7 @@ func (s *Service) Whoami(ctx context.Context, _ rag.Principal) (p rag.Principal,
 
 // Ready implements rag.Service by asking the remote's readiness probe.
 func (s *Service) Ready(ctx context.Context) error {
+	// No Authorization header: /readyz is an unauthenticated route (always).
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.base+"/readyz", nil)
 	if err != nil {
 		return err
