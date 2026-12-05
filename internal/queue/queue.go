@@ -25,7 +25,10 @@ var ErrLeaseLost = errors.New("job lease lost")
 // running job of the same tenant, kind and key: that job's payload is replaced
 // (latest wins) and its id returned.
 type Enqueue struct {
-	Kind        rag.JobKind
+	Kind rag.JobKind
+	// Collection names the collection the job works on; "" marks a tenant
+	// job, which only admins see.
+	Collection  string
 	Payload     json.RawMessage
 	DedupKey    string
 	MaxAttempts int

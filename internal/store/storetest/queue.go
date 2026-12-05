@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -175,6 +176,55 @@ func RunQueue(t *testing.T, open Opener) {
 		}
 		if got, err := f.s.ListJobs(ctx, f.a, rag.JobFilter{Kind: "nope"}); err != nil || len(got) != 0 {
 			t.Fatalf("ListJobs(kind nope) = %v, %v; want none", got, err)
+		}
+	})
+
+	t.Run("JobsVisibleOnlyInReadableCollections", func(t *testing.T) {
+		f := setup(t, open)
+		f.collection(t, f.a, "docs")
+		f.collection(t, f.a, "secret")
+		secretDoc := write(rag.DocRef{Collection: "secret", Path: "s.md"}, "h2", chunk("c2", 0, "y"))
+		secretDoc.ReadGroups = []string{"s"}
+		for _, w := range []store.DocumentWrite{write(rag.DocRef{Collection: "docs", Path: "a.md"}, "h1", chunk("c1", 0, "x")), secretDoc} {
+			if _, err := f.s.PutDocument(ctx, f.a, w); err != nil {
+				t.Fatal(err)
+			}
+		}
+		ids := map[string]rag.JobID{}
+		for _, col := range []string{"docs", "secret", "gone", ""} {
+			id, err := f.s.EnqueueJob(ctx, f.a, queue.Enqueue{Kind: kind, Collection: col})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ids[col] = id
+		}
+		for _, tc := range []struct {
+			name    string
+			p       rag.Principal
+			visible []string
+		}{
+			{"reader of docs", reader("default", "r1"), []string{"docs"}},
+			{"reader of both", reader("default", "r2", "s"), []string{"docs", "secret"}},
+			{"no groups", reader("default"), nil},
+			{"admin", f.a, []string{"docs", "secret", "gone", ""}},
+		} {
+			got, err := f.s.ListJobs(ctx, tc.p, rag.JobFilter{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			listed := map[rag.JobID]bool{}
+			for _, j := range got {
+				listed[j.ID] = true
+			}
+			for col, id := range ids {
+				want := slices.Contains(tc.visible, col)
+				if listed[id] != want {
+					t.Errorf("%s: job of collection %q listed = %v, want %v", tc.name, col, listed[id], want)
+				}
+				if _, err := f.s.GetJob(ctx, tc.p, id); want != (err == nil) || (!want && !errors.Is(err, rag.ErrNotFound)) {
+					t.Errorf("%s: GetJob of collection %q = %v, want visible %v (else ErrNotFound)", tc.name, col, err, want)
+				}
+			}
 		}
 	})
 

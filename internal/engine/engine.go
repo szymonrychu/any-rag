@@ -202,7 +202,7 @@ func (e *Engine) enqueueEmbed(ctx context.Context, p rag.Principal, kind rag.Job
 	if err != nil {
 		return "", err
 	}
-	return e.st.EnqueueJob(ctx, p, queue.Enqueue{Kind: kind, Payload: pl, DedupKey: collection})
+	return e.st.EnqueueJob(ctx, p, queue.Enqueue{Kind: kind, Collection: collection, Payload: pl, DedupKey: collection})
 }
 
 // waitPoll is how often wait re-checks a job scheduled to retry later.

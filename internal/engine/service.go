@@ -90,9 +90,11 @@ func (e *Engine) Ingest(ctx context.Context, p rag.Principal, req rag.IngestRequ
 // document still pending once its job is done (written again meanwhile)
 // gets the collection's embedding queued again.
 func (e *Engine) waitEmbedded(ctx context.Context, p rag.Principal, id rag.JobID, collection string, refs []rag.DocRef) error {
+	// The system view: the caller may write a collection it cannot read, and
+	// job visibility is read-scoped.
 	sys := system(p.TenantID)
 	for {
-		if err := e.wait(ctx, p, id); err != nil {
+		if err := e.wait(ctx, sys, id); err != nil {
 			return err
 		}
 		pending := false

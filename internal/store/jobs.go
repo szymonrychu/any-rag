@@ -15,8 +15,9 @@ import (
 
 // JobsDialect holds what differs between the SQL dialects for the jobs table.
 // Statements are written with "?" placeholders and the tokens {now} (current
-// time as stored), {later} (now plus one duration argument) and {json} (one
-// JSON argument); Rewrite turns them into the dialect.
+// time as stored), {later} (now plus one duration argument), {json} (one
+// JSON argument) and {groups} (the rows of one JSON array argument of
+// strings); Rewrite turns them into the dialect.
 type JobsDialect struct {
 	Rewrite func(string) string
 	// Duration converts the {later} argument.
@@ -41,7 +42,7 @@ type Jobs struct {
 }
 
 const (
-	jobEnqueue = `INSERT INTO jobs (id, tenant_id, kind, payload, dedup_key, max_attempts) VALUES (?, ?, ?, {json}, ?, ?)
+	jobEnqueue = `INSERT INTO jobs (id, tenant_id, kind, collection, payload, dedup_key, max_attempts) VALUES (?, ?, ?, ?, {json}, ?, ?)
 		ON CONFLICT (tenant_id, kind, dedup_key) WHERE dedup_key <> '' AND status IN ('queued', 'running')
 		DO UPDATE SET payload = excluded.payload, updated_at = {now} RETURNING id`
 	// The candidate CTE is materialised so the LIMIT and the row locks are
@@ -65,13 +66,20 @@ const (
 	jobReap = `UPDATE jobs SET status = CASE WHEN attempts >= max_attempts THEN 'dead' ELSE 'queued' END,
 		last_error = 'lease expired', lease_owner = '', lease_until = NULL, run_after = {now}, updated_at = {now}
 		WHERE status = 'running' AND lease_until < {now}`
-	jobGet = `SELECT id, kind, status, attempts, last_error, created_at, updated_at FROM jobs WHERE tenant_id = ? AND id = ?`
+	jobSelect = `SELECT id, kind, status, attempts, last_error, created_at, updated_at FROM jobs WHERE tenant_id = ?`
+	// jobReadable keeps the jobs of collections holding a document with a
+	// read group of the caller (the document read join of plan 2.6); tenant
+	// jobs (no collection) never pass. The argument is the groups as JSON.
+	jobReadable = ` AND collection <> '' AND EXISTS (SELECT 1 FROM collections c
+		JOIN documents d ON d.tenant_id = c.tenant_id AND d.collection_id = c.id
+		JOIN document_groups g ON g.tenant_id = d.tenant_id AND g.document_id = d.id
+		WHERE c.tenant_id = jobs.tenant_id AND c.name = jobs.collection AND g.mode = 'read' AND g.group_name IN ({groups}))`
 )
 
 // NewJobs prepares the statements of d over db.
 func NewJobs(db *sql.DB, d JobsDialect) *Jobs {
 	j := &Jobs{db: db, d: d, q: map[string]string{}, wake: make(chan struct{}, 1)}
-	for _, s := range []string{jobEnqueue, jobClaim, jobExtend, jobComplete, jobFail, jobReap, jobGet} {
+	for _, s := range []string{jobEnqueue, jobClaim, jobExtend, jobComplete, jobFail, jobReap} {
 		j.q[s] = d.Rewrite(strings.ReplaceAll(s, "{skip}", d.SkipLocked))
 	}
 	return j
@@ -100,7 +108,7 @@ func (j *Jobs) EnqueueJob(ctx context.Context, p rag.Principal, e queue.Enqueue)
 		attempts = queue.DefaultMaxAttempts
 	}
 	var got rag.JobID
-	if err := j.db.QueryRowContext(ctx, j.q[jobEnqueue], id.String(), p.TenantID, e.Kind, payload, e.DedupKey, attempts).Scan(&got); err != nil {
+	if err := j.db.QueryRowContext(ctx, j.q[jobEnqueue], id.String(), p.TenantID, e.Kind, e.Collection, payload, e.DedupKey, attempts).Scan(&got); err != nil {
 		return "", fmt.Errorf("enqueue %s: %w", e.Kind, err)
 	}
 	j.hint()
@@ -192,10 +200,25 @@ func (j *Jobs) JobWakeups(ctx context.Context) (<-chan struct{}, error) {
 	return j.wake, nil
 }
 
-// GetJob returns a job of the principal's tenant.
+// visible starts a job query narrowed to the jobs p may see: the whole
+// tenant for admins, else the jobs of collections p can read.
+func visible(p rag.Principal) (string, []any, error) {
+	if p.BypassACL() {
+		return jobSelect, []any{p.TenantID}, nil
+	}
+	g, err := GroupsJSON(p)
+	return jobSelect + jobReadable, []any{p.TenantID, g}, err
+}
+
+// GetJob returns a job p may see (see ListJobs); any other is ErrNotFound, so
+// a hidden job's existence is not revealed.
 func (j *Jobs) GetJob(ctx context.Context, p rag.Principal, id rag.JobID) (rag.Job, error) {
+	q, args, err := visible(p)
+	if err != nil {
+		return rag.Job{}, err
+	}
 	var out rag.Job
-	err := j.db.QueryRowContext(ctx, j.q[jobGet], p.TenantID, id).Scan(&out.ID, &out.Kind, &out.Status, &out.Attempts,
+	err = j.db.QueryRowContext(ctx, j.d.Rewrite(q+` AND id = ?`), append(args, id)...).Scan(&out.ID, &out.Kind, &out.Status, &out.Attempts,
 		&out.LastError, timeScan{&out.CreatedAt}, timeScan{&out.UpdatedAt})
 	if errors.Is(err, sql.ErrNoRows) {
 		return rag.Job{}, fmt.Errorf("job %s: %w", id, rag.ErrNotFound)
@@ -203,11 +226,15 @@ func (j *Jobs) GetJob(ctx context.Context, p rag.Principal, id rag.JobID) (rag.J
 	return out, err
 }
 
-// ListJobs returns the principal's tenant's jobs, newest first, narrowed by
-// the filter's status and kind; a limit below 1 means 50.
+// ListJobs returns the jobs p may see, newest first, narrowed by the filter's
+// status and kind; a limit below 1 means 50. Admins see the whole tenant;
+// others only jobs of collections they can read, so a job's error never
+// reaches someone who cannot read what it names.
 func (j *Jobs) ListJobs(ctx context.Context, p rag.Principal, f rag.JobFilter) ([]rag.Job, error) {
-	q := `SELECT id, kind, status, attempts, last_error, created_at, updated_at FROM jobs WHERE tenant_id = ?`
-	args := []any{p.TenantID}
+	q, args, err := visible(p)
+	if err != nil {
+		return nil, err
+	}
 	if f.Status != "" {
 		q += ` AND status = ?`
 		args = append(args, f.Status)
