@@ -65,10 +65,10 @@ type Document struct {
 	Chunks      []Chunk
 }
 
-// Normalize converts CRLF and CR to LF, applies Unicode NFC and trims trailing
+// Normalize strips a leading UTF-8 BOM, converts CRLF and CR to LF, applies Unicode NFC and trims trailing
 // spaces and tabs from every line.
 func Normalize(src []byte) []byte {
-	s := string(src)
+	s := strings.TrimPrefix(string(src), "\ufeff")
 	s = strings.ReplaceAll(s, "\r\n", "\n")
 	s = strings.ReplaceAll(s, "\r", "\n")
 	s = norm.NFC.String(s)
@@ -87,41 +87,56 @@ func Parse(src []byte) (*Document, error) {
 		return nil, err
 	}
 	doc := &Document{FrontMatter: fm}
-	p := &walker{
+	w := &walker{
 		src:  src,
 		base: body,
 		doc:  doc,
 	}
 	md := goldmark.New(goldmark.WithExtensions(extension.Table))
 	root := md.Parser().Parse(text.NewReader(src[body:]))
-	p.block(root, false)
+	w.block(root, false)
 	return doc, nil
 }
 
+const (
+	fmOpen     = "---\n"   // opening fence line
+	fmCloseBOL = "---\n"   // closing fence directly after the opening one
+	fmClose    = "\n---\n" // closing fence line after content
+)
+
 // splitFrontMatter splits a leading YAML block fenced by "---" lines. A block
-// whose closing fence is missing is not front matter: the whole source is body.
+// whose closing fence is missing, or whose content is not a YAML mapping (a
+// scalar or list, so a thematic break followed by text), is not front matter:
+// the whole source is body. An empty block is empty front matter. Only a
+// block that is not valid YAML at all is an error.
 func splitFrontMatter(src []byte) (map[string]any, int, error) {
-	const open = "---\n"
-	if !bytes.HasPrefix(src, []byte(open)) {
+	if !bytes.HasPrefix(src, []byte(fmOpen)) {
 		return nil, 0, nil
 	}
-	rest := src[len(open):]
+	rest := src[len(fmOpen):]
 	end, after := -1, 0
-	if bytes.HasPrefix(rest, []byte("---\n")) || bytes.Equal(rest, []byte("---")) {
-		end, after = 0, min(4, len(rest))
-	} else if i := bytes.Index(rest, []byte("\n---\n")); i >= 0 {
-		end, after = i+1, i+5
+	if bytes.HasPrefix(rest, []byte(fmCloseBOL)) || bytes.Equal(rest, []byte("---")) {
+		end, after = 0, min(len(fmCloseBOL), len(rest))
+	} else if i := bytes.Index(rest, []byte(fmClose)); i >= 0 {
+		end, after = i+1, i+len(fmClose)
 	} else if bytes.HasSuffix(rest, []byte("\n---")) {
 		end, after = len(rest)-3, len(rest)
 	}
 	if end < 0 {
 		return nil, 0, nil
 	}
-	var fm map[string]any
-	if err := yaml.Unmarshal(rest[:end], &fm); err != nil {
+	var v any
+	if err := yaml.Unmarshal(rest[:end], &v); err != nil {
 		return nil, 0, fmt.Errorf("front matter: %w", err)
 	}
-	return fm, len(open) + after, nil
+	switch m := v.(type) {
+	case nil:
+		return nil, len(fmOpen) + after, nil
+	case map[string]any:
+		return m, len(fmOpen) + after, nil
+	default:
+		return nil, 0, nil
+	}
 }
 
 type walker struct {
@@ -147,10 +162,19 @@ func (w *walker) block(n ast.Node, inQuote bool) {
 		case *ast.CodeBlock:
 			w.emitLines(c, KindCode, "")
 		case *ast.HTMLBlock:
-			w.emitLines(c, KindParagraph, "")
+			kind := KindParagraph
+			if inQuote {
+				kind = KindQuote
+			}
+			// offsets point at the raw HTML block; the text is tag-stripped
+			w.emitLines(c, kind, "")
 		case *ast.List:
+			kind := KindListItem
+			if inQuote {
+				kind = KindQuote
+			}
 			for it := v.FirstChild(); it != nil; it = it.NextSibling() {
-				w.emitExtent(it, KindListItem)
+				w.emitExtent(it, kind)
 			}
 		case *ast.Blockquote:
 			w.block(v, true)
@@ -210,9 +234,7 @@ func (w *walker) emitLines(n ast.Node, kind, lang string) {
 	}
 	start := w.base + lines.At(0).Start
 	end := w.base + lines.At(lines.Len()-1).Stop
-	for end > start && w.src[end-1] == '\n' {
-		end--
-	}
+	end = trimTrailingNewlines(w.src, start, end)
 	txt := strings.Join(parts, "\n")
 	if _, ok := n.(*ast.HTMLBlock); ok {
 		txt = strings.Join(strings.Fields(tagRe.ReplaceAllString(txt, " ")), " ")
@@ -243,6 +265,26 @@ func (w *walker) emitExtent(n ast.Node, kind string) {
 				hi = e
 			}
 		}
+		if fc, ok := c.(*ast.FencedCodeBlock); ok && fc.Lines().Len() > 0 {
+			// the fence lines are not part of Lines(): cover them too
+			ls := fc.Lines()
+			first, last := ls.At(0).Start, ls.At(ls.Len()-1).Stop
+			if cs := bytes.LastIndexByte(body[:first], '\n') + 1; cs > 0 {
+				ps := bytes.LastIndexByte(body[:cs-1], '\n') + 1
+				if k := bytes.IndexAny(body[ps:cs], "`~"); k >= 0 {
+					note(ps+k, ps+k)
+				}
+			}
+			if last < len(body) {
+				line := body[last:]
+				if i := bytes.IndexByte(line, '\n'); i >= 0 {
+					line = line[:i]
+				}
+				if t := bytes.TrimLeft(line, " \t>"); bytes.HasPrefix(t, []byte("```")) || bytes.HasPrefix(t, []byte("~~~")) {
+					note(last, last+len(line))
+				}
+			}
+		}
 		if t, ok := c.(*ast.Text); ok {
 			note(t.Segment.Start, t.Segment.Stop)
 		} else if c.Type() == ast.TypeBlock {
@@ -265,10 +307,16 @@ func (w *walker) emitExtent(n ast.Node, kind string) {
 			hi = len(body)
 		}
 	}
-	for hi > lo && body[hi-1] == '\n' {
-		hi--
-	}
+	hi = trimTrailingNewlines(body, lo, hi)
 	w.add(kind, "", string(body[lo:hi]), w.base+lo, w.base+hi)
+}
+
+// trimTrailingNewlines moves end back over newlines, never before start.
+func trimTrailingNewlines(b []byte, start, end int) int {
+	for end > start && b[end-1] == '\n' {
+		end--
+	}
+	return end
 }
 
 func (w *walker) add(kind, lang, txt string, start, end int) {

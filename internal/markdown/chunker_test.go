@@ -141,11 +141,106 @@ func TestUnterminatedFrontMatterIsBody(t *testing.T) {
 }
 
 func TestHeadingTextResolvesEntitiesAndEscapes(t *testing.T) {
-	doc, err := Parse([]byte("# A &amp; B \\*x\\*\n\nbody\n"))
-	if err != nil {
-		t.Fatal(err)
+	for _, tc := range []struct{ name, src, want string }{
+		{"entity and escape", "# A &amp; B \\*x\\*\n\nbody\n", "A & B *x*"},
+		{"entity only", "# &lt;tag&gt;\n\nbody\n", "<tag>"},
+		{"setext", "A &amp; B\n===\n\nbody\n", "A & B"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			doc, err := Parse([]byte(tc.src))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := doc.Chunks[0].HeadingPath; got != tc.want {
+				t.Errorf("HeadingPath = %q, want %q", got, tc.want)
+			}
+		})
 	}
-	if got, want := doc.Chunks[0].HeadingPath, "A & B *x*"; got != want {
-		t.Errorf("HeadingPath = %q, want %q", got, want)
+}
+
+func TestNestedFencedCodeKeepsFencesInListItem(t *testing.T) {
+	for _, tc := range []struct{ name, src, want string }{
+		{"nested fence", "- b\n  ```\n  code\n  ```", "b\n  ```\n  code\n  ```"},
+		{"fence first", "- ```\n  code\n  ```\n", "```\n  code\n  ```"},
+		{"tilde with trailing item", "- b\n  ~~~go\n  x\n  ~~~\n- c\n", "b\n  ~~~go\n  x\n  ~~~"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			doc, err := Parse([]byte(tc.src))
+			if err != nil {
+				t.Fatal(err)
+			}
+			c := doc.Chunks[0]
+			if c.Text != tc.want {
+				t.Errorf("Text = %q, want %q", c.Text, tc.want)
+			}
+			if got := tc.src[c.StartByte:c.EndByte]; got != c.Text {
+				t.Errorf("offsets slice %q != text %q", got, c.Text)
+			}
+		})
+	}
+}
+
+func TestFrontMatterBoundaries(t *testing.T) {
+	for _, tc := range []struct {
+		name, src string
+		fm        bool
+		wantFirst string
+		wantErr   bool
+	}{
+		{"mapping", "---\na: 1\n---\nbody\n", true, "body", false},
+		{"empty", "---\n---\nbody\n", false, "body", false},
+		{"blank only", "---\n\n---\nbody\n", false, "body", false},
+		{"scalar", "---\nscalar\n---\nbody\n", false, "body", false},
+		{"text between rules", "---\n\ntext\n---\nmore\n", false, "more", false},
+		{"list", "---\n- a\n- b\n---\nbody\n", false, "a", false},
+		{"malformed mapping", "---\n: : [\n---\ntext\n", false, "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			doc, err := Parse([]byte(tc.src))
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("err = %v, wantErr %v", err, tc.wantErr)
+			}
+			if err != nil {
+				return
+			}
+			if (doc.FrontMatter != nil) != tc.fm {
+				t.Errorf("front matter = %v, want present=%v", doc.FrontMatter, tc.fm)
+			}
+			if len(doc.Chunks) == 0 || !strings.Contains(doc.Chunks[0].Text, tc.wantFirst) {
+				t.Errorf("first chunk want %q, got %+v", tc.wantFirst, doc.Chunks)
+			}
+		})
+	}
+}
+
+func TestNormalizeStripsLeadingBOM(t *testing.T) {
+	if got := string(Normalize([]byte("\ufeff# H\n"))); got != "# H\n" {
+		t.Errorf("Normalize = %q", got)
+	}
+	doc, err := Parse([]byte("\ufeff---\na: 1\n---\nbody\n"))
+	if err != nil || doc.FrontMatter["a"] != 1 {
+		t.Errorf("BOM before front matter: fm=%v err=%v", doc.FrontMatter, err)
+	}
+}
+
+func TestQuoteContainersAreQuoteChunks(t *testing.T) {
+	for _, tc := range []struct{ name, src string }{
+		{"list in quote", "> - a\n> - b\n"},
+		{"html in quote", "> <div>hi</div>\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			doc, err := Parse([]byte(tc.src))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(doc.Chunks) == 0 {
+				t.Fatal("no chunks")
+			}
+			for _, c := range doc.Chunks {
+				if c.Kind != KindQuote {
+					t.Errorf("kind = %q, want quote", c.Kind)
+				}
+			}
+		})
 	}
 }
