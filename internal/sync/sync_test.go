@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/szymonrychu/any-rag/internal/sync"
@@ -66,5 +67,34 @@ func TestDecoderRejectsUnknownFormatAndType(t *testing.T) {
 		if _, err := sync.NewDecoder(bytes.NewBufferString(line)).Next(); err == nil {
 			t.Errorf("%s accepted", name)
 		}
+	}
+}
+
+func TestBundleLimitsFailClearly(t *testing.T) {
+	small := sync.Limits{LineBytes: 64, EntryBytes: 1 << 10, Files: 2}
+	bundle := func(files map[string][]byte) *bytes.Buffer {
+		var b bytes.Buffer
+		if err := sync.WriteBundle(&b, files); err != nil {
+			t.Fatal(err)
+		}
+		return &b
+	}
+	noop := func(string, io.Reader) error { return nil }
+	for name, tc := range map[string]struct {
+		files map[string][]byte
+		want  string
+	}{
+		"oversized entry": {map[string][]byte{"a": bytes.Repeat([]byte{0}, 1<<20)}, "size limit"},
+		"too many files":  {map[string][]byte{"a": nil, "b": nil, "c": nil}, "more than 2 files"},
+	} {
+		err := sync.ReadBundleLimit(bundle(tc.files), small, noop)
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: err = %v, want %q", name, err, tc.want)
+		}
+	}
+	long := `{"type":"document","path":"` + strings.Repeat("x", 200) + `"}` + "\n"
+	_, err := sync.NewDecoderLimit(strings.NewReader(long), 64).Next()
+	if err == nil || !strings.Contains(err.Error(), "exceeds 64 bytes") {
+		t.Errorf("over-long line: err = %v", err)
 	}
 }

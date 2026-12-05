@@ -3,7 +3,6 @@ package cli
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -13,7 +12,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/szymonrychu/any-rag/internal/rag"
-	"github.com/szymonrychu/any-rag/internal/sync"
 )
 
 func newExportCmd() *cobra.Command {
@@ -28,30 +26,12 @@ func newExportCmd() *cobra.Command {
 				return usagef("--out is required")
 			}
 			return serve(cmd, func(ctx context.Context, svc rag.Service, p rag.Principal) (result, error) {
-				if len(names) == 0 {
-					cols, err := svc.ListCollections(ctx, p)
-					if err != nil {
-						return result{}, err
-					}
-					for _, c := range cols {
-						names = append(names, c.Name)
-					}
-				}
-				files := map[string][]byte{}
-				for _, name := range names {
-					rc, err := svc.Changes(ctx, p, rag.ChangesRequest{Collection: name})
-					if err != nil {
-						return result{}, err
-					}
-					files[name], err = io.ReadAll(rc)
-					if err := errors.Join(err, rc.Close()); err != nil {
-						return result{}, err
-					}
-				}
 				var buf bytes.Buffer
-				if err := sync.WriteBundle(&buf, files); err != nil {
+				written, err := svc.ExportBundle(ctx, p, &buf, names)
+				if err != nil {
 					return result{}, err
 				}
+				names = written
 				if err := os.WriteFile(out, buf.Bytes(), 0o600); err != nil {
 					return result{}, err
 				}
@@ -87,12 +67,7 @@ or to --collection.`,
 				in = f
 			}
 			return serve(cmd, func(ctx context.Context, svc rag.Service, p rag.Principal) (result, error) {
-				reports := map[string]rag.ApplyReport{}
-				err := sync.ReadBundle(in, func(name string, recs io.Reader) error {
-					rep, err := svc.Apply(ctx, p, io.NopCloser(recs), rag.ApplyOptions{Collection: col, Wait: wait})
-					reports[name] = rep
-					return err
-				})
+				reports, err := svc.ImportBundle(ctx, p, in, rag.ApplyOptions{Collection: col, Wait: wait})
 				if err != nil {
 					return result{}, err
 				}

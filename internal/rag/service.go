@@ -45,6 +45,12 @@ type Service interface {
 	ListJobs(ctx context.Context, p Principal, f JobFilter) ([]Job, error)
 	Changes(ctx context.Context, p Principal, req ChangesRequest) (io.ReadCloser, error)
 	Apply(ctx context.Context, p Principal, recs io.ReadCloser, opt ApplyOptions) (ApplyReport, error)
+	// ExportBundle writes a .tar.gz of the change feed of each named collection
+	// (all readable when none is named) and returns the names written.
+	ExportBundle(ctx context.Context, p Principal, w io.Writer, collections []string) ([]string, error)
+	// ImportBundle applies each file of a bundle to the collection it names (or
+	// opt.Collection) and returns one report per file.
+	ImportBundle(ctx context.Context, p Principal, r io.Reader, opt ApplyOptions) (map[string]ApplyReport, error)
 	Whoami(ctx context.Context, p Principal) (Principal, error)
 	// Ready reports whether the backing store is reachable (readiness probe).
 	Ready(ctx context.Context) error

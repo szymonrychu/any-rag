@@ -5,6 +5,8 @@ package sync
 
 import (
 	"archive/tar"
+	"bufio"
+	"bytes"
 	"compress/gzip"
 	"encoding/base64"
 	"encoding/binary"
@@ -74,17 +76,61 @@ type Record struct {
 // Encode appends the record as one line.
 func Encode(w io.Writer, r Record) error { return json.NewEncoder(w).Encode(r) }
 
-// Decoder reads records; an unknown record type or manifest format is an error.
-type Decoder struct{ d *json.Decoder }
+// Parsing limits: a bundle or record stream is untrusted input.
+const (
+	// MaxLineBytes caps one NDJSON record line (a document record carries its
+	// whole content).
+	MaxLineBytes = 64 << 20
+	// MaxEntryBytes caps the decompressed size of one bundle file.
+	MaxEntryBytes = 1 << 30
+	// MaxBundleFiles caps the number of record files in one bundle.
+	MaxBundleFiles = 1024
+)
 
-// NewDecoder reads NDJSON records from r.
-func NewDecoder(r io.Reader) *Decoder { return &Decoder{json.NewDecoder(r)} }
+// Limits bounds what ReadBundle and the Decoder accept.
+type Limits struct {
+	LineBytes  int
+	EntryBytes int64
+	Files      int
+}
+
+// DefaultLimits is what NewDecoder and ReadBundle apply.
+var DefaultLimits = Limits{LineBytes: MaxLineBytes, EntryBytes: MaxEntryBytes, Files: MaxBundleFiles}
+
+// Decoder reads records; an unknown record type or manifest format is an error.
+type Decoder struct {
+	s       *bufio.Scanner
+	maxLine int
+}
+
+// NewDecoder reads NDJSON records from r, lines up to MaxLineBytes.
+func NewDecoder(r io.Reader) *Decoder { return NewDecoderLimit(r, MaxLineBytes) }
+
+// NewDecoderLimit is NewDecoder with a custom line length cap.
+func NewDecoderLimit(r io.Reader, maxLine int) *Decoder {
+	s := bufio.NewScanner(r)
+	s.Buffer(make([]byte, 0, min(maxLine, 64<<10)), maxLine)
+	return &Decoder{s: s, maxLine: maxLine}
+}
 
 // Next returns the next record, io.EOF at the end.
 func (d *Decoder) Next() (Record, error) {
 	var r Record
-	if err := d.d.Decode(&r); err != nil {
-		return Record{}, err
+	for {
+		if !d.s.Scan() {
+			if err := d.s.Err(); errors.Is(err, bufio.ErrTooLong) {
+				return Record{}, fmt.Errorf("sync record line exceeds %d bytes", d.maxLine)
+			} else if err != nil {
+				return Record{}, err
+			}
+			return Record{}, io.EOF
+		}
+		if len(bytes.TrimSpace(d.s.Bytes())) > 0 {
+			break
+		}
+	}
+	if err := json.Unmarshal(d.s.Bytes(), &r); err != nil {
+		return Record{}, fmt.Errorf("sync record: %w", err)
 	}
 	switch r.Type {
 	case TypeManifest:
@@ -139,14 +185,21 @@ func WriteBundle(w io.Writer, files map[string][]byte) error {
 	return errors.Join(tw.Close(), gz.Close())
 }
 
-// ReadBundle calls f with the records of each file of a bundle, in archive order.
+// ReadBundle calls f with the records of each file of a bundle, in archive
+// order, within DefaultLimits.
 func ReadBundle(r io.Reader, f func(name string, records io.Reader) error) error {
+	return ReadBundleLimit(r, DefaultLimits, f)
+}
+
+// ReadBundleLimit is ReadBundle with explicit limits.
+func ReadBundleLimit(r io.Reader, lim Limits, f func(name string, records io.Reader) error) error {
 	gz, err := gzip.NewReader(r)
 	if err != nil {
 		return fmt.Errorf("bundle: %w", err)
 	}
 	defer func() { _ = gz.Close() }()
 	tr := tar.NewReader(gz)
+	files := 0
 	for {
 		h, err := tr.Next()
 		if errors.Is(err, io.EOF) {
@@ -158,7 +211,15 @@ func ReadBundle(r io.Reader, f func(name string, records io.Reader) error) error
 		if h.Typeflag != tar.TypeReg || !strings.HasSuffix(h.Name, BundleExt) {
 			continue
 		}
-		if err := f(strings.TrimSuffix(path.Base(h.Name), BundleExt), tr); err != nil {
+		if files++; files > lim.Files {
+			return fmt.Errorf("bundle: more than %d files", lim.Files)
+		}
+		// The tar reader yields at most h.Size bytes, so the header size is the cap.
+		if h.Size > lim.EntryBytes {
+			return fmt.Errorf("bundle: file %q exceeds the decompressed size limit", h.Name)
+		}
+		name := strings.TrimSuffix(path.Base(h.Name), BundleExt)
+		if err := f(name, tr); err != nil {
 			return err
 		}
 	}

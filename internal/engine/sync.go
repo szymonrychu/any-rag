@@ -109,6 +109,9 @@ func (e *Engine) writeDocument(ctx context.Context, p rag.Principal, w io.Writer
 	if err != nil {
 		return written{}, err
 	}
+	if content == "" {
+		return written{}, fmt.Errorf("document %s/%s has no stored content (ingested before content was kept): re-ingest it, then export again", ref.Collection, ref.Path)
+	}
 	rec := sync.Record{Type: sync.TypeDocument, Path: ref.Path, DocumentID: string(doc.ID), Version: doc.Version,
 		ContentHash: doc.ContentHash, ParentHash: doc.ParentHash, Origin: doc.OriginInstanceID, UpdatedAt: &at,
 		FrontMatter: doc.FrontMatter, Content: content, ReadGroups: doc.ReadGroups, WriteGroups: doc.WriteGroups}
@@ -195,6 +198,9 @@ func (e *Engine) Apply(ctx context.Context, p rag.Principal, recs io.ReadCloser,
 		case sync.TypeDocument:
 			if r.Path == "" {
 				return rep, invalidf("document record without a path")
+			}
+			if r.Content == "" {
+				return rep, invalidf("document record %q has empty content", r.Path)
 			}
 			ok, err := e.ingestFile(ctx, p, ref, []byte(r.Content))
 			switch {
