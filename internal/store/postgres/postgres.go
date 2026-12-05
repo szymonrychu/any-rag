@@ -1,8 +1,8 @@
 // Package postgres implements store.Store on PostgreSQL through pgx (database/sql
 // stdlib adapter, so the migrator and the store share one handle type).
 //
-// Vector columns arrive with the vector milestone (M11); until then no query
-// touches the halfvec column, so no pgvector Go types are needed.
+// Vectors are stored in one embeddings table with an untyped halfvec column;
+// each embedding space gets a partial HNSW index on its rows.
 package postgres
 
 import (
@@ -54,7 +54,7 @@ func (s *Store) EnsureTenant(ctx context.Context, id rag.TenantID) error {
 	return err
 }
 
-// RegisterSpace records the space and returns its id.
+// RegisterSpace records the space, ensures its HNSW index and returns its id.
 func (s *Store) RegisterSpace(ctx context.Context, sp embed.Space, maxTokens int) (rag.SpaceID, error) {
 	var id rag.SpaceID
 	err := s.tx(ctx, func(tx *sql.Tx) error {
@@ -64,7 +64,10 @@ func (s *Store) RegisterSpace(ctx context.Context, sp embed.Space, maxTokens int
 			sp.Key(), sp.Provider, sp.Model, sp.Revision, sp.Dims, sp.Normalised, sp.DocPrefix, sp.QueryPrefix, maxTokens); err != nil {
 			return err
 		}
-		return tx.QueryRowContext(ctx, "SELECT id FROM embedding_spaces WHERE space_key = $1", sp.Key()).Scan(&id)
+		if err := tx.QueryRowContext(ctx, "SELECT id FROM embedding_spaces WHERE space_key = $1", sp.Key()).Scan(&id); err != nil {
+			return err
+		}
+		return ensureIndex(ctx, tx, id, sp.Dims)
 	})
 	return id, err
 }
@@ -169,7 +172,16 @@ func collectionID(ctx context.Context, q queryer, p rag.Principal, name string) 
 
 // tx runs fn in one transaction and commits on nil.
 func (s *Store) tx(ctx context.Context, fn func(*sql.Tx) error) error {
-	tx, err := s.db.BeginTx(ctx, nil)
+	return s.inTx(ctx, nil, fn)
+}
+
+// readTx runs fn in one read-only transaction.
+func (s *Store) readTx(ctx context.Context, fn func(*sql.Tx) error) error {
+	return s.inTx(ctx, &sql.TxOptions{ReadOnly: true}, fn)
+}
+
+func (s *Store) inTx(ctx context.Context, opts *sql.TxOptions, fn func(*sql.Tx) error) error {
+	tx, err := s.db.BeginTx(ctx, opts)
 	if err != nil {
 		return err
 	}

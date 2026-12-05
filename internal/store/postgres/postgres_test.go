@@ -29,6 +29,8 @@ func open(t *testing.T) store.Store {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = admin.Close() })
+	// The database name is generated here (a fixed prefix and a UUID), never
+	// user input, so formatting it into the statement is safe (gosec G201).
 	name := "store_" + strings.ReplaceAll(uuid.NewString(), "-", "")
 	if _, err := admin.Exec(fmt.Sprintf("CREATE DATABASE %s", name)); err != nil {
 		t.Fatal(err)
@@ -48,3 +50,6 @@ func open(t *testing.T) store.Store {
 }
 
 func TestConformancePart1(t *testing.T) { storetest.Run(t, open) }
+
+// HNSW is approximate: the suite checks recall at 10 instead of exact order.
+func TestConformanceVector(t *testing.T) { storetest.RunVector(t, open, false) }
