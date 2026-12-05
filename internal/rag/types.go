@@ -159,9 +159,11 @@ type IngestFile struct {
 	Content []byte `json:"content"`
 }
 
-// IngestResult lists the jobs an ingest created.
+// IngestResult lists the jobs an ingest created and the paths whose content
+// was already stored and so were skipped.
 type IngestResult struct {
-	JobIDs []JobID `json:"job_ids"`
+	JobIDs    []JobID  `json:"job_ids"`
+	Unchanged []string `json:"unchanged,omitempty"`
 }
 
 // SearchMode selects how a search ranks chunks.
@@ -210,6 +212,9 @@ const (
 	JobFailed  JobStatus = "failed"
 	JobDead    JobStatus = "dead"
 )
+
+// JobStatuses lists every job status.
+var JobStatuses = []JobStatus{JobQueued, JobRunning, JobDone, JobFailed, JobDead}
 
 // JobKind names what a job does.
 type JobKind string

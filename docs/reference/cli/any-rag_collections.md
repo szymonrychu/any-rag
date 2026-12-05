@@ -1,0 +1,27 @@
+## any-rag collections
+
+List, create and delete collections
+
+### Options
+
+```
+  -h, --help   help for collections
+```
+
+### Options inherited from parent commands
+
+```
+      --config string         path to the config file (default: $ANY_RAG_CONFIG, ./any-rag.yaml, user config dir)
+      --database-url string   database URL
+      --log-format string     log format: text or json
+      --log-level string      log level: debug, info, warn, error
+  -o, --output string         output format: text or json (default "text")
+```
+
+### SEE ALSO
+
+* [any-rag](any-rag.md)	 - RAG service, CLI and MCP server in a single binary
+* [any-rag collections create](any-rag_collections_create.md)	 - Create a collection bound to a configured embedder
+* [any-rag collections delete](any-rag_collections_delete.md)	 - Delete a collection and its documents
+* [any-rag collections list](any-rag_collections_list.md)	 - List collections
+

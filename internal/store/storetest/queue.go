@@ -148,6 +148,36 @@ func RunQueue(t *testing.T, open Opener) {
 		}
 	})
 
+	t.Run("ListJobsFiltersAndStaysInTenant", func(t *testing.T) {
+		f := setup(t, open)
+		first := enqueue(t, f.s, f.a, "", 1, 0)
+		second := enqueue(t, f.s, f.a, "", 2, 0)
+		enqueue(t, f.s, f.b, "", 3, 0)
+		c, ok := claimOne(t, f.s, time.Minute)
+		if !ok {
+			t.Fatal("nothing to claim")
+		}
+		if err := f.s.CompleteJob(ctx, c); err != nil {
+			t.Fatal(err)
+		}
+		all, err := f.s.ListJobs(ctx, f.a, rag.JobFilter{})
+		if err != nil || len(all) != 2 {
+			t.Fatalf("ListJobs = %v, %v; want the tenant's 2 jobs", all, err)
+		}
+		if all[0].ID != second || all[1].ID != first {
+			t.Fatalf("ListJobs order = [%s %s], want newest first [%s %s]", all[0].ID, all[1].ID, second, first)
+		}
+		for _, jf := range []rag.JobFilter{{Status: rag.JobDone}, {Kind: kind, Limit: 1}} {
+			got, err := f.s.ListJobs(ctx, f.a, jf)
+			if err != nil || len(got) != 1 {
+				t.Fatalf("ListJobs(%+v) = %v, %v; want 1 job", jf, got, err)
+			}
+		}
+		if got, err := f.s.ListJobs(ctx, f.a, rag.JobFilter{Kind: "nope"}); err != nil || len(got) != 0 {
+			t.Fatalf("ListJobs(kind nope) = %v, %v; want none", got, err)
+		}
+	})
+
 	t.Run("ConcurrentClaimersNeverDoubleClaim", func(t *testing.T) {
 		f := setup(t, open)
 		const n = 40
