@@ -44,12 +44,12 @@ func TestToolInputBoundsReturnToolErrors(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer ss.Close()
+			defer func() { _ = ss.Close() }()
 			cs, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil).Connect(ctx, ct, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer cs.Close()
+			defer func() { _ = cs.Close() }()
 			res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: c.tool, Arguments: c.args})
 			if err != nil {
 				t.Fatalf("protocol error, want a tool error: %v", err)
