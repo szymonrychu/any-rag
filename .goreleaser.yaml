@@ -8,9 +8,7 @@ before:
   hooks:
     - go mod download
     # Bake the model: pull it (sha256 verified) on the runner into .models.
-    - cmd: go run ./cmd/any-rag models pull
-      env:
-        - ANY_RAG_MODELS__CACHE_DIR=.models
+    - sh -c 'ANY_RAG_MODELS__CACHE_DIR=.models go run ./cmd/any-rag models pull'
 
 builds:
   - id: any-rag
