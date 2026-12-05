@@ -427,7 +427,7 @@ func Run(t *testing.T, open Opener) {
 		if got, _ := f.s.Changes(ctx, literal, "docs", 0, 0); len(got) != 0 {
 			t.Errorf("a literal * group without AllGroups sees changes %+v", got)
 		}
-		if _, err := f.s.PutDocument(ctx, reader("default", rag.WildcardGroup), write(ref, "h3")); !errors.Is(err, store.ErrNotFound) {
+		if _, err := f.s.PutDocument(ctx, literal, write(ref, "h3")); !errors.Is(err, store.ErrNotFound) {
 			t.Errorf("a literal * group without AllGroups writes: %v", err)
 		}
 		if _, err := f.s.GetDocument(ctx, rag.Principal{TenantID: "other", Groups: []string{rag.WildcardGroup}, AllGroups: true}, ref); !errors.Is(err, store.ErrNotFound) {

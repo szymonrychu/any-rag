@@ -5,6 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"log/slog"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -64,6 +67,53 @@ func worker(s store.Store, lease time.Duration, h queue.Handler) *queue.Worker {
 	return &queue.Worker{Backend: s, Name: "w", Lease: lease, Poll: time.Hour,
 		Handlers: map[rag.JobKind]queue.Handler{kind: h}, Backoff: func(int) time.Duration { return 0 }}
 }
+
+// Listening wraps a store and closes Ready once JobWakeups has returned, so a
+// test can enqueue knowing a hint can no longer be missed (the hint channel is
+// buffered), without sleeping.
+type Listening struct {
+	store.Store
+	Ready chan struct{}
+}
+
+// NewListening wraps s.
+func NewListening(s store.Store) *Listening {
+	return &Listening{Store: s, Ready: make(chan struct{})}
+}
+
+func (l *Listening) JobWakeups(ctx context.Context) (<-chan struct{}, error) {
+	ch, err := l.Store.JobWakeups(ctx)
+	if err == nil {
+		close(l.Ready)
+	}
+	return ch, err
+}
+
+// WaitFor polls cond until it holds or a bounded deadline passes.
+func WaitFor(t *testing.T, cond func() bool, what string) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// reapCounter counts ReapJobs calls and never delivers a wake-up hint, so a
+// Run loop only wakes on its poll interval.
+type reapCounter struct {
+	store.Store
+	reaps atomic.Int32
+}
+
+func (r *reapCounter) ReapJobs(ctx context.Context) (int, error) {
+	r.reaps.Add(1)
+	return r.Store.ReapJobs(ctx)
+}
+
+func (r *reapCounter) JobWakeups(context.Context) (<-chan struct{}, error) { return nil, nil }
 
 // RunQueue is conformance part 3: the jobs queue.
 func RunQueue(t *testing.T, open Opener) {
@@ -284,12 +334,13 @@ func RunQueue(t *testing.T, open Opener) {
 	t.Run("WakeupHintBeatsThePollInterval", func(t *testing.T) {
 		f := setup(t, open)
 		got := make(chan rag.JobID, 1)
-		w := worker(f.s, time.Minute, func(_ context.Context, j queue.Claimed) error { got <- j.ID; return nil })
+		lb := NewListening(f.s)
+		w := worker(lb, time.Minute, func(_ context.Context, j queue.Claimed) error { got <- j.ID; return nil })
 		rctx, cancel := context.WithCancel(ctx)
 		done := make(chan struct{})
 		go func() { _ = w.Run(rctx, 1); close(done) }()
 		defer func() { cancel(); <-done }()
-		time.Sleep(200 * time.Millisecond) // let the loop drain once and sleep on the hour-long poll
+		<-lb.Ready
 		id := enqueue(t, f.s, f.a, "", 1, 0)
 		select {
 		case j := <-got:
@@ -299,5 +350,123 @@ func RunQueue(t *testing.T, open Opener) {
 		case <-time.After(10 * time.Second):
 			t.Fatal("enqueue did not wake the sleeping worker")
 		}
+	})
+
+	t.Run("FailAfterPayloadReplacedRunsAtOnceDespiteBackoff", func(t *testing.T) {
+		f := setup(t, open)
+		id := enqueue(t, f.s, f.a, "doc-1", 1, 0)
+		j, _ := claimOne(t, f.s, time.Minute)
+		enqueue(t, f.s, f.a, "doc-1", 2, 0)
+		if err := f.s.FailJob(ctx, j, "boom", time.Hour, false); err != nil {
+			t.Fatal(err)
+		}
+		next, ok := claimOne(t, f.s, time.Minute)
+		if !ok || next.ID != id || payloadV(t, next) != 2 {
+			t.Fatalf("rerun = %+v, %v; want job %s with payload v2 without waiting out the backoff", next, ok, id)
+		}
+	})
+
+	for _, tc := range []struct {
+		name string
+		run  func(t *testing.T, f fixture, w *queue.Worker, id rag.JobID)
+	}{
+		{"Drain", func(t *testing.T, _ fixture, w *queue.Worker, _ rag.JobID) {
+			if err := w.Drain(ctx); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"Run", func(t *testing.T, f fixture, w *queue.Worker, id rag.JobID) {
+			rctx, cancel := context.WithCancel(ctx)
+			done := make(chan struct{})
+			go func() { _ = w.Run(rctx, 1); close(done) }()
+			defer func() { cancel(); <-done }()
+			WaitFor(t, func() bool {
+				j, err := f.s.GetJob(ctx, f.a, id)
+				return err == nil && j.Status == rag.JobDead
+			}, "the panicking job to die")
+		}},
+	} {
+		t.Run("HandlerPanicIsAFailureNotACrashVia"+tc.name, func(t *testing.T) {
+			f := setup(t, open)
+			id := enqueue(t, f.s, f.a, "", 1, 1)
+			w := worker(f.s, time.Minute, func(context.Context, queue.Claimed) error { panic("boom") })
+			w.Log = slog.New(slog.NewTextHandler(io.Discard, nil))
+			tc.run(t, f, w, id)
+			got := wantStatus(t, f.s, f.a, id, rag.JobDead)
+			if !strings.Contains(got.LastError, "boom") || !strings.Contains(got.LastError, "goroutine") {
+				t.Fatalf("last error %q does not carry the panic and its stack", got.LastError)
+			}
+		})
+	}
+
+	t.Run("ZeroLeaseAndPollUseDefaults", func(t *testing.T) {
+		f := setup(t, open)
+		id := enqueue(t, f.s, f.a, "", 1, 0)
+		w := &queue.Worker{Backend: f.s, Name: "w",
+			Handlers: map[rag.JobKind]queue.Handler{kind: func(context.Context, queue.Claimed) error { return nil }}}
+		if err := w.Drain(ctx); err != nil { // a zero lease would panic the heartbeat ticker
+			t.Fatal(err)
+		}
+		wantStatus(t, f.s, f.a, id, rag.JobDone)
+		// A zero poll would spin: Run reaps once per loop pass, so a defaulted
+		// poll leaves one reap in the window and a spin leaves thousands.
+		rc := &reapCounter{Store: f.s}
+		w.Backend = rc
+		rctx, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
+		defer cancel()
+		_ = w.Run(rctx, 1)
+		if n := rc.reaps.Load(); n != 1 {
+			t.Fatalf("Run with a zero Poll reaped %d times in 300ms, want 1 (the default poll sleeps)", n)
+		}
+	})
+
+	t.Run("RunReapsAnExpiredLeaseAndRunsTheJob", func(t *testing.T) {
+		f := setup(t, open)
+		id := enqueue(t, f.s, f.a, "", 1, 0)
+		claimOne(t, f.s, 50*time.Millisecond) // a holder that died
+		got := make(chan rag.JobID, 1)
+		w := worker(f.s, time.Minute, func(_ context.Context, j queue.Claimed) error { got <- j.ID; return nil })
+		w.Poll = 20 * time.Millisecond // Run reaps on every poll until the lease has expired
+		rctx, cancel := context.WithCancel(ctx)
+		done := make(chan struct{})
+		go func() { _ = w.Run(rctx, 1); close(done) }()
+		defer func() { cancel(); <-done }()
+		select {
+		case j := <-got:
+			if j != id {
+				t.Fatalf("ran %s, want %s", j, id)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatal("Run did not reap the expired lease and run the job")
+		}
+	})
+
+	t.Run("ShutdownWithARunningJobLeavesItToTheReaper", func(t *testing.T) {
+		f := setup(t, open)
+		id := enqueue(t, f.s, f.a, "", 1, 0)
+		started := make(chan struct{})
+		w := worker(f.s, time.Minute, func(ctx context.Context, _ queue.Claimed) error {
+			close(started)
+			<-ctx.Done()
+			return ctx.Err()
+		})
+		rctx, cancel := context.WithCancel(ctx)
+		done := make(chan error, 1)
+		go func() { done <- w.Run(rctx, 1) }()
+		select {
+		case <-started:
+		case <-time.After(10 * time.Second):
+			t.Fatal("job did not start")
+		}
+		cancel()
+		select {
+		case err := <-done:
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("Run returned %v, want context.Canceled", err)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatal("Run did not return on shutdown")
+		}
+		wantStatus(t, f.s, f.a, id, rag.JobRunning) // neither failed nor completed: the lease expiry requeues it
 	})
 }

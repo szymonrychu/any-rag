@@ -98,14 +98,15 @@ func (s *Store) PutEmbeddings(ctx context.Context, p rag.Principal, space rag.Sp
 // visibleChunks selects the chunks of ready, live documents in the queried
 // collections that the principal may read (?1 tenant, ?2 space, ?3 collection
 // names and ?5 groups as JSON arrays, ?4 admin).
-const visibleChunks = `WITH visible AS (
+func visibleChunks() string {
+	return `WITH visible AS (
 	SELECT c.id, c.document_id, c.chunk_hash FROM chunks c
 	JOIN documents d ON d.tenant_id = c.tenant_id AND d.id = c.document_id
 	JOIN collections col ON col.tenant_id = d.tenant_id AND col.id = d.collection_id
 	WHERE c.tenant_id = ?1 AND col.space_id = ?2 AND col.name IN (SELECT value FROM json_each(?3))
 	AND d.status = 'ready' AND d.deleted_at IS NULL
-	AND (?4 OR EXISTS (SELECT 1 FROM document_groups g WHERE g.tenant_id = d.tenant_id AND g.document_id = d.id
-		AND g.mode = 'read' AND g.group_name IN (SELECT value FROM json_each(?5)))))`
+	AND ` + readACL(4) + `)`
+}
 
 // KNN answers from the vec0 table, falling back to the brute-force scan when
 // the readable windows exceed vec0's k limit; with BruteForce it always scans.
@@ -131,7 +132,7 @@ func (s *Store) KNN(ctx context.Context, p rag.Principal, q store.VectorQuery) (
 	args := []any{p.TenantID, q.Space, string(cols), p.BypassACL(), groups, encodeVector(q.Vector)}
 	if !s.bruteForce {
 		hits, ok, err := store.NearestChunks(q.K, vec0MaxK, func(limit int) ([]store.WindowMatch, error) {
-			return s.windowMatches(ctx, visibleChunks+`,
+			return s.windowMatches(ctx, visibleChunks()+`,
 				win AS (SELECT e.id, e.chunk_hash, e.window FROM embeddings e
 					WHERE e.tenant_id = ?1 AND e.space_id = ?2 AND e.chunk_hash IN (SELECT chunk_hash FROM visible)),
 				knn AS MATERIALIZED (SELECT rowid, distance FROM `+vecTable(q.Space)+`
@@ -144,7 +145,7 @@ func (s *Store) KNN(ctx context.Context, p rag.Principal, q store.VectorQuery) (
 			return hits, err
 		}
 	}
-	ms, err := s.windowMatches(ctx, visibleChunks+`
+	ms, err := s.windowMatches(ctx, visibleChunks()+`
 		SELECT e.chunk_hash, e.window, v.id, v.document_id, e.vector FROM embeddings e
 		JOIN visible v ON v.chunk_hash = e.chunk_hash WHERE e.tenant_id = ?1 AND e.space_id = ?2`,
 		q.Vector, args[:5]...)

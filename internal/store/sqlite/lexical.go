@@ -41,8 +41,7 @@ func (s *Store) Lexical(ctx context.Context, p rag.Principal, q store.LexicalQue
 		JOIN collections col ON col.tenant_id = d.tenant_id AND col.id = d.collection_id
 		WHERE chunks_fts MATCH ?1 AND c.tenant_id = ?2 AND col.name IN (SELECT value FROM json_each(?3))
 		AND d.deleted_at IS NULL
-		AND (?4 OR EXISTS (SELECT 1 FROM document_groups g WHERE g.tenant_id = d.tenant_id AND g.document_id = d.id
-			AND g.mode = 'read' AND g.group_name IN (SELECT value FROM json_each(?5))))
+		AND `+readACL(4)+`
 		ORDER BY score DESC, c.id LIMIT ?6`, match, p.TenantID, string(cols), p.BypassACL(), groups, q.K)
 	if err != nil {
 		return nil, err

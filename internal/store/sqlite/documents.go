@@ -14,17 +14,12 @@ import (
 	"github.com/szymonrychu/any-rag/internal/store"
 )
 
-const (
-	defaultChangeLimit = 100
-	modeRead           = "read"
-	modeWrite          = "write"
-	statusPending      = "pending"
-)
-
-// readACL is the read-group join on documents aliased d; its two placeholders
-// take withACL. Principals that BypassACL skip it (withACL).
-const readACL = `(? OR EXISTS (SELECT 1 FROM document_groups g WHERE g.tenant_id = d.tenant_id AND g.document_id = d.id
-	AND g.mode = 'read' AND g.group_name IN (SELECT value FROM json_each(?))))`
+// readACL is the read-group join on documents aliased d; ?n is the admin flag
+// and ?n+1 the groups as JSON (see withACL). Principals that BypassACL skip it.
+func readACL(n int) string {
+	return fmt.Sprintf(`(?%d OR EXISTS (SELECT 1 FROM document_groups g WHERE g.tenant_id = d.tenant_id AND g.document_id = d.id
+	AND g.mode = 'read' AND g.group_name IN (SELECT value FROM json_each(?%d))))`, n, n+1)
+}
 
 // withACL appends the admin flag and group JSON to the leading query arguments.
 func withACL(p rag.Principal, lead ...any) ([]any, error) {
@@ -64,19 +59,12 @@ func insertGroups(ctx context.Context, tx *sql.Tx, p rag.Principal, id rag.Docum
 	if _, err := tx.ExecContext(ctx, "DELETE FROM document_groups WHERE tenant_id = ? AND document_id = ?", p.TenantID, id); err != nil {
 		return err
 	}
-	for _, set := range []struct {
-		mode   string
-		groups []string
-	}{{modeRead, read}, {modeWrite, write}} {
-		for _, g := range set.groups {
-			if _, err := tx.ExecContext(ctx,
-				"INSERT INTO document_groups (tenant_id, document_id, group_name, mode) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING",
-				p.TenantID, id, g, set.mode); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
+	return store.EachGroup(read, write, func(mode, group string) error {
+		_, err := tx.ExecContext(ctx,
+			"INSERT INTO document_groups (tenant_id, document_id, group_name, mode) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING",
+			p.TenantID, id, group, mode)
+		return err
+	})
 }
 
 // StaleACL reports whether a document carries a rules hash other than hash.
@@ -128,7 +116,7 @@ func (s *Store) RestampACL(ctx context.Context, p rag.Principal, hash string, st
 	return n, err
 }
 
-func now() string { return time.Now().UTC().Format(timeLayout) }
+func now() string { return time.Now().UTC().Format(store.TimeLayout) }
 
 // PutDocument writes a new document version, its chunks, groups and change row.
 func (s *Store) PutDocument(ctx context.Context, p rag.Principal, w store.DocumentWrite) (rag.Document, error) {
@@ -146,7 +134,7 @@ func (s *Store) PutDocument(ctx context.Context, p rag.Principal, w store.Docume
 			return err
 		}
 		found, err := lookupDoc(ctx, tx, p, col, w.Ref)
-		id, version := found.id, found.version
+		id, version := found.ID, found.Version
 		switch {
 		case errors.Is(err, store.ErrNotFound):
 			u, err := uuid.NewV7()
@@ -171,7 +159,7 @@ func (s *Store) PutDocument(ctx context.Context, p rag.Principal, w store.Docume
 			if _, err := tx.ExecContext(ctx, `UPDATE documents SET content_hash = ?, parent_hash = ?, version = ?,
 				origin_instance_id = ?, size_bytes = ?, front_matter = ?, acl_rule_id = ?, acl_config_hash = ?, status = ?, deleted_at = NULL, updated_at = ?
 				WHERE tenant_id = ? AND id = ?`,
-				w.ContentHash, w.ParentHash, version, w.OriginInstanceID, w.SizeBytes, string(fm), w.ACLRuleID, w.ACLConfigHash, statusPending, now(), p.TenantID, id); err != nil {
+				w.ContentHash, w.ParentHash, version, w.OriginInstanceID, w.SizeBytes, string(fm), w.ACLRuleID, w.ACLConfigHash, store.StatusPending, now(), p.TenantID, id); err != nil {
 				return err
 			}
 		}
@@ -190,7 +178,7 @@ func (s *Store) PutDocument(ctx context.Context, p rag.Principal, w store.Docume
 				return err
 			}
 		}
-		if err := addChange(ctx, tx, changeRow{tenant: p.TenantID, collection: col, document: id, version: version, op: rag.ChangeUpsert}); err != nil {
+		if err := addChange(ctx, tx, store.ChangeRow{Tenant: p.TenantID, Collection: col, Document: id, Version: version, Op: rag.ChangeUpsert}); err != nil {
 			return err
 		}
 		doc, err = loadDocument(ctx, tx, p, w.Ref, false) // the writer sees what it just wrote
@@ -199,20 +187,14 @@ func (s *Store) PutDocument(ctx context.Context, p rag.Principal, w store.Docume
 	return doc, err
 }
 
-type docRow struct {
-	id      rag.DocumentID
-	version int64
-	deleted bool
-}
-
 // lookupDoc finds the document row by path; store.ErrNotFound when absent.
-func lookupDoc(ctx context.Context, q queryer, p rag.Principal, col rag.CollectionID, ref rag.DocRef) (docRow, error) {
-	var d docRow
+func lookupDoc(ctx context.Context, q queryer, p rag.Principal, col rag.CollectionID, ref rag.DocRef) (store.DocRow, error) {
+	var d store.DocRow
 	err := q.QueryRowContext(ctx,
 		"SELECT id, version, deleted_at IS NOT NULL FROM documents WHERE tenant_id = ? AND collection_id = ? AND path = ?",
-		p.TenantID, col, ref.Path).Scan(&d.id, &d.version, &d.deleted)
+		p.TenantID, col, ref.Path).Scan(&d.ID, &d.Version, &d.Deleted)
 	if errors.Is(err, sql.ErrNoRows) {
-		return docRow{}, fmt.Errorf("document %s/%s: %w", ref.Collection, ref.Path, store.ErrNotFound)
+		return store.DocRow{}, fmt.Errorf("document %s/%s: %w", ref.Collection, ref.Path, store.ErrNotFound)
 	}
 	return d, err
 }
@@ -222,18 +204,10 @@ func dropChunks(ctx context.Context, tx *sql.Tx, p rag.Principal, id rag.Documen
 	return err
 }
 
-type changeRow struct {
-	tenant     rag.TenantID
-	collection rag.CollectionID
-	document   rag.DocumentID
-	version    int64
-	op         rag.ChangeOp
-}
-
-func addChange(ctx context.Context, tx *sql.Tx, c changeRow) error {
+func addChange(ctx context.Context, tx *sql.Tx, c store.ChangeRow) error {
 	_, err := tx.ExecContext(ctx,
 		"INSERT INTO changes (tenant_id, collection_id, document_id, version, op) VALUES (?, ?, ?, ?, ?)",
-		c.tenant, c.collection, c.document, c.version, c.op)
+		c.Tenant, c.Collection, c.Document, c.Version, c.Op)
 	return err
 }
 
@@ -256,7 +230,7 @@ func loadDocument(ctx context.Context, q queryer, p rag.Principal, ref rag.DocRe
 	err = q.QueryRowContext(ctx, `SELECT d.id, d.content_hash, d.parent_hash, d.version, d.origin_instance_id,
 		d.size_bytes, d.front_matter, d.status, d.deleted_at IS NOT NULL, d.updated_at
 		FROM documents d JOIN collections c ON c.tenant_id = d.tenant_id AND c.id = d.collection_id
-		WHERE d.tenant_id = ? AND c.name = ? AND d.path = ? AND `+readACL, args...).
+		WHERE d.tenant_id = ? AND c.name = ? AND d.path = ? AND `+readACL(4), args...).
 		Scan(&d.ID, &d.ContentHash, &d.ParentHash, &d.Version, &d.OriginInstanceID, &d.SizeBytes, &fm, &d.Status, &d.Deleted, &updated)
 	if errors.Is(err, sql.ErrNoRows) {
 		return rag.Document{}, fmt.Errorf("document %s/%s: %w", ref.Collection, ref.Path, store.ErrNotFound)
@@ -270,7 +244,7 @@ func loadDocument(ctx context.Context, q queryer, p rag.Principal, ref rag.DocRe
 	if len(d.FrontMatter) == 0 {
 		d.FrontMatter = nil
 	}
-	if d.UpdatedAt, err = time.Parse(timeLayout, updated); err != nil {
+	if d.UpdatedAt, err = time.Parse(store.TimeLayout, updated); err != nil {
 		return rag.Document{}, err
 	}
 	rows, err := q.QueryContext(ctx,
@@ -285,9 +259,9 @@ func loadDocument(ctx context.Context, q queryer, p rag.Principal, ref rag.DocRe
 			return rag.Document{}, err
 		}
 		switch mode {
-		case modeRead:
+		case store.ModeRead:
 			d.ReadGroups = append(d.ReadGroups, group)
-		case modeWrite:
+		case store.ModeWrite:
 			d.WriteGroups = append(d.WriteGroups, group)
 		default:
 			return rag.Document{}, fmt.Errorf("document %s/%s: unknown group mode %q", ref.Collection, ref.Path, mode)
@@ -307,13 +281,13 @@ func (s *Store) DeleteDocument(ctx context.Context, p rag.Principal, ref rag.Doc
 		if err != nil {
 			return err
 		}
-		if found.deleted {
+		if found.Deleted {
 			return fmt.Errorf("document %s/%s: %w", ref.Collection, ref.Path, store.ErrNotFound)
 		}
-		if err := checkWrite(ctx, tx, p, found.id); err != nil {
+		if err := checkWrite(ctx, tx, p, found.ID); err != nil {
 			return err
 		}
-		id, version := found.id, found.version+1
+		id, version := found.ID, found.Version+1
 		at := now()
 		if _, err := tx.ExecContext(ctx, "UPDATE documents SET version = ?, deleted_at = ?, updated_at = ? WHERE tenant_id = ? AND id = ?",
 			version, at, at, p.TenantID, id); err != nil {
@@ -322,7 +296,7 @@ func (s *Store) DeleteDocument(ctx context.Context, p rag.Principal, ref rag.Doc
 		if err := dropChunks(ctx, tx, p, id); err != nil {
 			return err
 		}
-		return addChange(ctx, tx, changeRow{tenant: p.TenantID, collection: col, document: id, version: version, op: rag.ChangeDelete})
+		return addChange(ctx, tx, store.ChangeRow{Tenant: p.TenantID, Collection: col, Document: id, Version: version, Op: rag.ChangeDelete})
 	})
 }
 
@@ -342,7 +316,7 @@ func (s *Store) GetChunk(ctx context.Context, p rag.Principal, id rag.ChunkID) (
 		return rag.Chunk{}, err
 	}
 	c, err := scanChunk(s.ro.QueryRowContext(ctx, "SELECT "+chunkColumns+` FROM chunks WHERE tenant_id = ? AND id = ?
-		AND EXISTS (SELECT 1 FROM documents d WHERE d.tenant_id = chunks.tenant_id AND d.id = chunks.document_id AND `+readACL+")",
+		AND EXISTS (SELECT 1 FROM documents d WHERE d.tenant_id = chunks.tenant_id AND d.id = chunks.document_id AND `+readACL(3)+")",
 		args...))
 	if errors.Is(err, sql.ErrNoRows) {
 		return rag.Chunk{}, fmt.Errorf("chunk %s: %w", id, store.ErrNotFound)
@@ -358,7 +332,7 @@ func (s *Store) ListChunks(ctx context.Context, p rag.Principal, ref rag.DocRef)
 	}
 	rows, err := s.ro.QueryContext(ctx, "SELECT "+chunkColumns+` FROM chunks WHERE tenant_id = ? AND document_id =
 		(SELECT d.id FROM documents d JOIN collections c ON c.tenant_id = d.tenant_id AND c.id = d.collection_id
-		 WHERE d.tenant_id = chunks.tenant_id AND c.name = ? AND d.path = ? AND `+readACL+`) ORDER BY ordinal`,
+		 WHERE d.tenant_id = chunks.tenant_id AND c.name = ? AND d.path = ? AND `+readACL(4)+`) ORDER BY ordinal`,
 		args...)
 	if err != nil {
 		return nil, err
@@ -378,7 +352,7 @@ func (s *Store) ListChunks(ctx context.Context, p rag.Principal, ref rag.DocRef)
 // Changes returns the collection's feed entries after the cursor.
 func (s *Store) Changes(ctx context.Context, p rag.Principal, collection string, after int64, limit int) ([]rag.Change, error) {
 	if limit <= 0 {
-		limit = defaultChangeLimit
+		limit = store.DefaultChangeLimit
 	}
 	col, err := collectionID(ctx, s.ro, p, collection)
 	if err != nil {
@@ -390,7 +364,7 @@ func (s *Store) Changes(ctx context.Context, p rag.Principal, collection string,
 	}
 	rows, err := s.ro.QueryContext(ctx, `SELECT seq, document_id, version, op, at FROM changes
 		WHERE tenant_id = ? AND collection_id = ? AND seq > ?
-		AND EXISTS (SELECT 1 FROM documents d WHERE d.tenant_id = changes.tenant_id AND d.id = changes.document_id AND `+readACL+`)
+		AND EXISTS (SELECT 1 FROM documents d WHERE d.tenant_id = changes.tenant_id AND d.id = changes.document_id AND `+readACL(4)+`)
 		ORDER BY seq LIMIT ?`, append(args, limit)...)
 	if err != nil {
 		return nil, err
@@ -403,7 +377,7 @@ func (s *Store) Changes(ctx context.Context, p rag.Principal, collection string,
 		if err := rows.Scan(&c.Seq, &c.DocumentID, &c.Version, &c.Op, &at); err != nil {
 			return nil, err
 		}
-		if c.At, err = time.Parse(timeLayout, at); err != nil {
+		if c.At, err = time.Parse(store.TimeLayout, at); err != nil {
 			return nil, err
 		}
 		out = append(out, c)
