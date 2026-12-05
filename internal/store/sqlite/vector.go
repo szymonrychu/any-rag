@@ -20,10 +20,16 @@ const vec0MaxK = 4096
 // vecTable names the vec0 table of a space; its rowids are embeddings.id.
 func vecTable(space rag.SpaceID) string { return fmt.Sprintf("vec_space_%d", space) }
 
-// ensureVecTable creates the space's vec0 table (exhaustive cosine KNN).
+// ensureVecTable creates the space's vec0 table (exhaustive cosine KNN) and
+// backfills the embeddings it lacks (those stored before migration 00003).
 func ensureVecTable(ctx context.Context, tx *sql.Tx, space rag.SpaceID, dims int) error {
-	_, err := tx.ExecContext(ctx, fmt.Sprintf(
-		"CREATE VIRTUAL TABLE IF NOT EXISTS %s USING vec0(embedding float[%d] distance_metric=cosine)", vecTable(space), dims))
+	t := vecTable(space)
+	if _, err := tx.ExecContext(ctx, fmt.Sprintf(
+		"CREATE VIRTUAL TABLE IF NOT EXISTS %s USING vec0(embedding float[%d] distance_metric=cosine)", t, dims)); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, fmt.Sprintf(`INSERT INTO %[1]s (rowid, embedding)
+		SELECT id, vector FROM embeddings WHERE space_id = ? AND id NOT IN (SELECT rowid FROM %[1]s)`, t), space)
 	return err
 }
 
@@ -118,11 +124,11 @@ func (s *Store) KNN(ctx context.Context, p rag.Principal, q store.VectorQuery) (
 	if err != nil {
 		return nil, err
 	}
-	groups, err := json.Marshal(append([]string{}, p.Groups...))
+	groups, err := store.GroupsJSON(p)
 	if err != nil {
 		return nil, err
 	}
-	args := []any{p.TenantID, q.Space, string(cols), p.BypassACL(), string(groups), encodeVector(q.Vector)}
+	args := []any{p.TenantID, q.Space, string(cols), p.BypassACL(), groups, encodeVector(q.Vector)}
 	if !s.bruteForce {
 		hits, ok, err := store.NearestChunks(q.K, vec0MaxK, func(limit int) ([]store.WindowMatch, error) {
 			return s.windowMatches(ctx, visibleChunks+`,

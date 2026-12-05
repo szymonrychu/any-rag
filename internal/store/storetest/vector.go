@@ -212,6 +212,37 @@ func RunVector(t *testing.T, open Opener, exact bool) {
 		}
 	})
 
+	t.Run("KNNReturnsOnlyTheQueriedSpace", func(t *testing.T) {
+		f := vecSetup(t, open)
+		small, err := f.s.RegisterSpace(ctx, embed.Space{Provider: "stub", Model: "small", Dims: 4}, 256)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.s.CreateCollection(ctx, f.a, rag.CollectionSpec{Name: "small"}, small); err != nil {
+			t.Fatal(err)
+		}
+		v := make([]float32, vecDims)
+		v[0] = 1
+		f.put(t, f.a, "docs", "big.md", "r1", "same", "big")
+		f.put(t, f.a, "small", "small.md", "r1", "same", "small")
+		f.embed(t, f.a, store.Embedding{ChunkHash: "same", Vector: v}, store.Embedding{ChunkHash: "big", Vector: v})
+		if err := f.s.PutEmbeddings(ctx, f.a, small, []store.Embedding{{ChunkHash: "same", Vector: v[:4]}, {ChunkHash: "small", Vector: v[:4]}}); err != nil {
+			t.Fatal(err)
+		}
+		reader := rag.Principal{Subject: "u", TenantID: f.a.TenantID, Groups: []string{"r1"}}
+		for _, c := range []struct {
+			space rag.SpaceID
+			col   string
+			q     []float32
+			want  []rag.ChunkID
+		}{{f.vs, "docs", v, []rag.ChunkID{"big.md#0", "big.md#1"}}, {small, "small", v[:4], []rag.ChunkID{"small.md#0", "small.md#1"}}} {
+			got, err := f.s.KNN(ctx, reader, store.VectorQuery{Space: c.space, Collections: []string{c.col}, Vector: c.q, K: 10})
+			if err != nil || !slices.Equal(hitIDs(got), c.want) {
+				t.Errorf("KNN in %s = %v, %v; want %v", c.col, hitIDs(got), err, c.want)
+			}
+		}
+	})
+
 	t.Run("DocumentIsReadyOnceEveryChunkHashHasAnEmbedding", func(t *testing.T) {
 		f := vecSetup(t, open)
 		status := func(path string) rag.DocStatus {

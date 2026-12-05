@@ -54,17 +54,26 @@ func NearestChunks(k, ceiling int, fetch func(limit int) ([]WindowMatch, error))
 			return nil, false, err
 		}
 		hits = TopChunks(ms, k)
-		windows := map[[2]string]bool{}
-		for _, m := range ms {
-			windows[[2]string{m.ChunkHash, fmt.Sprint(m.Window)}] = true
-		}
 		switch {
-		case len(hits) == k || len(windows) < limit:
+		case len(hits) == k || CountWindows(ms) < limit:
 			return hits, true, nil
 		case limit == ceiling:
 			return nil, false, nil
 		}
 	}
+}
+
+// CountWindows counts the distinct windows among matches.
+func CountWindows(ms []WindowMatch) int {
+	type window struct {
+		hash string
+		n    int
+	}
+	seen := map[window]bool{}
+	for _, m := range ms {
+		seen[window{m.ChunkHash, m.Window}] = true
+	}
+	return len(seen)
 }
 
 // CheckDims reports a vector whose length differs from the space's dimensions.

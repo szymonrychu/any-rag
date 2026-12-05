@@ -3,7 +3,6 @@ package postgres
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -74,9 +73,46 @@ func (s *Store) PutEmbeddings(ctx context.Context, p rag.Principal, space rag.Sp
 	})
 }
 
-// KNN scans the space's HNSW index with the read-group filter in the WHERE
-// clause; iterative scans keep the index walking until enough readable windows
-// are found, and the window limit grows until they cover K chunks.
+// visibleChunks is the FROM and WHERE of the chunks c (of documents d) in the
+// queried collections the principal may read ($1 tenant, $2 collection names,
+// $3 and $4 the read-group join); %[1]d is the space id.
+const visibleChunks = `chunks c
+	JOIN documents d ON d.tenant_id = c.tenant_id AND d.id = c.document_id
+	JOIN collections col ON col.tenant_id = d.tenant_id AND col.id = d.collection_id
+	WHERE c.tenant_id = $1 AND col.space_id = %[1]d AND col.name = ANY($2)
+	AND d.status = 'ready' AND d.deleted_at IS NULL AND `
+
+// knnIndexQuery returns the $6 nearest readable windows of the space. The
+// ORDER BY distance LIMIT runs on embeddings alone, filtered by the partial
+// index predicate (space id inlined) and the index expression (dimensions
+// inlined), so the planner walks embeddings_hnsw_<space>; readability is a
+// correlated EXISTS, planned as a nested-loop semijoin probing chunks_hash per
+// index candidate, which keeps the index order. The windows are then joined to
+// their readable chunks.
+func knnIndexQuery(space rag.SpaceID, dims int) string {
+	return fmt.Sprintf(`WITH knn AS MATERIALIZED (
+		SELECT e.chunk_hash, e."window", (e.vector::halfvec(%[2]d)) <=> $5::halfvec(%[2]d) AS distance FROM embeddings e
+		WHERE e.space_id = %[1]d AND e.tenant_id = $1
+		AND EXISTS (SELECT 1 FROM `+visibleChunks+readACL(3)+` AND c.chunk_hash = e.chunk_hash)
+		ORDER BY distance LIMIT $6)
+	SELECT e.chunk_hash, e."window", c.id, c.document_id, e.distance FROM knn e, `+visibleChunks+readACL(3)+`
+	AND c.chunk_hash = e.chunk_hash`, space, dims)
+}
+
+// knnExactQuery returns every readable window of the space with its distance;
+// without ORDER BY it cannot use the index, so nothing is missed.
+func knnExactQuery(space rag.SpaceID, dims int) string {
+	return fmt.Sprintf(`SELECT e.chunk_hash, e."window", c.id, c.document_id,
+		(e.vector::halfvec(%[2]d)) <=> $5::halfvec(%[2]d) FROM embeddings e, `+visibleChunks+readACL(3)+`
+	AND e.space_id = %[1]d AND e.tenant_id = $1 AND c.chunk_hash = e.chunk_hash`, space, dims)
+}
+
+// KNN walks the space's HNSW index with an iterative scan, which keeps
+// visiting candidates until LIMIT readable windows pass the ACL filter; the
+// limit grows until the windows cover K chunks. A scan that stops short of
+// the limit with fewer than K chunks (the readable set is small, or the scan
+// hit hnsw.max_scan_tuples) is answered by the exact scan, so a query never
+// returns fewer hits than the principal can read.
 func (s *Store) KNN(ctx context.Context, p rag.Principal, q store.VectorQuery) ([]store.VectorHit, error) {
 	dims, err := spaceDims(ctx, s.db, q.Space)
 	if err != nil {
@@ -88,36 +124,32 @@ func (s *Store) KNN(ctx context.Context, p rag.Principal, q store.VectorQuery) (
 	if q.K <= 0 || len(q.Collections) == 0 {
 		return nil, nil
 	}
-	// The space id and dimensions are integers from the database, inlined so
-	// the planner can match the partial index predicate and expression.
-	query := fmt.Sprintf(`WITH visible AS (
-		SELECT c.id, c.document_id, c.chunk_hash FROM chunks c
-		JOIN documents d ON d.tenant_id = c.tenant_id AND d.id = c.document_id
-		JOIN collections col ON col.tenant_id = d.tenant_id AND col.id = d.collection_id
-		WHERE c.tenant_id = $1 AND col.space_id = %[1]d AND col.name = ANY($2)
-		AND d.status = 'ready' AND d.deleted_at IS NULL
-		AND ($3 OR EXISTS (SELECT 1 FROM document_groups g WHERE g.tenant_id = d.tenant_id AND g.document_id = d.id
-			AND g.mode = 'read' AND g.group_name IN (SELECT jsonb_array_elements_text($4::jsonb))))),
-	knn AS MATERIALIZED (
-		SELECT e.chunk_hash, e."window", (e.vector::halfvec(%[2]d)) <=> $5::halfvec(%[2]d) AS distance FROM embeddings e
-		WHERE e.space_id = %[1]d AND e.tenant_id = $1 AND e.chunk_hash IN (SELECT chunk_hash FROM visible)
-		ORDER BY distance LIMIT $6)
-	SELECT knn.chunk_hash, knn."window", v.id, v.document_id, knn.distance FROM knn JOIN visible v ON v.chunk_hash = knn.chunk_hash`,
-		q.Space, dims)
-	groups, err := json.Marshal(append([]string{}, p.Groups...))
+	args, err := withACL(p, p.TenantID, q.Collections)
 	if err != nil {
 		return nil, err
 	}
-	args := []any{p.TenantID, q.Collections, p.BypassACL(), string(groups), pgvector.NewHalfVector(q.Vector)}
+	args = append(args, pgvector.NewHalfVector(q.Vector))
 	var hits []store.VectorHit
 	err = s.readTx(ctx, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, "SET LOCAL hnsw.iterative_scan = relaxed_order"); err != nil {
 			return err
 		}
+		short := false
 		var err error
 		hits, _, err = store.NearestChunks(q.K, 0, func(limit int) ([]store.WindowMatch, error) {
-			return windowMatches(ctx, tx, query, append(args, limit)...)
+			// ef_search at least the limit (pgvector's maximum is 1000) keeps recall up.
+			if _, err := tx.ExecContext(ctx, "SELECT set_config('hnsw.ef_search', $1, true)", fmt.Sprint(min(max(limit, 40), 1000))); err != nil {
+				return nil, err
+			}
+			ms, err := windowMatches(ctx, tx, knnIndexQuery(q.Space, dims), append(args, limit)...)
+			short = store.CountWindows(ms) < limit
+			return ms, err
 		})
+		if err != nil || !short || len(hits) == q.K {
+			return err
+		}
+		ms, err := windowMatches(ctx, tx, knnExactQuery(q.Space, dims), args...)
+		hits = store.TopChunks(ms, q.K)
 		return err
 	})
 	return hits, err
