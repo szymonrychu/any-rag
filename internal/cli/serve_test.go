@@ -6,11 +6,13 @@ import (
 	"net"
 	"net/http"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/szymonrychu/any-rag/internal/auth/authtest"
 	"github.com/szymonrychu/any-rag/internal/cli"
 	"github.com/szymonrychu/any-rag/internal/config"
 	"github.com/szymonrychu/any-rag/internal/embed"
@@ -23,23 +25,6 @@ func TestServeRefusesNonLoopbackWithoutAuth(t *testing.T) {
 			_, err := runCLI(t, "serve", "--listen", listen, "--config", cfgFile(t, "log:\n  level: info\n"))
 			if got := cli.ExitCode(err); got != cli.ExitConfig {
 				t.Fatalf("exit code = %d (err %v), want %d", got, err, cli.ExitConfig)
-			}
-		})
-	}
-}
-
-// An issuer must not unlock a public bind while no OIDC verification exists:
-// serve would still authenticate everyone as the local principal.
-func TestServeRefusesIssuerUntilOIDCIsWired(t *testing.T) {
-	for _, listen := range []string{"0.0.0.0:0", "127.0.0.1:0"} {
-		t.Run(listen, func(t *testing.T) {
-			cfg := "auth:\n  oidc:\n    issuer: https://issuer.example.com\n"
-			_, err := runCLI(t, "serve", "--listen", listen, "--config", cfgFile(t, cfg))
-			if got := cli.ExitCode(err); got != cli.ExitConfig {
-				t.Fatalf("exit code = %d (err %v), want %d", got, err, cli.ExitConfig)
-			}
-			if err == nil || !strings.Contains(err.Error(), "not available") {
-				t.Fatalf("error %v does not say OIDC verification is not available", err)
 			}
 		})
 	}
@@ -78,34 +63,41 @@ func (constEmbedder) EmbedDocuments(_ context.Context, ts []string) ([][]float32
 	return out, nil
 }
 
-// TestServeRunsAPIAndWorkerAndStopsOnCancel runs the real serve command: an
-// upload over HTTP is embedded by the worker role, and cancelling the context
-// shuts the command down cleanly.
-func TestServeRunsAPIAndWorkerAndStopsOnCancel(t *testing.T) {
+// startServe runs the real serve command with cfg on listen and returns the
+// base URL (on 127.0.0.1), the result channel and the cancel of its context.
+func startServe(t *testing.T, cfg, listen string) (string, <-chan error, context.CancelFunc) {
+	t.Helper()
 	var logs syncBuf
 	listening := make(chan net.Addr, 1)
 	root := cli.NewRootCmd(cli.WithOnListen(func(a net.Addr) { listening <- a }), cli.WithEngineOptions(engine.WithLocalFactory(func(config.Embedder) (embed.Embedder, error) {
 		return constEmbedder{}, nil
 	})))
 	root.SetErr(&logs)
-	cfg := "embedders:\n  e: {kind: local, model: m}\ncollections:\n  - {name: docs, embedder: e}\n" +
-		"access:\n  rules:\n    - {collection: '*', path: '**', read: [r], write: [w]}\n"
-	root.SetArgs([]string{"serve", "--listen", "127.0.0.1:0", "--config", cfgFile(t, cfg),
+	root.SetArgs([]string{"serve", "--listen", listen, "--config", cfgFile(t, cfg),
 		"--database-url", "file:" + filepath.Join(t.TempDir(), "a.db")})
 	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	done := make(chan error, 1)
-	go func() { done <- root.ExecuteContext(ctx) }()
-
-	var base string
+	done, finished := make(chan error, 1), make(chan struct{})
+	go func() { done <- root.ExecuteContext(ctx); close(finished) }()
+	t.Cleanup(func() { cancel(); <-finished })
 	select {
 	case a := <-listening:
-		base = "http://" + a.String()
+		return "http://127.0.0.1:" + strconv.Itoa(a.(*net.TCPAddr).Port), done, cancel
 	case err := <-done:
 		t.Fatalf("serve returned %v before listening: %s", err, logs.String())
 	case <-time.After(30 * time.Second):
 		t.Fatalf("serve never listened: %s", logs.String())
 	}
+	return "", nil, nil
+}
+
+const serveCfg = "embedders:\n  e: {kind: local, model: m}\ncollections:\n  - {name: docs, embedder: e}\n" +
+	"access:\n  admins: [admins]\n  rules:\n    - {collection: '*', path: '**', read: [r], write: [w]}\n"
+
+// TestServeRunsAPIAndWorkerAndStopsOnCancel runs the real serve command: an
+// upload over HTTP is embedded by the worker role, and cancelling the context
+// shuts the command down cleanly.
+func TestServeRunsAPIAndWorkerAndStopsOnCancel(t *testing.T) {
+	base, done, cancel := startServe(t, serveCfg, "127.0.0.1:0")
 	resp, err := http.Post(base+"/api/v1/collections/docs/documents?path=a.md", "text/markdown", strings.NewReader("# A\n\nhello world\n"))
 	if err != nil {
 		t.Fatal(err)
@@ -135,6 +127,78 @@ func TestServeRunsAPIAndWorkerAndStopsOnCancel(t *testing.T) {
 			t.Fatalf("serve returned %v after cancel, want nil", err)
 		}
 	case <-time.After(30 * time.Second):
-		t.Fatalf("serve did not stop after cancel; logs: %s", logs.String())
+		t.Fatal("serve did not stop after cancel")
+	}
+}
+
+// TestServeWithIssuerRequiresTokens runs serve on a non-loopback address with
+// an in-test issuer: no token, an expired or wrong-audience token is 401 with
+// the resource metadata named (never the local principal), the tenant comes
+// from the token, and groups gate reads and writes.
+func TestServeWithIssuerRequiresTokens(t *testing.T) {
+	iss := authtest.New(t)
+	cfg := serveCfg + "server:\n  public_url: https://rag.example.com\n" +
+		"auth:\n  oidc: {issuer: '" + iss.URL + "', audience: " + authtest.Audience + "}\n  claims: {groups: groups, tenant: org}\n"
+	base, _, _ := startServe(t, cfg, "0.0.0.0:0")
+	call := func(method, path, tok, body string) (int, http.Header, string) {
+		t.Helper()
+		req, _ := http.NewRequest(method, base+path, strings.NewReader(body))
+		if tok != "" {
+			req.Header.Set("Authorization", "Bearer "+tok)
+		}
+		if body != "" && strings.HasPrefix(body, "{") {
+			req.Header.Set("Content-Type", "application/json")
+		} else if body != "" {
+			req.Header.Set("Content-Type", "text/markdown")
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		b, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, resp.Header, string(b)
+	}
+	tok := func(org string, groups ...string) string {
+		return iss.Token(t, map[string]any{"org": org, "groups": groups})
+	}
+	acme := tok("acme", "admins", "w", "r")
+
+	for name, bad := range map[string]string{
+		"no token":       "",
+		"expired":        iss.Token(t, map[string]any{"org": "acme", "groups": []string{"r"}, "exp": time.Now().Add(-time.Hour).Unix()}),
+		"wrong audience": iss.Token(t, map[string]any{"org": "acme", "groups": []string{"r"}, "aud": "other"}),
+	} {
+		code, h, _ := call("GET", "/api/v1/whoami", bad, "")
+		if code != http.StatusUnauthorized || h.Get("WWW-Authenticate") != `Bearer resource_metadata="https://rag.example.com/.well-known/oauth-protected-resource"` {
+			t.Errorf("%s: whoami = %d %q, want 401 naming the resource metadata", name, code, h.Get("WWW-Authenticate"))
+		}
+	}
+	if code, _, body := call("GET", "/.well-known/oauth-protected-resource", "", ""); code != 200 || !strings.Contains(body, `"authorization_servers":["`+iss.URL+`"]`) {
+		t.Errorf("resource metadata = %d %s", code, body)
+	}
+
+	steps := []struct {
+		name, method, path, tok, body string
+		want                          int
+		has                           string
+	}{
+		{"whoami carries the token tenant", "GET", "/api/v1/whoami", acme, "", 200, `"tenant_id":"acme"`},
+		{"admin creates a collection", "POST", "/api/v1/collections", acme, `{"name":"notes","embedder":"e"}`, 201, ""},
+		{"writer uploads", "POST", "/api/v1/collections/notes/documents?path=a.md", acme, "# A\n\nhello\n", 202, ""},
+		{"reader reads", "GET", "/api/v1/collections/notes/documents/a.md", tok("acme", "r"), "", 200, `"path":"a.md"`},
+		{"missing write group", "POST", "/api/v1/collections/notes/documents?path=b.md", tok("acme", "r"), "# B\n", 403, ""},
+		{"missing read group", "GET", "/api/v1/collections/notes/documents/a.md", tok("acme", "w"), "", 404, ""},
+		{"wildcard claim reads nothing", "GET", "/api/v1/collections/notes/documents/a.md", tok("acme", "*"), "", 404, ""},
+		{"wildcard claim writes nothing", "POST", "/api/v1/collections/notes/documents?path=c.md", tok("acme", "*"), "# C\n", 403, ""},
+		{"cross-tenant read", "GET", "/api/v1/collections/notes/documents/a.md", tok("globex", "admins", "w", "r"), "", 404, ""},
+		{"cross-tenant list", "GET", "/api/v1/collections", tok("globex", "admins", "w", "r"), "", 200, "[]"},
+		{"cross-tenant delete", "DELETE", "/api/v1/collections/notes", tok("globex", "admins"), "", 404, ""},
+	}
+	for _, st := range steps {
+		code, _, body := call(st.method, st.path, st.tok, st.body)
+		if code != st.want || !strings.Contains(body, st.has) {
+			t.Fatalf("%s: %s %s = %d %s, want %d containing %q", st.name, st.method, st.path, code, body, st.want, st.has)
+		}
 	}
 }

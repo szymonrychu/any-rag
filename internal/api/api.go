@@ -14,12 +14,9 @@ import (
 	"github.com/szymonrychu/any-rag/internal/rag"
 )
 
-// ErrUnauthenticated is returned by an Authenticator for a request without
-// valid credentials; the API answers 401.
-var ErrUnauthenticated = errors.New("unauthenticated")
-
-// Authenticator derives the principal of a request. It is the seam OIDC
-// plugs into: until then the server uses Local.
+// Authenticator derives the principal of a request: rag.ErrUnauthenticated
+// gives 401, rag.ErrForbidden 403. serve installs Local, or the OIDC verifier
+// of internal/auth when an issuer is configured.
 type Authenticator func(r *http.Request) (rag.Principal, error)
 
 // Local authenticates every request as p (local, unauthenticated mode).
@@ -39,11 +36,26 @@ type Options struct {
 	// (a worker-only instance).
 	Service rag.Service
 	// Auth derives the principal; required with Service.
-	Auth      Authenticator
+	Auth Authenticator
+	// Resource, when set (token authentication), is served as RFC 9728
+	// protected resource metadata and named in the WWW-Authenticate header
+	// of every 401.
+	Resource  *ProtectedResource
 	MaxUpload int64
 	Grace     time.Duration
 	Log       *slog.Logger
 }
+
+// ProtectedResource is the RFC 9728 metadata of this resource server. any-rag
+// is never an authorization server: it only points at the issuer.
+type ProtectedResource struct {
+	Resource               string   `json:"resource"`
+	AuthorizationServers   []string `json:"authorization_servers"`
+	BearerMethodsSupported []string `json:"bearer_methods_supported"`
+}
+
+// MetadataPath is where the protected resource metadata is served.
+const MetadataPath = "/.well-known/oauth-protected-resource"
 
 // Server is the HTTP server of one any-rag instance.
 type Server struct {
@@ -65,7 +77,7 @@ func New(o Options) *Server {
 	}
 	s := &Server{o: o, mux: http.NewServeMux()}
 	for _, rt := range s.routes() {
-		if rt.needsService && o.Service == nil {
+		if rt.needs == needService && o.Service == nil || rt.needs == needResource && o.Resource == nil {
 			continue
 		}
 		s.mux.HandleFunc(rt.pattern, rt.h)
@@ -82,6 +94,10 @@ type status struct {
 
 func (s *Server) healthz(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, status{"ok"})
+}
+
+func (s *Server) resourceMetadata(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, s.o.Resource)
 }
 
 func (s *Server) readyz(w http.ResponseWriter, r *http.Request) {

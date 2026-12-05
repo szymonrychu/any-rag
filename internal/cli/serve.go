@@ -6,11 +6,13 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 
 	"github.com/spf13/cobra"
 
 	"github.com/szymonrychu/any-rag/internal/api"
+	"github.com/szymonrychu/any-rag/internal/auth"
 	"github.com/szymonrychu/any-rag/internal/config"
 	"github.com/szymonrychu/any-rag/internal/engine"
 )
@@ -22,7 +24,7 @@ func newServeCmd(deps *rootDeps) *cobra.Command {
 		Use:   "serve",
 		Short: "Run the HTTP service (API and queue worker, per server.roles)",
 		Long: "Serve the HTTP API and run queue workers, as selected by server.roles.\n\n" +
-			"A listen address that is not loopback is refused unless --insecure is given: until OIDC verification lands every client acts as the local principal.",
+			"With auth.oidc.issuer set every API request needs a bearer token from that issuer. Without it every client acts as the local principal, so a listen address that is not loopback is refused unless --insecure is given.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			cfg, err := loadConfig(cmd)
@@ -32,12 +34,7 @@ func newServeCmd(deps *rootDeps) *cobra.Command {
 			if cmd.Flags().Changed("listen") {
 				cfg.Server.Listen = listen
 			}
-			if cfg.Auth.OIDC.Issuer != "" {
-				// serve authenticates every request as the local principal until
-				// M18 wires OIDC verification, so an issuer must not count as auth.
-				return &ConfigError{Err: errors.New("auth.oidc.issuer is set but OIDC verification is not available yet in this build")}
-			}
-			if err := api.CheckBind(cfg.Server.Listen, false, insecure); err != nil {
+			if err := api.CheckBind(cfg.Server.Listen, cfg.Auth.OIDC.Issuer != "", insecure); err != nil {
 				return &ConfigError{Err: err}
 			}
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
@@ -57,16 +54,25 @@ func runServe(ctx context.Context, cmd *cobra.Command, cfg *config.Config, deps 
 		return err
 	}
 	defer func() { err = errors.Join(err, e.Close()) }()
+	o := api.Options{Log: log}
+	if cfg.Server.Has(config.RoleAPI) {
+		o.Service, o.Auth = e, api.Local(e.LocalPrincipal())
+		if iss := cfg.Auth.OIDC.Issuer; iss != "" {
+			v, err := auth.New(ctx, cfg.Auth, cfg.Tenancy, e.Resolve)
+			if err != nil {
+				return err
+			}
+			o.Auth = v.Authenticate
+			o.Resource = &api.ProtectedResource{Resource: strings.TrimSuffix(cfg.Server.PublicURL, "/"),
+				AuthorizationServers: []string{iss}, BearerMethodsSupported: []string{"header"}}
+		}
+	}
 	ln, err := net.Listen("tcp", cfg.Server.Listen)
 	if err != nil {
 		return err
 	}
 	if deps.onListen != nil {
 		deps.onListen(ln.Addr())
-	}
-	o := api.Options{Log: log}
-	if cfg.Server.Has(config.RoleAPI) {
-		o.Service, o.Auth = e, api.Local(e.LocalPrincipal())
 	}
 	srv := api.New(o)
 	wctx, cancel := context.WithCancel(ctx)

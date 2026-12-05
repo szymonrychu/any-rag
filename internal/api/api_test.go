@@ -184,7 +184,7 @@ func TestErrorsMapToStatuses(t *testing.T) {
 	close(gate)
 	e := newEngine(t, gate)
 	u := newTestServer(t, e, api.Local(e.LocalPrincipal())).URL + "/api/v1"
-	denied := newTestServer(t, e, func(*http.Request) (rag.Principal, error) { return rag.Principal{}, api.ErrUnauthenticated }).URL + "/api/v1"
+	denied := newTestServer(t, e, func(*http.Request) (rag.Principal, error) { return rag.Principal{}, rag.ErrUnauthenticated }).URL + "/api/v1"
 	reader := newTestServer(t, e, api.Local(rag.Principal{Subject: "r", TenantID: "default", Groups: []string{"x"}})).URL + "/api/v1"
 
 	for _, tc := range []struct {

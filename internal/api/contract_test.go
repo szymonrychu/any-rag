@@ -50,7 +50,9 @@ func newContract(t *testing.T) *contract {
 	gate := make(chan struct{})
 	close(gate)
 	e := newEngine(t, gate)
-	ts := newTestServer(t, e, api.Local(e.LocalPrincipal()))
+	ts := httptest.NewServer(api.New(api.Options{Service: e, Auth: api.Local(e.LocalPrincipal()),
+		Resource: &api.ProtectedResource{Resource: "https://rag.example.com", AuthorizationServers: []string{"https://idp.example.com"}, BearerMethodsSupported: []string{"header"}}}).Handler())
+	t.Cleanup(ts.Close)
 	return &contract{t: t, router: router, base: ts.URL, seen: map[string]bool{}}
 }
 
@@ -98,6 +100,7 @@ func TestOpenAPIContractHoldsForEveryRoute(t *testing.T) {
 
 	c.call("GET", "/healthz", "", nil, 200)
 	c.call("GET", "/readyz", "", nil, 200)
+	c.call("GET", "/.well-known/oauth-protected-resource", "", nil, 200)
 	c.call("GET", "/api/v1/whoami", "", nil, 200)
 	c.call("GET", "/api/v1/collections", "", nil, 200)
 	c.call("POST", "/api/v1/collections", js, []byte(`{"name":"notes","embedder":"e"}`), 201)

@@ -6,8 +6,12 @@ import (
 	"time"
 )
 
-// ErrForbidden means the principal lacks a write group for the target.
+// ErrForbidden means the principal lacks a write group for the target, or a
+// token lacks a required claim.
 var ErrForbidden = errors.New("forbidden")
+
+// ErrUnauthenticated means a request carries no valid credentials (HTTP 401).
+var ErrUnauthenticated = errors.New("unauthenticated")
 
 // Errors every Service implementation returns, matched with errors.Is.
 var (

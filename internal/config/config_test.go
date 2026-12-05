@@ -362,7 +362,7 @@ func TestLoadStrictTypes(t *testing.T) {
 				}
 			}},
 		{name: "env fractional for int", env: map[string]string{"ANY_RAG_QUEUE__WORKERS": "3.7"}, wantErr: "queue.workers"},
-		{name: "env string for bool", env: map[string]string{"ANY_RAG_TENANCY__REQUIRE_CLAIM": "true"},
+		{name: "env string for bool", yaml: "auth:\n  claims:\n    tenant: org\n", env: map[string]string{"ANY_RAG_TENANCY__REQUIRE_CLAIM": "true"},
 			check: func(t *testing.T, c *config.Config) {
 				if !c.Tenancy.RequireClaim {
 					t.Error("require_claim not true")
@@ -456,5 +456,28 @@ func TestValidateRejectsMalformedAccessGlob(t *testing.T) {
 	cfg.Access.Rules = []config.AccessRule{{Collection: "*", Path: "docs/[x"}}
 	if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "access.rules[0]") {
 		t.Fatalf("error %v, want mention of access.rules[0]", err)
+	}
+}
+
+func TestValidateRequiresTokenAuthSettings(t *testing.T) {
+	for name, tc := range map[string]struct {
+		mut  func(*config.Config)
+		want string
+	}{
+		"issuer without audience": {func(c *config.Config) {
+			c.Auth.OIDC.Issuer, c.Server.PublicURL = "https://idp.example.com", "https://rag.example.com"
+		}, "auth.oidc.audience"},
+		"issuer without public url": {func(c *config.Config) {
+			c.Auth.OIDC.Issuer, c.Auth.OIDC.Audience = "https://idp.example.com", "any-rag"
+		}, "server.public_url"},
+		"require claim without one": {func(c *config.Config) { c.Tenancy.RequireClaim = true }, "tenancy.require_claim"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg := config.Default()
+			tc.mut(&cfg)
+			if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("error %v, want mention of %s", err, tc.want)
+			}
+		})
 	}
 }

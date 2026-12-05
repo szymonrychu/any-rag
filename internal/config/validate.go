@@ -88,6 +88,17 @@ func (c Config) Validate() error {
 	if c.Queue.MaxAttempts < 1 {
 		bad("queue.max_attempts: must be at least 1")
 	}
+	if c.Auth.OIDC.Issuer != "" {
+		if c.Auth.OIDC.Audience == "" {
+			bad("auth.oidc.audience: required when auth.oidc.issuer is set")
+		}
+		if c.Server.PublicURL == "" {
+			bad("server.public_url: required when auth.oidc.issuer is set (it names the protected resource)")
+		}
+	}
+	if c.Tenancy.RequireClaim && c.Auth.Claims.Tenant == "" {
+		bad("tenancy.require_claim: needs auth.claims.tenant")
+	}
 	if err := c.Access.Validate(); err != nil {
 		errs = append(errs, err)
 	}
