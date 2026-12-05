@@ -9,6 +9,10 @@ import (
 	"strings"
 )
 
+// ErrInvalid marks an error caused by invalid configuration; the CLI maps it to
+// the config exit code (78) wherever it surfaces.
+var ErrInvalid = errors.New("invalid configuration")
+
 // roles are the valid server roles; Default enables all of them.
 var roles = []string{"api", "mcp", "ui", "worker"}
 

@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
   pull_request:
+    # "labeled" exists for the label-gated local-model job only; every other
+    # job skips label events, since the code did not change.
     types: [opened, synchronize, reopened, labeled]
   workflow_dispatch:
 
@@ -15,6 +17,7 @@ env:
 
 jobs:
   lint:
+    if: github.event.action != 'labeled'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -22,6 +25,7 @@ jobs:
       - run: mise run lint
 
   test:
+    if: github.event.action != 'labeled'
     strategy:
       fail-fast: false
       matrix:
@@ -33,6 +37,7 @@ jobs:
       - run: mise run test
 
   docs:
+    if: github.event.action != 'labeled'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -44,7 +49,10 @@ jobs:
   # Optional: runs the real MiniLM embedding test (skipped in the normal test job).
   # Triggered manually or on the "local-model" PR label; the model files are cached.
   local-model:
-    if: github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'local-model')
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (contains(github.event.pull_request.labels.*.name, 'local-model') &&
+       (github.event.action != 'labeled' || github.event.label.name == 'local-model'))
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -52,13 +60,14 @@ jobs:
       - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
           path: ${{ runner.temp }}/model-cache
-          key: any-rag-minilm-${{ hashFiles('internal/models/models.go') }}
+          key: any-rag-minilm-${{ hashFiles('internal/models/*.go', 'internal/models/checksums.json') }}
       - run: go test -count=1 -run TestMiniLMEmbedsOffline -v ./internal/embed/local
         env:
           ANY_RAG_TEST_LOCAL_MODEL: "1"
           ANY_RAG_TEST_MODEL_CACHE: ${{ runner.temp }}/model-cache
 
   postgres:
+    if: github.event.action != 'labeled'
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -84,6 +93,7 @@ jobs:
         run: go test -count=1 -v ./internal/store/postgres/...
 
   build:
+    if: github.event.action != 'labeled'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -100,6 +110,7 @@ jobs:
         run: go build -trimpath -o "dist/any-rag-${{ matrix.goos }}-${{ matrix.goarch }}" ./cmd/any-rag
 
   gitleaks:
+    if: github.event.action != 'labeled'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

@@ -3,12 +3,14 @@ package cli_test
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/szymonrychu/any-rag/internal/cli"
+	"github.com/szymonrychu/any-rag/internal/config"
 )
 
 func runCLI(t *testing.T, args ...string) (string, error) {
@@ -105,6 +107,13 @@ func TestConfigErrorsExitConfigCode(t *testing.T) {
 				t.Errorf("exit code = %d (err %v), want 78", got, err)
 			}
 		})
+	}
+}
+
+func TestInvalidConfigSentinelExitsConfigCode(t *testing.T) {
+	err := fmt.Errorf("embedder %q: %w: dimensions mismatch", "mini", config.ErrInvalid)
+	if got := cli.ExitCode(err); got != cli.ExitConfig {
+		t.Errorf("exit code = %d, want %d", got, cli.ExitConfig)
 	}
 }
 

@@ -5,6 +5,7 @@ import (
 	"text/tabwriter"
 
 	"github.com/spf13/cobra"
+	"github.com/szymonrychu/any-rag/internal/models"
 )
 
 func newModelsCmd(deps *rootDeps) *cobra.Command {
@@ -39,21 +40,21 @@ func newModelsCmd(deps *rootDeps) *cobra.Command {
 			}
 			mgr := deps.modelManager(cfg.Models.CacheDir)
 			if len(args) == 0 {
-				for _, s := range mgr.List() {
-					args = append(args, s.Repo)
-				}
+				args = mgr.Repos()
 			}
+			pull := make([]models.Model, 0, len(args))
 			for _, name := range args {
-				if _, ok := mgr.Lookup(name); !ok {
+				m, ok := mgr.Lookup(name)
+				if !ok {
 					return &UsageError{Err: fmt.Errorf("unknown model %q (see: any-rag models list)", name)}
 				}
+				pull = append(pull, m)
 			}
-			for _, name := range args {
-				if err := mgr.Pull(cmd.Context(), name); err != nil {
+			for _, m := range pull {
+				if err := mgr.Pull(cmd.Context(), m.Repo); err != nil {
 					return err
 				}
-				dir, _ := mgr.Dir(name)
-				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "pulled %s to %s\n", name, dir)
+				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "pulled %s to %s\n", m.Repo, mgr.Dir(m))
 			}
 			return nil
 		},

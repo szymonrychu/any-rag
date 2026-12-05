@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -153,14 +154,15 @@ func TestAppliesPrefixesAndReportsSpace(t *testing.T) {
 func TestRejectsUnknownModelAndRevisionMismatch(t *testing.T) {
 	f := newFixture(t)
 	cases := map[string]func(*config.Embedder){
-		"unknown model":     func(c *config.Embedder) { c.Model = "org/other" },
-		"revision mismatch": func(c *config.Embedder) { c.Revision = "deadbeef" },
+		"unknown model":       func(c *config.Embedder) { c.Model = "org/other" },
+		"revision mismatch":   func(c *config.Embedder) { c.Revision = "deadbeef" },
+		"dimensions mismatch": func(c *config.Embedder) { c.Dimensions = 512 },
 	}
 	for name, mut := range cases {
 		c := config.Embedder{Kind: config.EmbedderKindLocal, Model: repo}
 		mut(&c)
-		if _, err := local.New(c, f.mgr, f.opts...); err == nil {
-			t.Errorf("%s: want error", name)
+		if _, err := local.New(c, f.mgr, f.opts...); !errors.Is(err, config.ErrInvalid) {
+			t.Errorf("%s: err = %v, want config.ErrInvalid", name, err)
 		}
 	}
 }

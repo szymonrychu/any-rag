@@ -73,10 +73,7 @@ func TestPullDownloadsVerifiedFilesThenIsOffline(t *testing.T) {
 	if !m.Ready("org/tiny") {
 		t.Fatal("not ready after pull")
 	}
-	dir, err := m.Dir("org/tiny")
-	if err != nil {
-		t.Fatal(err)
-	}
+	dir := m.Dir(fixtureModel())
 	got, err := os.ReadFile(filepath.Join(dir, "onnx", "model.onnx"))
 	if err != nil || string(got) != fixtures["onnx/model.onnx"] {
 		t.Fatalf("model file = %q, %v", got, err)
@@ -101,7 +98,7 @@ func TestPullRefusesChecksumMismatchAndKeepsNothing(t *testing.T) {
 	if m.Ready("org/tiny") {
 		t.Fatal("ready after a refused download")
 	}
-	dir, _ := m.Dir("org/tiny")
+	dir := m.Dir(fixtureModel())
 	if _, err := os.Stat(filepath.Join(dir, "onnx", "model.onnx")); !os.IsNotExist(err) {
 		t.Fatalf("tampered file left on disk: %v", err)
 	}
@@ -113,7 +110,7 @@ func TestPullRepairsCorruptedCacheFile(t *testing.T) {
 	if err := m.Pull(context.Background(), "org/tiny"); err != nil {
 		t.Fatal(err)
 	}
-	dir, _ := m.Dir("org/tiny")
+	dir := m.Dir(fixtureModel())
 	if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte("corrupt"), 0o600); err != nil {
 		t.Fatal(err)
 	}
