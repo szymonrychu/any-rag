@@ -33,21 +33,13 @@ func TestLongParagraphYieldsOverlappingWindowsWithinLimit(t *testing.T) {
 			t.Errorf("window %d lacks heading path", i)
 		}
 	}
-	// overlap: the trailing words of window i are exactly the leading words of window i+1
-	for i := 0; i+1 < len(ws); i++ {
-		a := strings.Fields(strings.TrimPrefix(ws[i], "Head\n\n"))
-		b := strings.Fields(strings.TrimPrefix(ws[i+1], "Head\n\n"))
-		n := 0
-		for k := 1; k <= min(len(a), len(b)); k++ {
-			if strings.Join(a[len(a)-k:], " ") == strings.Join(b[:k], " ") {
-				n = k
-			}
-		}
-		if n == 0 {
-			t.Fatalf("windows %d and %d share no words: %q | %q", i, i+1, a, b)
-		}
-		if got := EstimateTokens(strings.Join(b[:n], " ")); got > overlap+1 {
-			t.Errorf("windows %d and %d overlap %q is %d tokens, want <= %d", i, i+1, b[:n], got, overlap)
+	// overlap: about 16 tokens (64 bytes) of whole words repeat at the start of the next window
+	for i, want := range []string{
+		"wxxxm wxxxxn wo wxp wxxq wxxxr wxxxxs wt wxu wxxv wxxxw wxxxxx",
+		"wx wxy wxxz wxxxa wxxxxb wc wxd wxxe wxxxf wxxxxg wh wxi wxxj",
+	} {
+		if !strings.HasSuffix(ws[i], " "+want) || !strings.HasPrefix(ws[i+1], "Head\n\n"+want+" ") {
+			t.Errorf("windows %d and %d do not overlap by %q:\n%q\n%q", i, i+1, want, ws[i], ws[i+1])
 		}
 	}
 	last := strings.Fields(ws[len(ws)-1])

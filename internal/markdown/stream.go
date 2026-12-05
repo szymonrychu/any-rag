@@ -5,20 +5,22 @@ import (
 	"bytes"
 	"errors"
 	"io"
-	"unicode"
 
 	"github.com/yuin/goldmark"
+	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/extension"
+	east "github.com/yuin/goldmark/extension/ast"
 	"github.com/yuin/goldmark/text"
 )
 
 const (
-	// DefaultSectionBytes is the size at which Stream starts looking for a
-	// safe boundary to close the current section.
+	// DefaultSectionBytes is the buffer size at which Stream parses and emits
+	// every complete top-level block.
 	DefaultSectionBytes = 256 << 10
-	// maxFrontMatterBytes bounds how long Stream waits for a closing front
-	// matter fence before treating the leading block as body.
-	maxFrontMatterBytes = 1 << 20
+	// maxSectionBytes caps the buffer: a single top-level block (or front
+	// matter) larger than this is cut at the cap, so chunks may then differ
+	// from Parse of the whole input.
+	maxSectionBytes = 4 << 20
 )
 
 // StreamOptions tunes Stream.
@@ -29,11 +31,15 @@ type StreamOptions struct {
 
 // Stream reads markdown from r and calls emit for every chunk, in order, with
 // the same chunks, offsets and hashes Parse returns for the whole input.
-// Memory is bounded by the largest section: input is cut into sections at
-// safe boundaries, a blank line outside a fenced code block followed by an
-// ATX heading or a plain paragraph line at column 0, once the section holds
-// SectionBytes. Each section is parsed alone; the heading stack, ordinal and
-// offsets carry over. An error from emit stops the stream and is returned.
+// Input is buffered in whole lines; once the buffer holds SectionBytes it is
+// parsed with goldmark and every top-level block before the last one is
+// emitted, because a later line can only extend the last block. The last
+// block and anything after it start the next buffer; the heading stack,
+// ordinal and offsets carry over. A buffer with a single block keeps reading,
+// up to maxSectionBytes. Memory is bounded by the largest top-level block
+// (capped) plus SectionBytes. Known difference from Parse: a link reference
+// definition only resolves links in its own section, which matters only for
+// heading titles. An error from emit stops the stream and is returned.
 func Stream(r io.Reader, opts StreamOptions, emit func(Chunk) error) (map[string]any, error) {
 	target := opts.SectionBytes
 	if target <= 0 {
@@ -42,6 +48,7 @@ func Stream(r io.Reader, opts StreamOptions, emit func(Chunk) error) (map[string
 	s := &streamer{
 		w:      &walker{emit: emit},
 		target: target,
+		next:   target,
 		md:     goldmark.New(goldmark.WithExtensions(extension.Table)),
 	}
 	br := bufio.NewReaderSize(r, 64<<10)
@@ -74,7 +81,7 @@ func Stream(r io.Reader, opts StreamOptions, emit func(Chunk) error) (map[string
 			break
 		}
 	}
-	if err := s.flush(); err != nil {
+	if err := s.process(true); err != nil {
 		return nil, err
 	}
 	return s.fm, nil
@@ -84,15 +91,11 @@ type streamer struct {
 	w      *walker
 	md     goldmark.Markdown
 	target int
+	next   int // buffer size that triggers the next parse
 	buf    []byte
+	base   int // start of the body in buf: after front matter, else 0
 	fm     map[string]any
-	nlines int // lines fed so far
-
-	fence    fence  // open fenced code block, if any
-	htmlEnd  []byte // lower-case end marker of an open HTML block (types 1-5)
-	listCol  int    // content column of the last top-level list marker, 0 outside a list
-	sawBlank bool   // a blank line outside a fence ends the buffer
-	fmOpen   bool   // inside a possible leading front matter block
+	fmDone bool // front matter decided
 }
 
 // feed normalises one raw line (a lone CR inside it makes several) and adds it.
@@ -130,257 +133,93 @@ func isPlain(b []byte) bool {
 }
 
 func (s *streamer) add(line []byte, nl bool) error {
-	if s.nlines == 0 && string(line) == "---" && nl {
-		s.fmOpen = true
-	} else if s.fmOpen && (string(line) == "---" || len(s.buf) > maxFrontMatterBytes) {
-		s.fmOpen = false
-	}
-	s.nlines++
-	if !s.fence.open() && s.htmlEnd == nil && s.sawBlank && !s.fmOpen && len(s.buf) >= s.target && safeStart(line) {
-		if err := s.flush(); err != nil {
-			return err
-		}
-	}
 	s.buf = append(s.buf, line...)
 	if nl {
 		s.buf = append(s.buf, '\n')
 	}
-	s.track(line)
-	return nil
-}
-
-// fence is an open fenced code block: its character, opening run length,
-// quote depth, and the largest indent a closing fence may have.
-type fence struct {
-	char      byte // 0 when no fence is open
-	n         int
-	depth     int
-	maxCloser int
-}
-
-func (f fence) open() bool { return f.char != 0 }
-
-// closes reports whether line closes f; ended is true when the line left the
-// quote the fence opened in, which ends the fence without being a closer.
-func (f fence) closes(line []byte) (closer, ended bool) {
-	rest, depth := stripQuotes(line, f.depth)
-	if depth < f.depth {
-		return false, true
-	}
-	ind, rest := leadingCols(rest)
-	if ind > f.maxCloser || len(rest) == 0 || rest[0] != f.char {
-		return false, false
-	}
-	n := runLen(rest, f.char)
-	return n >= f.n && len(bytes.Trim(rest[n:], " \t")) == 0, false
-}
-
-// track updates the fence, HTML block and blank-line state with an added line.
-func (s *streamer) track(line []byte) {
-	if s.htmlEnd != nil {
-		if bytes.Contains(bytes.ToLower(line), s.htmlEnd) {
-			s.htmlEnd = nil
-		}
-		return
-	}
-	if s.fence.open() {
-		closer, ended := s.fence.closes(line)
-		if !ended {
-			if closer {
-				s.fence = fence{}
-			}
-			return
-		}
-		s.fence = fence{}
-	}
-	rest, depth := stripQuotes(line, 1<<30)
-	if f, ok := s.fenceStart(rest, depth); ok {
-		s.fence, s.sawBlank = f, false
-		return
-	}
-	if end := s.htmlStart(rest); end != nil {
-		if !bytes.Contains(bytes.ToLower(rest), end) {
-			s.htmlEnd = end
-		}
-		s.sawBlank = false
-		return
-	}
-	s.sawBlank = len(bytes.Trim(line, " \t")) == 0
-	if !s.sawBlank && depth == 0 {
-		ind, r := leadingCols(rest)
-		switch m := markerLen(r); {
-		case m > 0 && ind <= 3:
-			s.listCol = ind + m
-		case ind == 0:
-			s.listCol = 0
-		}
-	}
-}
-
-// fenceStart recognises an opening code fence in rest (quote markers already
-// stripped), possibly after list markers.
-func (s *streamer) fenceStart(rest []byte, depth int) (fence, bool) {
-	col, marked := 0, false
-	for {
-		ind, r := leadingCols(rest)
-		col += ind
-		m := markerLen(r)
-		if m == 0 {
-			rest = r
-			break
-		}
-		col, marked, rest = col+m, true, r[m:]
-	}
-	if len(rest) == 0 || (rest[0] != '`' && rest[0] != '~') {
-		return fence{}, false
-	}
-	n := runLen(rest, rest[0])
-	if n < 3 || (rest[0] == '`' && bytes.IndexByte(rest[n:], '`') >= 0) {
-		return fence{}, false
-	}
-	maxCloser := 3
-	switch {
-	case marked:
-		maxCloser = col + 3
-	case s.listCol > 0:
-		maxCloser = s.listCol + 3
-	}
-	if !marked && col > maxCloser {
-		return fence{}, false
-	}
-	return fence{char: rest[0], n: n, depth: depth, maxCloser: maxCloser}, true
-}
-
-// htmlStart returns the lower-case end marker of a CommonMark HTML block of
-// type 1 to 5 starting at rest, or nil.
-func (s *streamer) htmlStart(rest []byte) []byte {
-	ind, r := leadingCols(rest)
-	if ind > 3+s.listCol || len(r) == 0 || r[0] != '<' {
+	if len(s.buf) < s.next {
 		return nil
 	}
-	l := bytes.ToLower(r[:min(len(r), 16)])
-	for _, tag := range []string{"<pre", "<script", "<style", "<textarea"} {
-		if bytes.HasPrefix(l, []byte(tag)) {
-			if rest := l[len(tag):]; len(rest) == 0 || rest[0] == ' ' || rest[0] == '\t' || rest[0] == '>' {
-				return []byte("</" + tag[1:] + ">")
-			}
-		}
-	}
-	switch {
-	case bytes.HasPrefix(l, []byte("<!--")):
-		return []byte("-->")
-	case bytes.HasPrefix(l, []byte("<?")):
-		return []byte("?>")
-	case bytes.HasPrefix(l, []byte("<![cdata[")):
-		return []byte("]]>")
-	case len(l) > 2 && l[1] == '!' && l[2] >= 'a' && l[2] <= 'z':
-		return []byte(">")
-	}
-	return nil
+	return s.process(false)
 }
 
-// stripQuotes removes up to max leading block quote markers from line and
-// returns the rest and how many it removed.
-func stripQuotes(line []byte, max int) ([]byte, int) {
-	depth := 0
-	for depth < max {
-		ind, r := leadingCols(line)
-		if ind > 3 || len(r) == 0 || r[0] != '>' {
-			break
-		}
-		r = r[1:]
-		if len(r) > 0 && (r[0] == ' ' || r[0] == '\t') {
-			r = r[1:]
-		}
-		line, depth = r, depth+1
-	}
-	return line, depth
+// grow defers the next parse until the buffer has grown by at least a section
+// and at least doubled, so a long block costs linear, not quadratic, parsing.
+func (s *streamer) grow() {
+	s.next = len(s.buf) + max(s.target, len(s.buf))
 }
 
-// leadingCols returns the indent of b in columns (tab stops of 4) and the rest.
-func leadingCols(b []byte) (int, []byte) {
-	col := 0
-	for i, c := range b {
-		switch c {
-		case ' ':
-			col++
-		case '\t':
-			col += 4 - col%4
-		default:
-			return col, b[i:]
+// process parses the buffer and emits every top-level block before the last
+// one. The last block may still grow with later input, so it and everything
+// after it stay buffered. With eof, or once the buffer exceeds
+// maxSectionBytes, the whole buffer is emitted.
+func (s *streamer) process(eof bool) error {
+	full := eof || len(s.buf) > maxSectionBytes
+	if !s.fmDone {
+		if !full && bytes.HasPrefix(s.buf, []byte(fmOpen)) && !fmClosed(s.buf) {
+			s.grow()
+			return nil
 		}
-	}
-	return col, nil
-}
-
-// markerLen returns the length of a bullet or ordered list marker at the start
-// of b plus the spaces after it, or 0.
-func markerLen(b []byte) int {
-	i := 0
-	switch {
-	case len(b) > 0 && (b[0] == '-' || b[0] == '+' || b[0] == '*'):
-		i = 1
-	default:
-		for i < len(b) && i < 9 && b[i] >= '0' && b[i] <= '9' {
-			i++
-		}
-		if i == 0 || i >= len(b) || (b[i] != '.' && b[i] != ')') {
-			return 0
-		}
-		i++
-	}
-	if i >= len(b) || (b[i] != ' ' && b[i] != '\t') {
-		return 0
-	}
-	for i < len(b) && (b[i] == ' ' || b[i] == '\t') {
-		i++
-	}
-	return i
-}
-
-func runLen(t []byte, c byte) int {
-	n := 0
-	for n < len(t) && t[n] == c {
-		n++
-	}
-	return n
-}
-
-// safeStart reports whether line, after a blank line, starts a block that
-// cannot continue the previous one: an ATX heading, or a paragraph line at
-// column 0 that is no list marker, quote, table, HTML, indented code or fence.
-func safeStart(line []byte) bool {
-	if len(line) == 0 {
-		return false
-	}
-	if line[0] == '#' {
-		return true
-	}
-	r := rune(line[0])
-	return line[0] >= 0x80 || unicode.IsLetter(r)
-}
-
-// flush parses the buffered section and emits its chunks.
-func (s *streamer) flush() error {
-	if len(s.buf) == 0 {
-		return nil
-	}
-	w := s.w
-	w.src, w.base, w.lastStart, w.lastLine = s.buf, 0, 0, 0
-	if w.absByte == 0 && s.nlines > 0 && s.fm == nil {
 		fm, body, err := splitFrontMatter(s.buf)
 		if err != nil {
 			return err
 		}
-		s.fm, w.base = fm, body
+		s.fm, s.base, s.fmDone = fm, body, true
 	}
-	root := s.md.Parser().Parse(text.NewReader(s.buf[w.base:]))
-	w.block(root, false)
+	body := s.buf[s.base:]
+	root := s.md.Parser().Parse(text.NewReader(body))
+	var stop ast.Node
+	cut := len(s.buf)
+	if !full {
+		stop = lastOpen(root)
+		switch {
+		case stop == nil && len(bytes.TrimSpace(body)) == 0:
+			// only blank lines: nothing to emit, drop them
+		case stop == nil || stop.PreviousSibling() == nil:
+			s.grow()
+			return nil
+		default:
+			cut = s.base + bytes.LastIndexByte(body[:blockStart(stop)], '\n') + 1
+		}
+	}
+	w := s.w
+	w.src, w.base, w.lastStart, w.lastLine = s.buf, s.base, 0, 0
+	for c := root.FirstChild(); c != stop; c = c.NextSibling() {
+		w.node(c, false)
+	}
 	if w.err != nil {
 		return w.err
 	}
-	w.absByte += len(s.buf)
-	w.absLine += bytes.Count(s.buf, []byte("\n"))
-	s.buf = s.buf[:0]
+	w.absByte += cut
+	w.absLine += bytes.Count(s.buf[:cut], []byte("\n"))
+	s.buf = s.buf[:copy(s.buf, s.buf[cut:])]
+	s.base = 0
+	s.next = len(s.buf) + s.target
 	return nil
+}
+
+// lastOpen returns the last top-level block of root, the one later input
+// may still extend. A table is made from a paragraph when that closes, and
+// the lines before its header stay a paragraph, so a table directly after a
+// paragraph counts as part of it.
+func lastOpen(root ast.Node) ast.Node {
+	n := root.LastChild()
+	for n != nil {
+		if _, ok := n.(*east.Table); !ok {
+			break
+		}
+		p, ok := n.PreviousSibling().(*ast.Paragraph)
+		if !ok {
+			break
+		}
+		n = p
+	}
+	return n
+}
+
+// fmClosed reports whether buf, which starts with a front matter fence, holds
+// its closing fence.
+func fmClosed(buf []byte) bool {
+	rest := buf[len(fmOpen):]
+	return bytes.HasPrefix(rest, []byte(fmEmptyClose)) || bytes.Contains(rest, []byte(fmClose))
 }

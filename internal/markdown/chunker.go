@@ -150,34 +150,39 @@ type walker struct {
 }
 
 func (w *walker) block(n ast.Node, inQuote bool) {
+	for c := n.FirstChild(); c != nil; c = c.NextSibling() {
+		w.node(c, inQuote)
+	}
+}
+
+// node emits the chunks of one block.
+func (w *walker) node(c ast.Node, inQuote bool) {
 	textKind, itemKind := KindParagraph, KindListItem
 	if inQuote {
 		textKind, itemKind = KindQuote, KindQuote
 	}
-	for c := n.FirstChild(); c != nil; c = c.NextSibling() {
-		switch v := c.(type) {
-		case *ast.Heading:
-			w.heading(v)
-		case *ast.Paragraph, *ast.TextBlock:
-			w.emitLines(c, textKind, "")
-		case *ast.FencedCodeBlock:
-			w.emitLines(c, KindCode, string(v.Language(w.body())))
-		case *ast.CodeBlock:
-			w.emitLines(c, KindCode, "")
-		case *ast.HTMLBlock:
-			// offsets point at the raw HTML block; the text is tag-stripped
-			w.emitLines(c, textKind, "")
-		case *ast.List:
-			for it := v.FirstChild(); it != nil; it = it.NextSibling() {
-				w.emitLineSpan(it, itemKind)
-			}
-		case *ast.Blockquote:
-			w.block(v, true)
-		case *east.Table:
-			w.emitLineSpan(c, KindTable)
-		default:
-			w.block(c, inQuote)
+	switch v := c.(type) {
+	case *ast.Heading:
+		w.heading(v)
+	case *ast.Paragraph, *ast.TextBlock:
+		w.emitLines(c, textKind, "")
+	case *ast.FencedCodeBlock:
+		w.emitLines(c, KindCode, string(v.Language(w.body())))
+	case *ast.CodeBlock:
+		w.emitLines(c, KindCode, "")
+	case *ast.HTMLBlock:
+		// offsets point at the raw HTML block; the text is tag-stripped
+		w.emitLines(c, textKind, "")
+	case *ast.List:
+		for it := v.FirstChild(); it != nil; it = it.NextSibling() {
+			w.emitLineSpan(it, itemKind)
 		}
+	case *ast.Blockquote:
+		w.block(v, true)
+	case *east.Table:
+		w.emitLineSpan(c, KindTable)
+	default:
+		w.block(c, inQuote)
 	}
 }
 
