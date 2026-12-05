@@ -3,16 +3,19 @@ package postgres_test
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"math/rand/v2"
 	"net/url"
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/pgvector/pgvector-go"
 	"github.com/szymonrychu/any-rag/internal/embed"
+	"github.com/szymonrychu/any-rag/internal/queue"
 	"github.com/szymonrychu/any-rag/internal/rag"
 	"github.com/szymonrychu/any-rag/internal/store"
 	"github.com/szymonrychu/any-rag/internal/store/postgres"
@@ -187,8 +190,8 @@ func assertRecall(ctx context.Context, t *testing.T, s store.Store, db *sql.DB, 
 			}
 		}
 	}
-	if recall := float64(found) / (queries * k); recall < 0.9 {
-		t.Errorf("recall at %d on 10000 windows = %.3f, want >= 0.9", k, recall)
+	if recall := float64(found) / (queries * k); recall < 0.95 {
+		t.Errorf("recall at %d on 10000 windows = %.3f, want >= 0.95", k, recall)
 	}
 }
 
@@ -224,5 +227,89 @@ func TestLexicalHonoursTheCollectionLanguage(t *testing.T) {
 	}
 	if _, err := s.CreateCollection(ctx, p, rag.CollectionSpec{Name: "bad", FTSLanguage: "klingon"}, space); err == nil {
 		t.Error("CreateCollection accepted an unknown fts_language")
+	}
+}
+
+// The simple-language branch of the lexical UNION ALL must walk the GIN index
+// on chunks.tsv: the plan of the real query text over a corpus where the
+// searched word is rare, without any enable_* switch.
+func TestLexicalPlansAnIndexScanOnTheTsvGIN(t *testing.T) {
+	ctx := context.Background()
+	s, dbURL := openURL(t)
+	const chunks = 10000
+	space, err := s.RegisterSpace(ctx, embed.Space{Provider: "stub", Model: "lex", Dims: 2}, 256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CreateCollection(ctx, rag.Principal{TenantID: "default", Admin: true}, rag.CollectionSpec{Name: "docs"}, space); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("pgx", dbURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	for _, seed := range []string{
+		`INSERT INTO documents (id, tenant_id, collection_id, path, content_hash, origin_instance_id, status)
+			SELECT 'd' || i, 'default', c.id, i || '.md', 'x', 'o', 'ready' FROM generate_series(1, ` + fmt.Sprint(chunks) + `) i, collections c`,
+		`INSERT INTO chunks (id, tenant_id, document_id, ordinal, kind, chunk_hash, text, start_line, end_line, start_byte, end_byte)
+			SELECT 'c' || i, 'default', 'd' || i, 0, 'paragraph', 'h' || i,
+			'filler word' || i || CASE WHEN i % 500 = 0 THEN ' needle' ELSE '' END, 0, 0, 0, 0 FROM generate_series(1, ` + fmt.Sprint(chunks) + `) i`,
+		"ANALYZE",
+	} {
+		if _, err := db.ExecContext(ctx, seed); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows, err := db.QueryContext(ctx, "EXPLAIN "+postgres.LexicalQuery(), "default", []string{"docs"}, true, "[]", "needle", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = rows.Close() }()
+	var plan strings.Builder
+	for rows.Next() {
+		var line string
+		if err := rows.Scan(&line); err != nil {
+			t.Fatal(err)
+		}
+		plan.WriteString(line + "\n")
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(plan.String(), "chunks_tsv") {
+		t.Errorf("lexical plan does not use the GIN index chunks_tsv:\n%s", plan.String())
+	}
+}
+
+// A job enqueued through another connection pool (another replica) wakes a
+// worker sleeping on an hour-long poll: only LISTEN/NOTIFY can cross stores.
+func TestNotifyWakesAWorkerOfAnotherStore(t *testing.T) {
+	ctx := context.Background()
+	a, dbURL := openURL(t)
+	b, err := postgres.Open(ctx, dbURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = b.Close() })
+	got := make(chan rag.JobID, 1)
+	w := &queue.Worker{Backend: a, Name: "w", Lease: time.Minute, Poll: time.Hour,
+		Handlers: map[rag.JobKind]queue.Handler{rag.JobEmbedDocument: func(_ context.Context, j queue.Claimed) error { got <- j.ID; return nil }}}
+	rctx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() { _ = w.Run(rctx, 1); close(done) }()
+	defer func() { cancel(); <-done }()
+	time.Sleep(500 * time.Millisecond) // let the loop drain once and sleep
+	id, err := b.EnqueueJob(ctx, rag.Principal{TenantID: "default"}, queue.Enqueue{Kind: rag.JobEmbedDocument, Payload: json.RawMessage(`{}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case j := <-got:
+		if j != id {
+			t.Fatalf("ran %s, want %s", j, id)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("NOTIFY from another store did not wake the worker")
 	}
 }

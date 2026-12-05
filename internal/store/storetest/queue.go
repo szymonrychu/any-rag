@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -299,5 +300,92 @@ func RunQueue(t *testing.T, open Opener) {
 		case <-time.After(10 * time.Second):
 			t.Fatal("enqueue did not wake the sleeping worker")
 		}
+	})
+
+	t.Run("FailAfterPayloadReplacedRunsAtOnceDespiteBackoff", func(t *testing.T) {
+		f := setup(t, open)
+		id := enqueue(t, f.s, f.a, "doc-1", 1, 0)
+		j, _ := claimOne(t, f.s, time.Minute)
+		enqueue(t, f.s, f.a, "doc-1", 2, 0)
+		if err := f.s.FailJob(ctx, j, "boom", time.Hour, false); err != nil {
+			t.Fatal(err)
+		}
+		next, ok := claimOne(t, f.s, time.Minute)
+		if !ok || next.ID != id || payloadV(t, next) != 2 {
+			t.Fatalf("rerun = %+v, %v; want job %s with payload v2 without waiting out the backoff", next, ok, id)
+		}
+	})
+
+	t.Run("HandlerPanicIsAFailureNotACrash", func(t *testing.T) {
+		f := setup(t, open)
+		id := enqueue(t, f.s, f.a, "", 1, 1)
+		w := worker(f.s, time.Minute, func(context.Context, queue.Claimed) error { panic("boom") })
+		if err := w.Drain(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if got := wantStatus(t, f.s, f.a, id, rag.JobDead); !strings.Contains(got.LastError, "boom") {
+			t.Fatalf("last error %q does not name the panic", got.LastError)
+		}
+	})
+
+	t.Run("ZeroLeaseAndPollUseDefaults", func(t *testing.T) {
+		f := setup(t, open)
+		id := enqueue(t, f.s, f.a, "", 1, 0)
+		w := &queue.Worker{Backend: f.s, Name: "w",
+			Handlers: map[rag.JobKind]queue.Handler{kind: func(context.Context, queue.Claimed) error { return nil }}}
+		if err := w.Drain(ctx); err != nil {
+			t.Fatal(err)
+		}
+		wantStatus(t, f.s, f.a, id, rag.JobDone)
+	})
+
+	t.Run("RunReapsAnExpiredLeaseAndRunsTheJob", func(t *testing.T) {
+		f := setup(t, open)
+		id := enqueue(t, f.s, f.a, "", 1, 0)
+		claimOne(t, f.s, 50*time.Millisecond) // a holder that died
+		time.Sleep(200 * time.Millisecond)
+		got := make(chan rag.JobID, 1)
+		w := worker(f.s, time.Minute, func(_ context.Context, j queue.Claimed) error { got <- j.ID; return nil })
+		rctx, cancel := context.WithCancel(ctx)
+		done := make(chan struct{})
+		go func() { _ = w.Run(rctx, 1); close(done) }()
+		defer func() { cancel(); <-done }()
+		select {
+		case j := <-got:
+			if j != id {
+				t.Fatalf("ran %s, want %s", j, id)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatal("Run did not reap the expired lease and run the job")
+		}
+	})
+
+	t.Run("ShutdownWithARunningJobLeavesItToTheReaper", func(t *testing.T) {
+		f := setup(t, open)
+		id := enqueue(t, f.s, f.a, "", 1, 0)
+		started := make(chan struct{})
+		w := worker(f.s, time.Minute, func(ctx context.Context, _ queue.Claimed) error {
+			close(started)
+			<-ctx.Done()
+			return ctx.Err()
+		})
+		rctx, cancel := context.WithCancel(ctx)
+		done := make(chan error, 1)
+		go func() { done <- w.Run(rctx, 1) }()
+		select {
+		case <-started:
+		case <-time.After(10 * time.Second):
+			t.Fatal("job did not start")
+		}
+		cancel()
+		select {
+		case err := <-done:
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("Run returned %v, want context.Canceled", err)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatal("Run did not return on shutdown")
+		}
+		wantStatus(t, f.s, f.a, id, rag.JobRunning) // neither failed nor completed: the lease expiry requeues it
 	})
 }

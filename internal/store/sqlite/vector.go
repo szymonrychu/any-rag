@@ -98,14 +98,13 @@ func (s *Store) PutEmbeddings(ctx context.Context, p rag.Principal, space rag.Sp
 // visibleChunks selects the chunks of ready, live documents in the queried
 // collections that the principal may read (?1 tenant, ?2 space, ?3 collection
 // names and ?5 groups as JSON arrays, ?4 admin).
-const visibleChunks = `WITH visible AS (
+var visibleChunks = `WITH visible AS (
 	SELECT c.id, c.document_id, c.chunk_hash FROM chunks c
 	JOIN documents d ON d.tenant_id = c.tenant_id AND d.id = c.document_id
 	JOIN collections col ON col.tenant_id = d.tenant_id AND col.id = d.collection_id
 	WHERE c.tenant_id = ?1 AND col.space_id = ?2 AND col.name IN (SELECT value FROM json_each(?3))
 	AND d.status = 'ready' AND d.deleted_at IS NULL
-	AND (?4 OR EXISTS (SELECT 1 FROM document_groups g WHERE g.tenant_id = d.tenant_id AND g.document_id = d.id
-		AND g.mode = 'read' AND g.group_name IN (SELECT value FROM json_each(?5)))))`
+	AND ` + readACL(4) + `)`
 
 // KNN answers from the vec0 table, falling back to the brute-force scan when
 // the readable windows exceed vec0's k limit; with BruteForce it always scans.

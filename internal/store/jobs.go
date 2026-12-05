@@ -60,7 +60,8 @@ const (
 	jobFail = `UPDATE jobs SET status = CASE WHEN payload <> {json} THEN 'queued' WHEN ? THEN 'failed'
 			WHEN attempts >= max_attempts THEN 'dead' ELSE 'queued' END,
 		attempts = CASE WHEN payload <> {json} THEN 0 ELSE attempts END,
-		last_error = ?, lease_owner = '', lease_until = NULL, run_after = {later}, updated_at = {now}` + jobGuard
+		last_error = ?, lease_owner = '', lease_until = NULL,
+		run_after = CASE WHEN payload <> {json} THEN {now} ELSE {later} END, updated_at = {now}` + jobGuard
 	jobReap = `UPDATE jobs SET status = CASE WHEN attempts >= max_attempts THEN 'dead' ELSE 'queued' END,
 		last_error = 'lease expired', lease_owner = '', lease_until = NULL, run_after = {now}, updated_at = {now}
 		WHERE status = 'running' AND lease_until < {now}`
@@ -164,7 +165,7 @@ func (j *Jobs) CompleteJob(ctx context.Context, c queue.Claimed) error {
 
 // FailJob queues c again after retryIn, or marks it dead or failed.
 func (j *Jobs) FailJob(ctx context.Context, c queue.Claimed, cause string, retryIn time.Duration, permanent bool) error {
-	return j.guarded(ctx, jobFail, c, string(c.Payload), permanent, string(c.Payload), cause, j.d.Duration(retryIn))
+	return j.guarded(ctx, jobFail, c, string(c.Payload), permanent, string(c.Payload), cause, string(c.Payload), j.d.Duration(retryIn))
 }
 
 // ReapJobs requeues running jobs whose lease expired.
@@ -202,8 +203,12 @@ func (j *Jobs) GetJob(ctx context.Context, p rag.Principal, id rag.JobID) (rag.J
 	return out, err
 }
 
-// timeScan reads a timestamp stored natively (Postgres) or as UTC text in the
-// migrations' strftime format (SQLite).
+// TimeLayout is the format of every SQLite timestamp column (see the
+// migration defaults).
+const TimeLayout = "2006-01-02T15:04:05.000Z"
+
+// timeScan reads a timestamp stored natively (Postgres) or as UTC text in
+// TimeLayout (SQLite).
 type timeScan struct{ t *time.Time }
 
 func (s timeScan) Scan(src any) error {
@@ -220,6 +225,6 @@ func (s timeScan) Scan(src any) error {
 }
 
 func (s timeScan) parse(v string) (err error) {
-	*s.t, err = time.Parse("2006-01-02T15:04:05.000Z", v)
+	*s.t, err = time.Parse(TimeLayout, v)
 	return err
 }

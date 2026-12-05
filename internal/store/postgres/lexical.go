@@ -14,7 +14,7 @@ import (
 // and its GIN index; collections with another fts_language are matched on a
 // vector built at query time in that language (no index: only their chunks
 // are scanned, and they are the exception).
-var lexicalQuery = func() string {
+func lexicalQuery() string {
 	branch := func(vec, lang, cond string) string {
 		return fmt.Sprintf(`SELECT c.id, c.document_id, ts_rank_cd(%[1]s, websearch_to_tsquery(%[2]s, $5)) AS score
 		FROM chunks c
@@ -28,7 +28,7 @@ var lexicalQuery = func() string {
 		UNION ALL ` +
 		branch("to_tsvector(col.fts_language::regconfig, c.text)", "col.fts_language::regconfig", "col.fts_language <> 'simple'") +
 		`) r ORDER BY score DESC, id LIMIT $6`
-}()
+}
 
 // Lexical ranks chunks with tsvector full-text search.
 func (s *Store) Lexical(ctx context.Context, p rag.Principal, q store.LexicalQuery) ([]store.LexicalHit, error) {
@@ -39,7 +39,7 @@ func (s *Store) Lexical(ctx context.Context, p rag.Principal, q store.LexicalQue
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, lexicalQuery, append(args, q.Query, q.K)...)
+	rows, err := s.db.QueryContext(ctx, lexicalQuery(), append(args, q.Query, q.K)...)
 	if err != nil {
 		return nil, err
 	}

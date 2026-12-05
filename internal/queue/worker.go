@@ -29,6 +29,12 @@ func Backoff(attempts int) time.Duration {
 	return d + rand.N(d/5+1) //nolint:gosec // jitter, not security
 }
 
+// Defaults for a Worker whose Lease or Poll is zero or negative.
+const (
+	DefaultLease = time.Minute
+	DefaultPoll  = 5 * time.Second
+)
+
 // Worker claims and runs jobs. Drain is the blocking local-mode loop; Run is
 // the service-mode loop. Both use the same claim, heartbeat and finish path.
 type Worker struct {
@@ -42,10 +48,26 @@ type Worker struct {
 	Log     *slog.Logger
 }
 
+// lease and poll apply the defaults to unset durations (a zero lease would
+// panic the heartbeat ticker; a zero poll would spin).
+func (w *Worker) lease() time.Duration {
+	if w.Lease <= 0 {
+		return DefaultLease
+	}
+	return w.Lease
+}
+
+func (w *Worker) poll() time.Duration {
+	if w.Poll <= 0 {
+		return DefaultPoll
+	}
+	return w.Poll
+}
+
 // Drain runs due jobs one at a time until none is claimable.
 func (w *Worker) Drain(ctx context.Context) error {
 	for {
-		js, err := w.Backend.ClaimJobs(ctx, w.Name, w.Lease, 1)
+		js, err := w.Backend.ClaimJobs(ctx, w.Name, w.lease(), 1)
 		if err != nil || len(js) == 0 {
 			return err
 		}
@@ -82,7 +104,7 @@ func (w *Worker) Run(ctx context.Context, n int) error {
 				case <-ctx.Done():
 					return
 				case <-wake:
-				case <-time.After(w.Poll):
+				case <-time.After(w.poll()):
 				}
 			}
 		})
@@ -99,14 +121,14 @@ func (w *Worker) run(ctx context.Context, j Claimed) error {
 	var beat sync.WaitGroup
 	stop := make(chan struct{})
 	beat.Go(func() {
-		t := time.NewTicker(w.Lease / 3)
+		t := time.NewTicker(w.lease() / 3)
 		defer t.Stop()
 		for {
 			select {
 			case <-stop:
 				return
 			case <-t.C:
-				if err := w.Backend.ExtendLease(ctx, j, w.Lease); errors.Is(err, ErrLeaseLost) {
+				if err := w.Backend.ExtendLease(ctx, j, w.lease()); errors.Is(err, ErrLeaseLost) {
 					cancel()
 					return
 				}
@@ -135,7 +157,14 @@ func (w *Worker) run(ctx context.Context, j Claimed) error {
 	return err
 }
 
-func (w *Worker) handle(ctx context.Context, j Claimed) error {
+// handle runs the handler; a panic is a failure of the job (retried with
+// backoff), not a crash of the worker loop.
+func (w *Worker) handle(ctx context.Context, j Claimed) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("handler panic: %v", r)
+		}
+	}()
 	h, ok := w.Handlers[j.Kind]
 	if !ok {
 		return Permanent(fmt.Errorf("no handler for job kind %q", j.Kind))

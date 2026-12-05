@@ -13,13 +13,6 @@ import (
 	"github.com/szymonrychu/any-rag/internal/store"
 )
 
-const (
-	defaultChangeLimit = 100
-	modeRead           = "read"
-	modeWrite          = "write"
-	statusPending      = "pending"
-)
-
 // readACL is the read-group join on documents aliased d; $n is the admin flag
 // and $n+1 the groups as JSON (see withACL). Admins and wildcard-group holders bypass (withACL).
 func readACL(n int) string {
@@ -65,19 +58,12 @@ func insertGroups(ctx context.Context, tx *sql.Tx, p rag.Principal, id rag.Docum
 	if _, err := tx.ExecContext(ctx, "DELETE FROM document_groups WHERE tenant_id = $1 AND document_id = $2", p.TenantID, id); err != nil {
 		return err
 	}
-	for _, set := range []struct {
-		mode   string
-		groups []string
-	}{{modeRead, read}, {modeWrite, write}} {
-		for _, g := range set.groups {
-			if _, err := tx.ExecContext(ctx,
-				"INSERT INTO document_groups (tenant_id, document_id, group_name, mode) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING",
-				p.TenantID, id, g, set.mode); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
+	return store.EachGroup(read, write, func(mode, group string) error {
+		_, err := tx.ExecContext(ctx,
+			"INSERT INTO document_groups (tenant_id, document_id, group_name, mode) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING",
+			p.TenantID, id, group, mode)
+		return err
+	})
 }
 
 // StaleACL reports whether a document carries a rules hash other than hash.
@@ -145,7 +131,7 @@ func (s *Store) PutDocument(ctx context.Context, p rag.Principal, w store.Docume
 			return err
 		}
 		found, err := lookupDoc(ctx, tx, p, col, w.Ref)
-		id, version := found.id, found.version
+		id, version := found.ID, found.Version
 		switch {
 		case errors.Is(err, store.ErrNotFound):
 			u, err := uuid.NewV7()
@@ -172,7 +158,7 @@ func (s *Store) PutDocument(ctx context.Context, p rag.Principal, w store.Docume
 				status = $9, deleted_at = NULL, updated_at = $10
 				WHERE tenant_id = $11 AND id = $12`,
 				w.ContentHash, w.ParentHash, version, w.OriginInstanceID, w.SizeBytes, string(fm), w.ACLRuleID, w.ACLConfigHash,
-				statusPending, now(), p.TenantID, id); err != nil {
+				store.StatusPending, now(), p.TenantID, id); err != nil {
 				return err
 			}
 		}
@@ -191,7 +177,7 @@ func (s *Store) PutDocument(ctx context.Context, p rag.Principal, w store.Docume
 				return err
 			}
 		}
-		if err := addChange(ctx, tx, changeRow{tenant: p.TenantID, collection: col, document: id, version: version, op: rag.ChangeUpsert}); err != nil {
+		if err := addChange(ctx, tx, store.ChangeRow{Tenant: p.TenantID, Collection: col, Document: id, Version: version, Op: rag.ChangeUpsert}); err != nil {
 			return err
 		}
 		doc, err = loadDocument(ctx, tx, p, w.Ref, false) // the writer sees what it just wrote
@@ -200,20 +186,14 @@ func (s *Store) PutDocument(ctx context.Context, p rag.Principal, w store.Docume
 	return doc, err
 }
 
-type docRow struct {
-	id      rag.DocumentID
-	version int64
-	deleted bool
-}
-
 // lookupDoc finds the document row by path; store.ErrNotFound when absent.
-func lookupDoc(ctx context.Context, q queryer, p rag.Principal, col rag.CollectionID, ref rag.DocRef) (docRow, error) {
-	var d docRow
+func lookupDoc(ctx context.Context, q queryer, p rag.Principal, col rag.CollectionID, ref rag.DocRef) (store.DocRow, error) {
+	var d store.DocRow
 	err := q.QueryRowContext(ctx,
 		"SELECT id, version, deleted_at IS NOT NULL FROM documents WHERE tenant_id = $1 AND collection_id = $2 AND path = $3",
-		p.TenantID, col, ref.Path).Scan(&d.id, &d.version, &d.deleted)
+		p.TenantID, col, ref.Path).Scan(&d.ID, &d.Version, &d.Deleted)
 	if errors.Is(err, sql.ErrNoRows) {
-		return docRow{}, fmt.Errorf("document %s/%s: %w", ref.Collection, ref.Path, store.ErrNotFound)
+		return store.DocRow{}, fmt.Errorf("document %s/%s: %w", ref.Collection, ref.Path, store.ErrNotFound)
 	}
 	return d, err
 }
@@ -223,25 +203,23 @@ func dropChunks(ctx context.Context, tx *sql.Tx, p rag.Principal, id rag.Documen
 	return err
 }
 
-type changeRow struct {
-	tenant     rag.TenantID
-	collection rag.CollectionID
-	document   rag.DocumentID
-	version    int64
-	op         rag.ChangeOp
-}
+// changesLock namespaces the per-collection advisory lock that serialises
+// change-row inserts until commit, so a collection's sequence numbers become
+// visible in order and a reader's cursor never skips a late commit (plan 2.9:
+// the cursor is per collection, so only same-collection writers must queue).
+// Take it last in the transaction: writes to different collections then never
+// wait on each other, and a lock held to commit is the final step, so no lock
+// ordering cycle can form with the row locks taken before it.
+const changesLock = "any-rag changes"
 
-// changesLock serialises change-row inserts until commit, so sequence numbers
-// become visible in order and a reader's cursor never skips a late commit.
-const changesLock = 0x616e7972_61670001
-
-func addChange(ctx context.Context, tx *sql.Tx, c changeRow) error {
-	if _, err := tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock($1)", int64(changesLock)); err != nil {
+func addChange(ctx context.Context, tx *sql.Tx, c store.ChangeRow) error {
+	if _, err := tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(hashtext($1 || '/' || $2))",
+		changesLock, string(c.Tenant)+"/"+string(c.Collection)); err != nil {
 		return err
 	}
 	_, err := tx.ExecContext(ctx,
 		"INSERT INTO changes (tenant_id, collection_id, document_id, version, op) VALUES ($1, $2, $3, $4, $5)",
-		c.tenant, c.collection, c.document, c.version, c.op)
+		c.Tenant, c.Collection, c.Document, c.Version, c.Op)
 	return err
 }
 
@@ -291,9 +269,9 @@ func loadDocument(ctx context.Context, q queryer, p rag.Principal, ref rag.DocRe
 			return rag.Document{}, err
 		}
 		switch mode {
-		case modeRead:
+		case store.ModeRead:
 			d.ReadGroups = append(d.ReadGroups, group)
-		case modeWrite:
+		case store.ModeWrite:
 			d.WriteGroups = append(d.WriteGroups, group)
 		default:
 			return rag.Document{}, fmt.Errorf("document %s/%s: unknown group mode %q", ref.Collection, ref.Path, mode)
@@ -313,13 +291,13 @@ func (s *Store) DeleteDocument(ctx context.Context, p rag.Principal, ref rag.Doc
 		if err != nil {
 			return err
 		}
-		if found.deleted {
+		if found.Deleted {
 			return fmt.Errorf("document %s/%s: %w", ref.Collection, ref.Path, store.ErrNotFound)
 		}
-		if err := checkWrite(ctx, tx, p, found.id); err != nil {
+		if err := checkWrite(ctx, tx, p, found.ID); err != nil {
 			return err
 		}
-		id, version := found.id, found.version+1
+		id, version := found.ID, found.Version+1
 		at := now()
 		if _, err := tx.ExecContext(ctx, "UPDATE documents SET version = $1, deleted_at = $2, updated_at = $3 WHERE tenant_id = $4 AND id = $5",
 			version, at, at, p.TenantID, id); err != nil {
@@ -328,7 +306,7 @@ func (s *Store) DeleteDocument(ctx context.Context, p rag.Principal, ref rag.Doc
 		if err := dropChunks(ctx, tx, p, id); err != nil {
 			return err
 		}
-		return addChange(ctx, tx, changeRow{tenant: p.TenantID, collection: col, document: id, version: version, op: rag.ChangeDelete})
+		return addChange(ctx, tx, store.ChangeRow{Tenant: p.TenantID, Collection: col, Document: id, Version: version, Op: rag.ChangeDelete})
 	})
 }
 
@@ -384,7 +362,7 @@ func (s *Store) ListChunks(ctx context.Context, p rag.Principal, ref rag.DocRef)
 // Changes returns the collection's feed entries after the cursor.
 func (s *Store) Changes(ctx context.Context, p rag.Principal, collection string, after int64, limit int) ([]rag.Change, error) {
 	if limit <= 0 {
-		limit = defaultChangeLimit
+		limit = store.DefaultChangeLimit
 	}
 	col, err := collectionID(ctx, s.db, p, collection)
 	if err != nil {

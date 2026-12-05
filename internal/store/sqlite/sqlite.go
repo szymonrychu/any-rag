@@ -32,7 +32,7 @@ import (
 const busyTimeout = 30 * time.Second
 
 // timeLayout is the format of every timestamp column (see the migration defaults).
-const timeLayout = "2006-01-02T15:04:05.000Z"
+const timeLayout = store.TimeLayout
 
 // Store is the SQLite-backed store.Store.
 type Store struct {
