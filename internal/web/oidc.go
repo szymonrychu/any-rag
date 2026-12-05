@@ -1,0 +1,266 @@
+package web
+
+import (
+	"context"
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/coreos/go-oidc/v3/oidc"
+	"golang.org/x/oauth2"
+
+	"github.com/szymonrychu/any-rag/internal/api"
+	"github.com/szymonrychu/any-rag/internal/rag"
+)
+
+const (
+	sessionCookie = "anyrag_session"
+	loginCookie   = "anyrag_login"
+	loginTTL      = 10 * time.Minute
+	httpTimeout   = 10 * time.Second
+	loginPath     = "/auth/login"
+	callbackPath  = "/auth/callback"
+	logoutPath    = "/auth/logout"
+	defaultNext   = "/collections"
+)
+
+// OIDCConfig configures browser login (authorization code with PKCE; a public
+// client, no client secret).
+type OIDCConfig struct {
+	Issuer      string
+	ClientID    string
+	RedirectURL string // the public URL of /auth/callback
+	// SessionKey keys the cookie encryption; it is never logged or echoed.
+	SessionKey  string
+	SigningAlgs []string
+	// Map turns the claims of the verified ID token into a principal (tenant,
+	// groups); Resolve then applies the admin rules on every request.
+	Map     func(claims map[string]any, subject string) (rag.Principal, error)
+	Resolve func(rag.Principal) rag.Principal
+	Now     func() time.Time // time.Now when nil
+}
+
+// OIDC is the browser login: the /auth routes and the session authenticator.
+// The session is an AES-GCM sealed cookie: no server state, and refresh tokens
+// are never stored, so a session ends with the ID token and the user logs in
+// again.
+type OIDC struct {
+	c        OIDCConfig
+	oauth    *oauth2.Config
+	verifier *oidc.IDTokenVerifier
+	aead     cipher.AEAD
+	client   *http.Client
+	secure   bool
+}
+
+// NewOIDC runs discovery against the issuer.
+func NewOIDC(ctx context.Context, c OIDCConfig) (*OIDC, error) {
+	if c.Now == nil {
+		c.Now = time.Now
+	}
+	if c.Resolve == nil {
+		c.Resolve = func(p rag.Principal) rag.Principal { return p }
+	}
+	client := &http.Client{Timeout: httpTimeout}
+	p, err := oidc.NewProvider(oidc.ClientContext(ctx, client), c.Issuer)
+	if err != nil {
+		return nil, fmt.Errorf("oidc discovery: %w", err)
+	}
+	ep := p.Endpoint()
+	ep.AuthStyle = oauth2.AuthStyleInParams
+	key := sha256.Sum256([]byte("any-rag ui session\x00" + c.SessionKey))
+	block, err := aes.NewCipher(key[:])
+	if err != nil {
+		return nil, err
+	}
+	aead, err := cipher.NewGCM(block)
+	if err != nil {
+		return nil, err
+	}
+	return &OIDC{
+		c:        c,
+		oauth:    &oauth2.Config{ClientID: c.ClientID, Endpoint: ep, RedirectURL: c.RedirectURL, Scopes: []string{oidc.ScopeOpenID, "profile"}},
+		verifier: p.VerifierContext(oidc.ClientContext(ctx, client), &oidc.Config{ClientID: c.ClientID, SupportedSigningAlgs: c.SigningAlgs, Now: c.Now}),
+		aead:     aead,
+		client:   client,
+		secure:   strings.HasPrefix(c.RedirectURL, "https:"),
+	}, nil
+}
+
+// session is the cookie payload: the mapped principal and when the ID token ends.
+type session struct {
+	Subject string   `json:"s"`
+	Tenant  string   `json:"t"`
+	Groups  []string `json:"g"`
+	Expiry  int64    `json:"e"`
+}
+
+// pending is the state of a login in progress.
+type pending struct {
+	State    string `json:"s"`
+	Nonce    string `json:"n"`
+	Verifier string `json:"v"`
+	Next     string `json:"x"`
+	Expiry   int64  `json:"e"`
+}
+
+// seal encrypts v for one cookie purpose: the purpose is authenticated data, so
+// a login cookie is never accepted as a session.
+func (o *OIDC) seal(purpose string, v any) (string, error) {
+	plain, err := json.Marshal(v)
+	if err != nil {
+		return "", err
+	}
+	nonce := make([]byte, o.aead.NonceSize())
+	if _, err := rand.Read(nonce); err != nil {
+		return "", err
+	}
+	return base64.RawURLEncoding.EncodeToString(o.aead.Seal(nonce, nonce, plain, []byte(purpose))), nil
+}
+
+func (o *OIDC) open(purpose string, r *http.Request, name string, v any) error {
+	c, err := r.Cookie(name)
+	if err != nil {
+		return err
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(c.Value)
+	if err != nil || len(raw) < o.aead.NonceSize() {
+		return errors.New("malformed cookie")
+	}
+	n := o.aead.NonceSize()
+	plain, err := o.aead.Open(nil, raw[:n], raw[n:], []byte(purpose))
+	if err != nil {
+		return errors.New("cookie rejected")
+	}
+	return json.Unmarshal(plain, v)
+}
+
+func (o *OIDC) setCookie(w http.ResponseWriter, name, value string, expires time.Time) {
+	c := &http.Cookie{Name: name, Value: value, Path: "/", HttpOnly: true, Secure: o.secure,
+		// Lax: the callback is a cross-site top-level navigation from the issuer.
+		SameSite: http.SameSiteLaxMode}
+	if value == "" {
+		c.MaxAge = -1
+	} else {
+		c.Expires = expires
+	}
+	http.SetCookie(w, c)
+}
+
+// Authenticate is the UI's api.Authenticator: the principal of the session
+// cookie, rag.ErrUnauthenticated when it is missing, forged or expired.
+func (o *OIDC) Authenticate(r *http.Request) (rag.Principal, error) {
+	var s session
+	if err := o.open("session", r, sessionCookie, &s); err != nil {
+		return rag.Principal{}, rag.Unauthenticated{Reason: "no session"}
+	}
+	if s.Subject == "" || !o.c.Now().Before(time.Unix(s.Expiry, 0)) {
+		return rag.Principal{}, rag.Unauthenticated{Reason: "session expired"}
+	}
+	return o.c.Resolve(rag.Principal{Subject: s.Subject, TenantID: rag.TenantID(s.Tenant), Groups: s.Groups}), nil
+}
+
+// authenticator is Authenticate, with requests that carry an Authorization
+// header (scripts, tests) still going to bearer when it is set.
+func (o *OIDC) authenticator(bearer api.Authenticator) api.Authenticator {
+	return func(r *http.Request) (rag.Principal, error) {
+		if bearer != nil && r.Header.Get("Authorization") != "" {
+			return bearer(r)
+		}
+		return o.Authenticate(r)
+	}
+}
+
+// loginURL is where an unauthenticated browser starts.
+func loginURL(next string) string { return loginPath + "?next=" + url.QueryEscape(next) }
+
+// safeNext keeps the post-login redirect on this site: a path only.
+func safeNext(next string) string {
+	if !strings.HasPrefix(next, "/") || strings.HasPrefix(next, "//") || strings.ContainsAny(next, "\\\r\n") {
+		return defaultNext
+	}
+	return next
+}
+
+var errLogin = errors.New("login failed")
+
+func (o *OIDC) routes(mux *http.ServeMux, h *handler) {
+	mux.HandleFunc("GET "+loginPath, o.start)
+	mux.HandleFunc("GET "+callbackPath, func(w http.ResponseWriter, r *http.Request) {
+		if err := o.callback(w, r); err != nil {
+			h.o.Log.Debug("ui login failed", "reason", err.Error())
+			h.fail(w, r, errLogin)
+		}
+	})
+	mux.HandleFunc("POST "+logoutPath, func(w http.ResponseWriter, r *http.Request) {
+		if err := h.checkCSRF(r); err != nil {
+			h.fail(w, r, err)
+			return
+		}
+		o.setCookie(w, sessionCookie, "", time.Time{})
+		http.Redirect(w, r, "/", http.StatusSeeOther)
+	})
+}
+
+func (o *OIDC) start(w http.ResponseWriter, r *http.Request) {
+	rnd := func() string { return rand.Text() }
+	p := pending{State: rnd(), Nonce: rnd(), Verifier: oauth2.GenerateVerifier(), Next: safeNext(r.URL.Query().Get("next")), Expiry: o.c.Now().Add(loginTTL).Unix()}
+	v, err := o.seal("login", p)
+	if err != nil {
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	o.setCookie(w, loginCookie, v, time.Unix(p.Expiry, 0))
+	http.Redirect(w, r, o.oauth.AuthCodeURL(p.State, oauth2.S256ChallengeOption(p.Verifier), oidc.Nonce(p.Nonce)), http.StatusSeeOther)
+}
+
+// callback completes the login. Errors name a category only: they are logged
+// at Debug and never carry codes, tokens or claim values.
+func (o *OIDC) callback(w http.ResponseWriter, r *http.Request) error {
+	var p pending
+	if err := o.open("login", r, loginCookie, &p); err != nil || !o.c.Now().Before(time.Unix(p.Expiry, 0)) {
+		return errors.New("no login in progress")
+	}
+	o.setCookie(w, loginCookie, "", time.Time{}) // one attempt per login
+	q := r.URL.Query()
+	if q.Get("error") != "" {
+		return errors.New("issuer refused the login")
+	}
+	if q.Get("state") != p.State || q.Get("code") == "" {
+		return errors.New("state mismatch")
+	}
+	ctx := context.WithValue(r.Context(), oauth2.HTTPClient, o.client)
+	tok, err := o.oauth.Exchange(ctx, q.Get("code"), oauth2.VerifierOption(p.Verifier))
+	if err != nil {
+		return errors.New("code exchange failed")
+	}
+	raw, _ := tok.Extra("id_token").(string)
+	id, err := o.verifier.Verify(ctx, raw)
+	if err != nil || id.Nonce != p.Nonce || id.Subject == "" {
+		return errors.New("id token rejected")
+	}
+	var claims map[string]any
+	if err := id.Claims(&claims); err != nil {
+		return errors.New("id token claims unreadable")
+	}
+	pr, err := o.c.Map(claims, id.Subject)
+	if err != nil {
+		return errors.New("claims not accepted")
+	}
+	v, err := o.seal("session", session{Subject: pr.Subject, Tenant: string(pr.TenantID), Groups: pr.Groups, Expiry: id.Expiry.Unix()})
+	if err != nil {
+		return err
+	}
+	o.setCookie(w, sessionCookie, v, id.Expiry)
+	http.Redirect(w, r, p.Next, http.StatusSeeOther)
+	return nil
+}

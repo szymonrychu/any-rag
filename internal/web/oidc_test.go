@@ -1,0 +1,260 @@
+package web_test
+
+import (
+	"context"
+	"net/http"
+	"net/http/cookiejar"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/szymonrychu/any-rag/internal/api"
+	"github.com/szymonrychu/any-rag/internal/auth"
+	"github.com/szymonrychu/any-rag/internal/auth/authtest"
+	"github.com/szymonrychu/any-rag/internal/config"
+	"github.com/szymonrychu/any-rag/internal/rag"
+	"github.com/szymonrychu/any-rag/internal/web"
+)
+
+const testClientID = "any-rag-ui"
+
+var testKey = strings.Repeat("s", 32)
+
+// principalService records the principal of the last ListCollections call.
+type principalService struct {
+	fakeService
+	mu  sync.Mutex
+	got rag.Principal
+}
+
+func (s *principalService) ListCollections(_ context.Context, p rag.Principal) ([]rag.Collection, error) {
+	s.mu.Lock()
+	s.got = p
+	s.mu.Unlock()
+	return []rag.Collection{{Name: "docs"}}, nil
+}
+
+func (s *principalService) principal() rag.Principal {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.got
+}
+
+type loginEnv struct {
+	base   string
+	client *http.Client
+	issuer *authtest.Issuer
+	svc    *principalService
+}
+
+// startLogin mounts the UI with OIDC login against an in-test issuer; the
+// client plays the browser (cookie jar, no automatic redirects).
+func startLogin(t *testing.T, now func() time.Time) *loginEnv {
+	t.Helper()
+	iss := authtest.New(t)
+	iss.SetLogin(map[string]any{"sub": "alice", "groups": []string{"eng"}})
+	ctx := context.Background()
+	v, err := auth.New(ctx, config.Auth{OIDC: config.OIDC{Issuer: iss.URL, Audience: authtest.Audience}, Claims: config.Claims{Groups: "groups"}},
+		config.Tenancy{DefaultTenant: "default"}, func(p rag.Principal) rag.Principal { return p })
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := &principalService{}
+	env := &loginEnv{issuer: iss, svc: svc}
+	ts := httptest.NewUnstartedServer(nil)
+	cfg := web.OIDCConfig{
+		Issuer: iss.URL, ClientID: testClientID, RedirectURL: "http://" + ts.Listener.Addr().String() + "/auth/callback",
+		SessionKey: testKey, SigningAlgs: auth.SigningAlgs, Map: v.MapClaims, Resolve: func(p rag.Principal) rag.Principal { return p }, Now: now,
+	}
+	login, err := web.NewOIDC(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ui := web.New(web.Options{Service: svc, OIDC: login})
+	ts.Config.Handler = api.New(api.Options{UI: ui}).Handler()
+	ts.Start()
+	t.Cleanup(ts.Close)
+	jar, _ := cookiejar.New(nil)
+	env.base = ts.URL
+	env.client = &http.Client{Jar: jar, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	return env
+}
+
+// follow walks redirects until a non-redirect response, like a browser.
+func (e *loginEnv) follow(t *testing.T, u string) (*http.Response, string) {
+	t.Helper()
+	for range 10 {
+		resp, body := get(t, e.client, u)
+		if resp.StatusCode < 300 || resp.StatusCode > 399 {
+			return resp, body
+		}
+		next, err := resp.Request.URL.Parse(resp.Header.Get("Location"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		u = next.String()
+	}
+	t.Fatal("too many redirects")
+	return nil, ""
+}
+
+func (e *loginEnv) login(t *testing.T) {
+	t.Helper()
+	resp, body := e.follow(t, e.base+"/collections")
+	if resp.StatusCode != http.StatusOK || !strings.Contains(body, "alice") {
+		t.Fatalf("login round trip = %d: %s", resp.StatusCode, body)
+	}
+}
+
+func (e *loginEnv) sessionCookie(t *testing.T) *http.Cookie {
+	t.Helper()
+	u, _ := url.Parse(e.base)
+	for _, c := range e.client.Jar.Cookies(u) {
+		if c.Name == "anyrag_session" {
+			return c
+		}
+	}
+	t.Fatal("no session cookie")
+	return nil
+}
+
+func TestLoginRoundTripGivesThePrincipalFromTheSession(t *testing.T) {
+	e := startLogin(t, nil)
+	e.login(t)
+	if p := e.svc.principal(); p.Subject != "alice" || p.TenantID != "default" || len(p.Groups) != 1 || p.Groups[0] != "eng" {
+		t.Errorf("principal = %+v", p)
+	}
+	// The session carries the next request: no second trip to the issuer.
+	if resp, _ := get(t, e.client, e.base+"/collections"); resp.StatusCode != http.StatusOK {
+		t.Errorf("second request = %d, want 200", resp.StatusCode)
+	}
+}
+
+func TestUnauthenticatedBrowserIsRedirectedToLogin(t *testing.T) {
+	e := startLogin(t, nil)
+	cases := map[string]string{
+		"/collections":       "/auth/login?next=%2Fcollections",
+		"/search?q=a+b":      "/auth/login?next=%2Fsearch%3Fq%3Da%2Bb",
+		"/documents/docs/a":  "/auth/login?next=%2Fdocuments%2Fdocs%2Fa",
+		"/jobs/j1?x=1&y=%2F": "/auth/login?next=%2Fjobs%2Fj1%3Fx%3D1%26y%3D%252F",
+	}
+	for path, want := range cases {
+		resp, _ := get(t, e.client, e.base+path)
+		if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != want {
+			t.Errorf("GET %s = %d Location %q, want 303 %q", path, resp.StatusCode, resp.Header.Get("Location"), want)
+		}
+	}
+}
+
+func TestTamperedOrForeignSessionCookieIsRejected(t *testing.T) {
+	e := startLogin(t, nil)
+	e.login(t)
+	good := e.sessionCookie(t)
+	flip := func(v string) string {
+		b := []byte(v)
+		i := len(b) / 2
+		if b[i] == 'A' {
+			b[i] = 'B'
+		} else {
+			b[i] = 'A'
+		}
+		return string(b)
+	}
+	cases := map[string]string{
+		"flipped byte": flip(good.Value),
+		"truncated":    good.Value[:len(good.Value)/2],
+		"garbage":      "not-a-session",
+	}
+	for name, v := range cases {
+		jar, _ := cookiejar.New(nil)
+		u, _ := url.Parse(e.base)
+		jar.SetCookies(u, []*http.Cookie{{Name: "anyrag_session", Value: v, Path: "/"}})
+		c := &http.Client{Jar: jar, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+		resp, _ := get(t, c, e.base+"/collections")
+		if resp.StatusCode != http.StatusSeeOther || !strings.HasPrefix(resp.Header.Get("Location"), "/auth/login") {
+			t.Errorf("%s: GET /collections = %d Location %q, want redirect to login", name, resp.StatusCode, resp.Header.Get("Location"))
+		}
+	}
+}
+
+func TestExpiredSessionLogsInAgain(t *testing.T) {
+	clock := time.Now()
+	e := startLogin(t, func() time.Time { return clock })
+	e.login(t)
+	clock = clock.Add(2 * time.Hour) // the ID token lives one hour
+	resp, _ := get(t, e.client, e.base+"/collections")
+	if resp.StatusCode != http.StatusSeeOther || !strings.HasPrefix(resp.Header.Get("Location"), "/auth/login") {
+		t.Errorf("expired session = %d Location %q, want redirect to login", resp.StatusCode, resp.Header.Get("Location"))
+	}
+}
+
+func TestCallbackRejectsWrongStateAndMissingLogin(t *testing.T) {
+	e := startLogin(t, nil)
+	// Start a login so the pending cookie exists, then replay the callback with another state.
+	resp, _ := get(t, e.client, e.base+"/auth/login")
+	if resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("login = %d", resp.StatusCode)
+	}
+	for name, q := range map[string]string{"wrong state": "?code=x&state=nope", "no state": "?code=x", "idp error": "?error=access_denied"} {
+		r, _ := get(t, e.client, e.base+"/auth/callback"+q)
+		if r.StatusCode != http.StatusBadRequest {
+			t.Errorf("%s: callback = %d, want 400", name, r.StatusCode)
+		}
+	}
+	fresh := startLogin(t, nil)
+	if r, _ := get(t, fresh.client, fresh.base+"/auth/callback?code=x&state=y"); r.StatusCode != http.StatusBadRequest {
+		t.Errorf("callback without a login in progress = %d, want 400", r.StatusCode)
+	}
+}
+
+func TestLoginDoesNotRedirectOffSite(t *testing.T) {
+	for _, next := range []string{"//evil.example.com/x", "https://evil.example.com", `/\evil.example.com`} {
+		e := startLogin(t, nil)
+		resp, _ := get(t, e.client, e.base+"/auth/login?next="+url.QueryEscape(next))
+		if resp.StatusCode != http.StatusSeeOther {
+			t.Fatalf("login = %d", resp.StatusCode)
+		}
+		final, _ := e.follow(t, e.base+"/auth/login?next="+url.QueryEscape(next))
+		if final.StatusCode != http.StatusOK || final.Request.URL.Host != strings.TrimPrefix(e.base, "http://") {
+			t.Errorf("next %q ended at %s (%d), want a page on this host", next, final.Request.URL, final.StatusCode)
+		}
+	}
+}
+
+func TestLogoutEndsTheSessionAndNeedsTheCSRFToken(t *testing.T) {
+	e := startLogin(t, nil)
+	e.login(t)
+	u, _ := url.Parse(e.base)
+	var csrf string
+	for _, c := range e.client.Jar.Cookies(u) {
+		if c.Name == "anyrag_csrf" {
+			csrf = c.Value
+		}
+	}
+	if csrf == "" {
+		t.Fatal("no csrf cookie issued")
+	}
+	post := func(token string) *http.Response {
+		resp, err := e.client.PostForm(e.base+"/auth/logout", url.Values{"csrf": {token}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		return resp
+	}
+	if resp := post("wrong"); resp.StatusCode != http.StatusForbidden {
+		t.Errorf("logout with a wrong token = %d, want 403", resp.StatusCode)
+	}
+	if resp, _ := get(t, e.client, e.base+"/collections"); resp.StatusCode != http.StatusOK {
+		t.Fatalf("session did not survive a rejected logout: %d", resp.StatusCode)
+	}
+	if resp := post(csrf); resp.StatusCode != http.StatusSeeOther {
+		t.Errorf("logout = %d, want 303", resp.StatusCode)
+	}
+	if resp, _ := get(t, e.client, e.base+"/collections"); resp.StatusCode != http.StatusSeeOther {
+		t.Errorf("after logout GET /collections = %d, want redirect to login", resp.StatusCode)
+	}
+}

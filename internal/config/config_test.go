@@ -471,6 +471,14 @@ func TestValidateRequiresTokenAuthSettings(t *testing.T) {
 		"issuer without public url": {func(c *config.Config) {
 			c.Auth.OIDC.Issuer, c.Auth.OIDC.Audience = "https://idp.example.com", "any-rag"
 		}, "server.public_url"},
+		"ui login without client id": {func(c *config.Config) {
+			c.Auth.OIDC.Issuer, c.Auth.OIDC.Audience, c.Server.PublicURL = "https://idp.example.com", "any-rag", "https://rag.example.com"
+			c.Server.Roles, c.UI.SessionKey = []string{"ui"}, strings.Repeat("k", 32)
+		}, "auth.oidc.client_id"},
+		"ui login with a short session key": {func(c *config.Config) {
+			c.Auth.OIDC.Issuer, c.Auth.OIDC.Audience, c.Auth.OIDC.ClientID, c.Server.PublicURL = "https://idp.example.com", "any-rag", "any-rag-ui", "https://rag.example.com"
+			c.Server.Roles, c.UI.SessionKey = []string{"ui"}, "short"
+		}, "ui.session_key"},
 		"require claim without one": {func(c *config.Config) { c.Tenancy.RequireClaim = true }, "tenancy.require_claim"},
 		"plain http issuer off loopback": {func(c *config.Config) {
 			c.Auth.OIDC.Issuer, c.Auth.OIDC.Audience, c.Server.PublicURL = "http://idp.example.com", "any-rag", "https://rag.example.com"

@@ -47,6 +47,10 @@ type Options struct {
 	// Resource, when set (token authentication), is named in the
 	// WWW-Authenticate header of every 401, as the API does.
 	Resource *api.ProtectedResource
+	// OIDC, when set, is browser login: the session cookie authenticates a
+	// request (a bearer header still goes to Auth) and an unauthenticated page
+	// request redirects to /auth/login.
+	OIDC *OIDC
 	// MaxUpload bounds one upload request body (api.DefaultMaxUpload when zero).
 	MaxUpload int64
 	Log       *slog.Logger
@@ -64,6 +68,9 @@ func New(o Options) http.Handler {
 	}
 	if o.Log == nil {
 		o.Log = slog.Default()
+	}
+	if o.OIDC != nil {
+		o.Auth = o.OIDC.authenticator(o.Auth)
 	}
 	h := &handler{o: o, tmpl: template.Must(template.New("").Funcs(template.FuncMap{
 		"collectionURL": collectionURL,
@@ -89,6 +96,9 @@ func New(o Options) http.Handler {
 	page("GET /documents/{c}/{path...}", (*handler).document)
 	page("GET /jobs", (*handler).jobs)
 	page("GET /jobs/{id}", (*handler).job)
+	if o.OIDC != nil {
+		o.OIDC.routes(mux, h)
+	}
 	return secure(mux)
 }
 
@@ -129,9 +139,28 @@ func (h *handler) guard(f pageFunc) http.HandlerFunc {
 			err = f(h, p, w, r)
 		}
 		if err != nil {
+			if h.loginRedirect(w, r, err) {
+				return
+			}
 			h.fail(w, r, err)
 		}
 	}
+}
+
+// loginRedirect sends an unauthenticated browser to the login; other methods
+// and errors fall through to the plain 401 page.
+func (h *handler) loginRedirect(w http.ResponseWriter, r *http.Request, err error) bool {
+	if h.o.OIDC == nil || !errors.Is(err, rag.ErrUnauthenticated) || r.Method != http.MethodGet {
+		return false
+	}
+	to := loginURL(r.URL.RequestURI())
+	if isHTMX(r) {
+		w.Header().Set("HX-Redirect", to)
+		w.WriteHeader(http.StatusUnauthorized)
+		return true
+	}
+	http.Redirect(w, r, to, http.StatusSeeOther)
+	return true
 }
 
 var errCSRF = errors.New("csrf token mismatch")
@@ -175,6 +204,8 @@ func (h *handler) fail(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.Is(err, rag.ErrUnauthenticated):
 		code, msg = http.StatusUnauthorized, "unauthenticated"
+	case errors.Is(err, errLogin):
+		code, msg = http.StatusBadRequest, "login failed, try again"
 	case errors.Is(err, errCSRF):
 		code, msg = http.StatusForbidden, "request rejected: missing or wrong CSRF token"
 	case errors.Is(err, rag.ErrForbidden):
@@ -211,6 +242,7 @@ func (h *handler) render(w http.ResponseWriter, r *http.Request, code int, name 
 	if _, ok := data["Subject"]; !ok {
 		data["Subject"] = ""
 	}
+	data["Logout"] = h.o.OIDC != nil
 	if _, ok := data["CSRF"]; !ok {
 		data["CSRF"] = csrfToken(w, r)
 	}
