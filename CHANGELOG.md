@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- SQLite store (`internal/store/sqlite`): collections, documents with chunks and groups, change feed, embedding spaces; WAL, busy_timeout, one connection, BEGIN IMMEDIATE. `Store` methods take the tenant from the `Principal` only; named id types in `rag`. `storetest` conformance part 1 (CRUD, tenant isolation, change feed, concurrent writers) is reusable by the Postgres store.
 - Migrations hardening: SQLITE_BUSY detected with errors.As on the driver error, `retryBusy` with named backoff and its tests, UNC paths open as `file:////host/share/f.db`, wrapped lock errors, default tenant and full-text structures (chunks_fts, tsv plus GIN) asserted per dialect. Test handles on the SQLITE_BUSY fixture are closed in t.Cleanup so Windows can remove the temp dir.
 - Repo scaffold: Apache-2.0 license, mise tasks, golangci-lint, gitleaks, CI, `any-rag version`.
 - Markdown chunker (`internal/markdown`): goldmark v1 with GFM tables and YAML front matter, heading path, offsets, normalisation and `chunk_hash`. List item and table chunks use line-based extents (raw source lines, offset slice equals text).

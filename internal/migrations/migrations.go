@@ -36,19 +36,25 @@ const (
 // driveVolumeLen is the length of a Windows drive volume name such as "C:".
 const driveVolumeLen = 2
 
+// SQLiteDSN builds the file: DSN for the database at path with the given raw
+// query parameters (for example "_pragma=busy_timeout(5000)"). The path is
+// escaped so a name holding ?, # or % still opens that file.
+func SQLiteDSN(path string, params ...string) string {
+	return "file:" + (&url.URL{Path: uriPath(filepath.ToSlash(path), filepath.VolumeName(path))}).EscapedPath() +
+		"?" + strings.Join(params, "&")
+}
+
 // openSQLiteFile opens path as its own handle whose every pooled connection has
 // busy_timeout set (so a writer outside the migrator never surfaces SQLITE_BUSY)
-// and foreign_keys as given. The path goes into a file: URI, escaped so a name
-// holding ?, # or % still opens that file.
+// and foreign_keys as given.
 func openSQLiteFile(path string, foreignKeys bool) (*sql.DB, error) {
 	fk := 0
 	if foreignKeys {
 		fk = 1
 	}
-	dsn := fmt.Sprintf("file:%s?_pragma=busy_timeout(%d)&_pragma=foreign_keys(%d)",
-		(&url.URL{Path: uriPath(filepath.ToSlash(path), filepath.VolumeName(path))}).EscapedPath(),
-		lockTimeout.Milliseconds(), fk)
-	db, err := sql.Open("sqlite", dsn)
+	db, err := sql.Open("sqlite", SQLiteDSN(path,
+		fmt.Sprintf("_pragma=busy_timeout(%d)", lockTimeout.Milliseconds()),
+		fmt.Sprintf("_pragma=foreign_keys(%d)", fk)))
 	if err != nil {
 		return nil, fmt.Errorf("open sqlite %q: %w", path, err)
 	}

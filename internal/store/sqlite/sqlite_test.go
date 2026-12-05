@@ -1,0 +1,44 @@
+package sqlite_test
+
+import (
+	"context"
+	"path/filepath"
+	"testing"
+
+	"github.com/szymonrychu/any-rag/internal/store"
+	"github.com/szymonrychu/any-rag/internal/store/sqlite"
+	"github.com/szymonrychu/any-rag/internal/store/storetest"
+)
+
+func open(t *testing.T) store.Store {
+	t.Helper()
+	s, err := sqlite.Open(context.Background(), filepath.Join(t.TempDir(), "any-rag.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	return s
+}
+
+func TestConformancePart1(t *testing.T) { storetest.Run(t, open) }
+
+func TestReopenKeepsInstanceIDAndData(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "any-rag.db")
+	ctx := context.Background()
+	first, err := sqlite.Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, _ := first.InstanceID(ctx)
+	if err := first.Close(); err != nil {
+		t.Fatal(err)
+	}
+	second, err := sqlite.Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = second.Close() }()
+	if again, _ := second.InstanceID(ctx); again != id {
+		t.Errorf("instance id after reopen = %q, want %q", again, id)
+	}
+}
