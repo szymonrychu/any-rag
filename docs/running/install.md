@@ -3,7 +3,7 @@
 Each release publishes one zip per platform (linux, darwin and windows on amd64 and arm64) and `checksums.txt` (SHA256) on the [releases page](https://github.com/szymonrychu/any-rag/releases). A zip holds the binary (`any-rag`, `any-rag.exe` on Windows), `LICENSE`, `README.md` and `THIRD_PARTY_NOTICES/`. Replace the version and platform below.
 
 ```sh
-version=0.1.0
+version=0.2.0
 platform=linux_amd64
 base=https://github.com/szymonrychu/any-rag/releases/download/v$version
 curl -fsSLO "$base/any-rag_${version}_${platform}.zip"

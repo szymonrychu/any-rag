@@ -9,13 +9,13 @@ Create the Secrets the example names, then install from the OCI registry (chart 
 ```sh
 kubectl create secret generic any-rag-db --from-literal=url='postgres://anyrag:CHANGE_ME@db.example.com:5432/anyrag?sslmode=require'
 kubectl create secret generic any-rag-ui --from-literal=session-key="$(openssl rand -hex 32)"
-helm install any-rag oci://ghcr.io/szymonrychu/charts/any-rag --version 0.1.0 -f examples/kubernetes/values.yaml
+helm install any-rag oci://ghcr.io/szymonrychu/charts/any-rag --version 0.2.0 -f examples/kubernetes/values.yaml
 ```
 
 From a checkout, install the chart directory and pin `image.tag` (the example does; a checkout chart otherwise defaults to the first release):
 
 ```sh
-helm install any-rag charts/any-rag -f examples/kubernetes/values.yaml --set image.tag=0.1.0
+helm install any-rag charts/any-rag -f examples/kubernetes/values.yaml --set image.tag=0.2.0
 ```
 
 Replace the example.com hosts, the issuer and `CHANGE_ME`. A quick local look without an ingress: `kubectl port-forward svc/any-rag 8080:8080`, then `curl -s http://127.0.0.1:8080/readyz`. Scrape annotations and a ServiceMonitor are chart values, see [Monitoring](../guides/operations.md#monitoring). The Postgres needs the pgvector extension ([operations guide](../guides/operations.md)); SQLite (`database.driver: sqlite`, the default) fits one replica.

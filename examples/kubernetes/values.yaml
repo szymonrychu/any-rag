@@ -4,7 +4,7 @@
 #   kubectl create secret generic any-rag-ui --from-literal=session-key="<32 or more random characters>"
 # Pin image.tag for a checkout install; the OCI chart defaults it to its own version.
 image:
-  tag: 0.1.0
+  tag: 0.2.0
 insecure: false
 config:
   embedders:

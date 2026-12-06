@@ -8,7 +8,7 @@ Full backup and restore of a local database, and a round of fixes to search, `ge
 
 ### Added
 
-- `any-rag admin export --out <file.tar.gz>` and `any-rag admin import <file.tar.gz> [--replace]`: full backup and restore of a local database (every tenant, ids, history, tombstones, jobs, cursors), for a local principal in `access.admins` only; local CLI only (refused with `remote.url`). Import refuses a non-empty database unless `--replace`, and a non-admin run is refused before the database is opened or created. See the admin backup guide.
+- `any-rag admin export --out <file.tar.gz>` and `any-rag admin import <file.tar.gz> [--replace]`: full backup and restore of a local database (every tenant, ids, history, tombstones, jobs, cursors), for a local principal in `access.admins` only; local CLI only (refused with `remote.url`). Import refuses a non-empty database unless `--replace`, and a non-admin run is refused before the database is opened or created. See the admin backup guide, which includes a Kubernetes procedure (one-off pod).
 - The archive is a `.tar.gz` (`manifest.json` with format, dialect, schema version, instance id, creation time and row counts, then one NDJSON file of raw rows per table), portable between SQLite and Postgres. Restore runs in one transaction, restores feed and space counters and rebuilds the FTS, vec0 and HNSW indexes.
 - Hardening of export and import: import refuses an archive whose table list differs from the store's backup tables before anything is wiped, and a line holding more than one JSON value or trailing text; the first Ctrl-C stops either command (a second one kills the process) and removes temp and spool files; I/O errors and cancellation are no longer reported as an invalid archive.
 
