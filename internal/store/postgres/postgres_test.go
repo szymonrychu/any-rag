@@ -5,9 +5,12 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math/rand/v2"
 	"net/url"
 	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -19,6 +22,7 @@ import (
 	"github.com/szymonrychu/any-rag/internal/rag"
 	"github.com/szymonrychu/any-rag/internal/store"
 	"github.com/szymonrychu/any-rag/internal/store/postgres"
+	"github.com/szymonrychu/any-rag/internal/store/sqlite"
 	"github.com/szymonrychu/any-rag/internal/store/storetest"
 )
 
@@ -406,5 +410,60 @@ func TestChangeWritesSerialisePerCollection(t *testing.T) {
 	}
 	if len(paged) != len(all) || paged[0] != all[0].Seq || paged[1] != all[1].Seq || paged[0] >= paged[1] {
 		t.Fatalf("cursor paging saw %v, full feed %+v", paged, all)
+	}
+}
+
+func TestConformanceBackup(t *testing.T) { storetest.RunBackup(t, open, open) }
+
+// A SQLite backup restores into Postgres and back unchanged.
+func TestBackupAcrossDialects(t *testing.T) {
+	if os.Getenv("ANY_RAG_TEST_POSTGRES_URL") == "" {
+		t.Skip("ANY_RAG_TEST_POSTGRES_URL not set; the Postgres store is proven in CI")
+	}
+	lite := func(t *testing.T) store.Store {
+		s, err := sqlite.Open(context.Background(), filepath.Join(t.TempDir(), "any-rag.db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = s.Close() })
+		return s
+	}
+	storetest.RunBackup(t, lite, open)
+}
+
+// Every table and column of the schema is in the backup, except the derived
+// ones rebuilt on import: a new migration fails here until backup covers it.
+func TestBackupCoversEverySchemaTable(t *testing.T) {
+	_, u := openURL(t)
+	db, err := sql.Open("pgx", u)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	got := map[string]bool{}
+	rows, err := db.Query(`SELECT c.table_name || '.' || c.column_name FROM information_schema.columns c
+		JOIN information_schema.tables t ON t.table_schema = c.table_schema AND t.table_name = c.table_name
+		WHERE c.table_schema = current_schema() AND t.table_type = 'BASE TABLE' AND c.table_name <> 'goose_db_version'`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var col string
+		if err := rows.Scan(&col); err != nil {
+			t.Fatal(err)
+		}
+		if col != "chunks.tsv" {
+			got[col] = true
+		}
+	}
+	want := map[string]bool{}
+	for _, tb := range store.BackupTables {
+		for _, c := range tb.Columns {
+			want[tb.Name+"."+c.Name] = true
+		}
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("schema columns %v\nbackup columns %v", slices.Sorted(maps.Keys(got)), slices.Sorted(maps.Keys(want)))
 	}
 }
