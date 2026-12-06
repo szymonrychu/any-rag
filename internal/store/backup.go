@@ -69,7 +69,7 @@ func join(parts ...[]Column) []Column {
 
 // BackupTables are every persistent table, in restore (foreign key) order.
 // Dialect-local columns are left out and rebuilt: SQLite chunks.seq (the FTS
-// rowid) and embeddings.id (the vec0 rowid), Postgres chunks.tsv (generated).
+// rowid) and embeddings.id (the vec0 rowid), Postgres chunks.tsv (written by a trigger).
 var BackupTables = []BackupTable{
 	{Name: "instance", OrderBy: "singleton", Columns: join(cols(Int, "singleton"), cols(Text, "id"), cols(Time, "created_at"))},
 	{Name: "tenants", OrderBy: "id", Columns: join(cols(Text, "id", "name"), cols(Time, "created_at"))},

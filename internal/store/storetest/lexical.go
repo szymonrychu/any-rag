@@ -37,21 +37,40 @@ func RunLexical(t *testing.T, open Opener) {
 		f.put(t, f.a, "docs", "other.md", "r1", "ERR_TIMEOUT only")
 		f.put(t, f.a, "docs", "both.md", "r1", "ERR_TIMEOUT after ERR_CONN_RESET")
 		reader := rag.Principal{Subject: "u", TenantID: f.a.TenantID, Groups: []string{"r1"}}
-		got := search(f, reader, 10, "ERR_CONN_RESET") // the order of the two single mentions is the engine's own
+		got := search(f, reader, 3, "ERR_CONN_RESET") // K is filled by all-words matches; the order of the two single mentions is the engine's own
 		if len(got) != 3 || got[0] != "many.md#0" || slices.Contains(got, "other.md#0") {
 			t.Errorf("single word = %v, want many.md first, other.md absent", got)
 		}
-		if got, want := search(f, reader, 10, "ERR_TIMEOUT ERR_CONN_RESET"), []rag.ChunkID{"both.md#0"}; !slices.Equal(got, want) {
-			t.Errorf("two words = %v, want %v (all words must match)", got, want)
+		if got := search(f, reader, 10, "ERR_TIMEOUT ERR_CONN_RESET"); len(got) != 4 || got[0] != "both.md#0" {
+			t.Errorf("two words = %v, want both.md first, then the chunks matching one word", got)
+		}
+		if got, want := search(f, reader, 1, "ERR_TIMEOUT ERR_CONN_RESET"), []rag.ChunkID{"both.md#0"}; !slices.Equal(got, want) {
+			t.Errorf("two words K=1 = %v, want %v (all words first)", got, want)
 		}
 		if got := search(f, reader, 1, "ERR_CONN_RESET"); len(got) != 1 {
 			t.Errorf("K=1 returned %v", got)
 		}
 	})
 
+	t.Run("LexicalFindsQuestionsAndHeadingAndPathWords", func(t *testing.T) {
+		f := vecSetup(t, open)
+		w := store.DocumentWrite{Ref: rag.DocRef{Collection: "docs", Path: "guides/kubernetes-setup.md"}, ContentHash: "h",
+			OriginInstanceID: "origin", ReadGroups: []string{"r1"}, Chunks: []rag.Chunk{{ID: "setup#0", Kind: rag.KindParagraph,
+				ChunkHash: "h", HeadingPath: "Installation > Helm", Text: "Apply the chart with the release name."}}}
+		if _, err := f.s.PutDocument(ctx, f.a, w); err != nil {
+			t.Fatal(err)
+		}
+		reader := rag.Principal{Subject: "u", TenantID: f.a.TenantID, Groups: []string{"r1"}}
+		for _, q := range []string{"how do I apply the chart to my cluster?", "installation", "kubernetes"} {
+			if got, want := search(f, reader, 5, q), []rag.ChunkID{"setup#0"}; !slices.Equal(got, want) {
+				t.Errorf("query %q = %v, want %v", q, got, want)
+			}
+		}
+	})
+
 	t.Run("LexicalSurvivesQuerySyntax", func(t *testing.T) {
 		f := vecSetup(t, open)
-		f.put(t, f.a, "docs", "a.md", "r1", "plain words here")
+		f.put(t, f.a, "docs", "x.md", "r1", "plain words here") // no query word in the path either
 		reader := rag.Principal{Subject: "u", TenantID: f.a.TenantID, Groups: []string{"r1"}}
 		for _, q := range []string{`"`, `a" OR "b`, `*`, `NEAR(`, `col:val`, `   `, ``} {
 			if got := search(f, reader, 5, q); len(got) != 0 {

@@ -2,11 +2,15 @@
 
 ## Unreleased
 
+### Changed
+
 - Embedding windows: openai embedders default `max_tokens` to 8000, the token estimate is one per three bytes, and `doc_prefix` is subtracted from the window budget, so large tables no longer exceed the provider limit. `max_tokens` is not in the space key, so nothing is re-embedded by this change alone.
+
 ### Fixed
 
 - Search ranks a wider candidate pool (max(50, 4 x limit) per list), drops repeated chunks (same chunk hash), keeps at most 3 hits per document (`max_per_document` in the API request) and clamps `limit` to 100 in the engine.
 - Bulk embedding pages missing chunk hashes with a keyset cursor, marks ready only the documents of the batch it stored, and skips a batch that fails permanently instead of abandoning the others.
+- Lexical search runs all words first and, when that finds fewer than K chunks, appends chunks matching any word, so question-style queries get lexical hits. The heading path and the document path are indexed next to the text and weigh more. Postgres stores `chunks.tsv` in each collection's `fts_language` (one GIN index, no query-time vector) and ranks with `ts_rank_cd` normalisation 1. Migrations rebuild the SQLite FTS table and rewrite Postgres `tsv` in batches.
 
 ## v0.2.0 - 2026-12-06
 
