@@ -128,11 +128,28 @@ func (w *Writer) Row(table string, row Row) error {
 		return err
 	}
 	if line.Len() > w.lineMax {
-		return fmt.Errorf("backup: a row of table %s is %d bytes, over the %d byte import limit", table, line.Len(), w.lineMax)
+		return fmt.Errorf("backup: row %s of table %s is %d bytes, over the %d byte import limit", rowKey(row), table, line.Len(), w.lineMax)
 	}
 	w.tables[i].Rows++
 	_, err := sp.buf.Write(line.Bytes())
 	return err
+}
+
+// keyColumns are the columns that identify a row across the backup tables.
+var keyColumns = []string{"id", "seq", "singleton", "tenant_id", "collection_id", "document_id", "ordinal", "group_name", "mode", "space_id", "chunk_hash", "window", "remote_url", "collection"}
+
+// rowKey names a row by its identifying columns, for error messages.
+func rowKey(row Row) string {
+	var parts []string
+	for _, c := range keyColumns {
+		if v, ok := row[c]; ok {
+			parts = append(parts, fmt.Sprintf("%s=%v", c, v))
+		}
+	}
+	if len(parts) == 0 {
+		return "(no key)"
+	}
+	return strings.Join(parts, " ")
 }
 
 func (w *Writer) index(table string) int {

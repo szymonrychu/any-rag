@@ -63,11 +63,11 @@ func (s *Store) ExportBackup(ctx context.Context, emit func(string, map[string]a
 func (s *Store) ImportBackup(ctx context.Context, replace bool, next func() (string, map[string]any, error)) error {
 	var instance rag.InstanceID
 	err := s.tx(ctx, func(tx *sql.Tx) error {
-		if !replace {
-			// Block writers between the check and the truncate.
-			if _, err := tx.ExecContext(ctx, "LOCK TABLE collections, documents IN ACCESS EXCLUSIVE MODE"); err != nil {
-				return err
-			}
+		// One statement locks every backup table in one order, so a writer
+		// cannot deadlock with the wipe and a pending commit is seen by the
+		// emptiness check.
+		if _, err := tx.ExecContext(ctx, "LOCK TABLE "+strings.Join(store.BackupTableNames(), ", ")+" IN ACCESS EXCLUSIVE MODE"); err != nil {
+			return err
 		}
 		if !replace {
 			if err := store.RequireEmpty(ctx, tx); err != nil {

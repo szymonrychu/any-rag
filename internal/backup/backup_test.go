@@ -127,8 +127,8 @@ func TestExportRefusesALineTheImportLimitWouldReject(t *testing.T) {
 	if err := w.Row("a", backup.Row{"s": "small"}); err != nil {
 		t.Fatal(err)
 	}
-	err := w.Row("a", backup.Row{"s": strings.Repeat("x", 200)})
-	if err == nil || !strings.Contains(err.Error(), "import limit") {
+	err := w.Row("a", backup.Row{"id": "chunk-7", "s": strings.Repeat("x", 200)})
+	if err == nil || !strings.Contains(err.Error(), "import limit") || !strings.Contains(err.Error(), "table a") || !strings.Contains(err.Error(), "id=chunk-7") {
 		t.Fatalf("oversized row error = %v", err)
 	}
 }
