@@ -127,6 +127,9 @@ func newSearchCmd() *cobra.Command {
 			if !rag.SearchMode(mode).Valid() {
 				return usagef("--mode: %q is not hybrid, vector or lexical", mode)
 			}
+			if strings.TrimSpace(strings.Join(args, " ")) == "" {
+				return usagef("the search query is empty")
+			}
 			req := rag.SearchRequest{Query: strings.Join(args, " "), Collections: cols, Limit: k, Mode: rag.SearchMode(mode)}
 			return serve(cmd, func(ctx context.Context, svc rag.Service, p rag.Principal) (result, error) {
 				hits, err := svc.Search(ctx, p, req)
@@ -179,8 +182,9 @@ func newGetCmd() *cobra.Command {
 				if err != nil {
 					return result{}, err
 				}
-				return line(d, "%s/%s\nstatus: %s\nversion: %d\nsize: %d\nhash: %s\nupdated: %s\n",
-					d.Collection, d.Path, d.Status, d.Version, d.SizeBytes, d.ContentHash, d.UpdatedAt.Format("2006-01-02T15:04:05Z07:00"))
+				const stamp = "2006-01-02T15:04:05Z07:00"
+				return line(d, "%s/%s\nstatus: %s\nversion: %d\nsize: %d\nhash: %s\nupdated: %s\n%s",
+					d.Collection, d.Path, statusOf(d), d.Version, d.SizeBytes, d.ContentHash, d.UpdatedAt.Format(stamp), deletedLine(d, stamp))
 			})
 		},
 	}
@@ -269,4 +273,21 @@ func newJobsCmd() *cobra.Command {
 func printJob(w io.Writer, j rag.Job) error {
 	_, err := fmt.Fprintf(w, "%s\t%s\t%s\tattempts=%d\t%s\n", j.ID, j.Kind, j.Status, j.Attempts, j.LastError)
 	return err
+}
+
+// statusOf is the status line of a document: a tombstone reads "deleted".
+func statusOf(d rag.Document) string {
+	if d.Deleted {
+		return "deleted"
+	}
+	return string(d.Status)
+}
+
+// deletedLine is the extra line of a tombstone; a tombstone's update time is
+// the deletion time.
+func deletedLine(d rag.Document, stamp string) string {
+	if !d.Deleted {
+		return ""
+	}
+	return "deleted_at: " + d.UpdatedAt.Format(stamp) + "\n"
 }

@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 
 	"github.com/szymonrychu/any-rag/internal/rag"
 )
@@ -281,7 +282,7 @@ func (s *Server) search(p rag.Principal, w http.ResponseWriter, r *http.Request)
 	if err := decode(r, &req); err != nil {
 		return err
 	}
-	if req.Query == "" {
+	if strings.TrimSpace(req.Query) == "" {
 		return badRequest{"query is required"}
 	}
 	if req.Mode != "" && !req.Mode.Valid() {

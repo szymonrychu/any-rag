@@ -397,11 +397,7 @@ func (h *handler) search(p rag.Principal, w http.ResponseWriter, r *http.Request
 		}
 		views := make([]hit, 0, len(hits))
 		for _, x := range hits {
-			text := x.Snippet
-			if text == "" {
-				text = x.Chunk.Text
-			}
-			views = append(views, hit{x.Collection, x.Path, x.Chunk.HeadingPath, docURL(x.Collection, x.Path, string(x.Chunk.ID), query), x.Score, highlight(text, query)})
+			views = append(views, hit{x.Collection, x.Path, x.Chunk.HeadingPath, docURL(x.Collection, x.Path, string(x.Chunk.ID), query), x.Score, highlight(x.Snippet, query)})
 		}
 		data["Searched"], data["Hits"] = true, views
 	}

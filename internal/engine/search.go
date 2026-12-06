@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/szymonrychu/any-rag/internal/rag"
@@ -20,6 +21,9 @@ const defaultSearchLimit = 10
 // or lexical keeps only that side; hybrid (the default) fuses both. Every
 // list is read-group filtered inside the store's SQL.
 func (e *Engine) Search(ctx context.Context, p rag.Principal, req rag.SearchRequest) ([]rag.SearchHit, error) {
+	if strings.TrimSpace(req.Query) == "" {
+		return nil, fmt.Errorf("search query is empty: %w", rag.ErrInvalid)
+	}
 	mode := req.Mode
 	if mode == "" {
 		mode = rag.SearchHybrid
@@ -66,7 +70,7 @@ func (e *Engine) Search(ctx context.Context, p rag.Principal, req rag.SearchRequ
 		}
 		lists = append(lists, chunkIDs(hits, func(h store.LexicalHit) rag.ChunkID { return h.ChunkID }))
 	}
-	return e.hits(ctx, p, search.Fuse(limit, lists...))
+	return e.hits(ctx, p, req.Query, search.Fuse(limit, lists...))
 }
 
 func (e *Engine) vectorList(ctx context.Context, p rag.Principal, space rag.SpaceID, cols []string, query string, k int) ([]rag.ChunkID, error) {
@@ -95,7 +99,7 @@ func chunkIDs[H any](hits []H, id func(H) rag.ChunkID) []rag.ChunkID {
 }
 
 // hits loads the fused chunks with their citations, keeping the fused order.
-func (e *Engine) hits(ctx context.Context, p rag.Principal, fused []search.Fused) ([]rag.SearchHit, error) {
+func (e *Engine) hits(ctx context.Context, p rag.Principal, query string, fused []search.Fused) ([]rag.SearchHit, error) {
 	out := make([]rag.SearchHit, 0, len(fused))
 	docs := make([]rag.DocumentID, 0, len(fused))
 	for _, f := range fused {
@@ -106,7 +110,7 @@ func (e *Engine) hits(ctx context.Context, p rag.Principal, fused []search.Fused
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, rag.SearchHit{Chunk: c, Score: f.Score})
+		out = append(out, rag.SearchHit{Chunk: c, Score: f.Score, Snippet: search.Snippet(c.Text, query)})
 		docs = append(docs, c.DocumentID)
 	}
 	refs, err := e.st.DocRefs(ctx, p, docs)

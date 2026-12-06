@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -168,7 +169,7 @@ func (t tools) public(tool string, err error) error {
 
 // check validates a required, bounded string argument.
 func check(name, v string, maxLen int) error {
-	if v == "" {
+	if strings.TrimSpace(v) == "" && (v == "" || name == "query") {
 		return invalid{name + " is required"}
 	}
 	if len(v) > maxLen || !utf8.ValidString(v) {

@@ -140,9 +140,17 @@ func TestIngestThenSearchEveryMode(t *testing.T) {
 				if len(hits) == 0 || hits[0].Path != "dogs.md" || hits[0].Collection != "docs" || !strings.Contains(hits[0].Chunk.Text, "postman") {
 					t.Fatalf("mode %q: hits = %+v, want dogs.md first", mode, hits)
 				}
+				if !strings.Contains(hits[0].Snippet, "postman") {
+					t.Fatalf("mode %q: snippet = %q, want an excerpt naming the match", mode, hits[0].Snippet)
+				}
 			}
 			if _, err := e.Search(ctx, p, rag.SearchRequest{Query: "x", Mode: "fuzzy"}); err == nil {
 				t.Fatal("unknown mode accepted")
+			}
+			for _, q := range []string{"", "  \t\n"} {
+				if _, err := e.Search(ctx, p, rag.SearchRequest{Query: q}); !errors.Is(err, rag.ErrInvalid) {
+					t.Fatalf("query %q: err = %v, want ErrInvalid", q, err)
+				}
 			}
 		})
 	}
