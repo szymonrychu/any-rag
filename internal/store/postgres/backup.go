@@ -59,7 +59,7 @@ func (s *Store) ExportBackup(ctx context.Context, emit func(string, map[string]a
 // ImportBackup replaces the whole database in one transaction: the per-space
 // HNSW indexes are dropped with the rows and rebuilt per imported space, the
 // identity sequences restart after the imported ids and chunks.tsv is
-// generated on insert.
+// written on insert by its trigger.
 func (s *Store) ImportBackup(ctx context.Context, replace bool, next func() (string, map[string]any, error)) error {
 	var instance rag.InstanceID
 	err := s.tx(ctx, func(tx *sql.Tx) error {

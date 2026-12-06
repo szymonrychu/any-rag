@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Lexical search runs all words first and, when that finds fewer than K chunks, appends chunks matching any word, so question-style queries get lexical hits. The heading path and the document path are indexed next to the text and weigh more. Postgres stores `chunks.tsv` in each collection's `fts_language` (one GIN index, no query-time vector) and ranks with `ts_rank_cd` normalisation 1. Migrations rebuild the SQLite FTS table and rewrite Postgres `tsv` in batches.
+
 ## v0.2.0 - 2026-12-06
 
 Full backup and restore of a local database, and a round of fixes to search, `get`, `push`, `pull` and the docs.
