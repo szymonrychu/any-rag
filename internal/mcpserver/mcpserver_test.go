@@ -114,7 +114,7 @@ func (hitSpy) Search(context.Context, rag.Principal, rag.SearchRequest) ([]rag.S
 	return []rag.SearchHit{{Chunk: rag.Chunk{ID: "c1", DocumentID: "d1", Text: text}, Snippet: "SNIPPET", Path: "p.md"}}, nil
 }
 
-// The output carries no snippet or internal ids and each text stops on a rune boundary within the cap.
+// The output carries no snippet or document id, keeps the chunk id, flags truncation and each text stops on a rune boundary within the cap.
 func TestSearchOutputIsTrimmed(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -134,12 +134,17 @@ func TestSearchOutputIsTrimmed(t *testing.T) {
 	if err != nil || res.IsError {
 		t.Fatalf("search = %+v, %v", res, err)
 	}
-	var out struct{ Hits []struct{ Text string } }
+	var out struct {
+		Hits []struct {
+			ID, Text  string
+			Truncated bool
+		}
+	}
 	b, _ := json.Marshal(res.StructuredContent)
 	if err := json.Unmarshal(b, &out); err != nil || len(out.Hits) != 1 {
 		t.Fatalf("output %s: %v", b, err)
 	}
-	if len(out.Hits[0].Text) != mcpserver.MaxText-1 || strings.Contains(string(b), "SNIPPET") || strings.Contains(string(b), "d1") || strings.Contains(string(b), "c1") {
+	if len(out.Hits[0].Text) != mcpserver.MaxText-1 || strings.Contains(string(b), "SNIPPET") || strings.Contains(string(b), "d1") || out.Hits[0].ID != "c1" || !out.Hits[0].Truncated {
 		t.Fatalf("text %d bytes, output %.200s", len(out.Hits[0].Text), b)
 	}
 }

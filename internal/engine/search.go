@@ -96,7 +96,7 @@ func (e *Engine) Search(ctx context.Context, p rag.Principal, req rag.SearchRequ
 			lists = append(lists, chunkIDs(hits, func(h store.LexicalHit) rag.ChunkID { return h.ChunkID }))
 		}
 	}
-	out, err := e.hits(ctx, p, req, queries[0], limit, search.Fuse(0, lists...))
+	out, err := e.hits(ctx, p, req, limit, search.Fuse(0, lists...))
 	if err != nil {
 		return nil, err
 	}
@@ -129,7 +129,7 @@ func chunkIDs[H any](hits []H, id func(H) rag.ChunkID) []rag.ChunkID {
 
 // hits loads the fused chunks with their citations, keeping the fused order,
 // skipping repeated chunks and documents over their cap, up to limit hits.
-func (e *Engine) hits(ctx context.Context, p rag.Principal, req rag.SearchRequest, query string, limit int, fused []search.Fused) ([]rag.SearchHit, error) {
+func (e *Engine) hits(ctx context.Context, p rag.Principal, req rag.SearchRequest, limit int, fused []search.Fused) ([]rag.SearchHit, error) {
 	perDoc := cmp.Or(req.MaxPerDocument, defaultPerDocument)
 	out := make([]rag.SearchHit, 0, limit)
 	docs := make([]rag.DocumentID, 0, limit)
@@ -155,7 +155,7 @@ func (e *Engine) hits(ctx context.Context, p rag.Principal, req rag.SearchReques
 		}
 		seenHash[c.ChunkHash] = true
 		perDocCount[c.DocumentID]++
-		out = append(out, rag.SearchHit{Chunk: c, Score: f.Score, Snippet: search.Snippet(c.Text, query)})
+		out = append(out, rag.SearchHit{Chunk: c, Score: f.Score, Snippet: search.Snippet(c.Text, req.Query)})
 		docs = append(docs, c.DocumentID)
 	}
 	refs, err := e.st.DocRefs(ctx, p, docs)

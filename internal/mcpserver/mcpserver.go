@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -69,8 +70,10 @@ type (
 	searchOut struct {
 		Hits []searchHit `json:"hits"`
 	}
-	// searchHit is a hit without its snippet and internal ids, texts capped at MaxText bytes.
+	// searchHit is a hit without its snippet and internal fields, texts capped
+	// at MaxText bytes; the id feeds get_chunk when Truncated.
 	searchHit struct {
+		ID             string    `json:"id"`
 		Collection     string    `json:"collection"`
 		Path           string    `json:"path"`
 		HeadingPath    string    `json:"heading_path"`
@@ -80,6 +83,7 @@ type (
 		Similarity     float64   `json:"similarity"`
 		LexicalMatched bool      `json:"lexical_matched"`
 		Text           string    `json:"text"`
+		Truncated      bool      `json:"truncated,omitempty"`
 		Context        []ctxText `json:"context,omitempty"`
 	}
 	ctxText struct {
@@ -200,26 +204,17 @@ func check(name, v string, maxLen int) error {
 	return nil
 }
 
-// checkQuery is check for a search query, which must also not be blank.
-func checkQuery(v string, maxLen int) error {
-	if strings.TrimSpace(v) == "" {
-		return invalid{"query is required"}
-	}
-	return check("query", v, maxLen)
-}
-
 func checkDoc(in docIn) error {
 	return errors.Join(check("collection", in.Collection, MaxName), check("path", in.Path, MaxName))
 }
 
 func (t tools) search(ctx context.Context, p rag.Principal, in searchIn) (searchOut, error) {
-	if len(in.Queries) == 0 || in.Query != "" {
-		if err := checkQuery(in.Query, MaxQuery); err != nil {
-			return searchOut{}, err
-		}
+	all := slices.DeleteFunc(append([]string{in.Query}, in.Queries...), func(q string) bool { return strings.TrimSpace(q) == "" })
+	if len(all) == 0 {
+		return searchOut{}, invalid{"query is required"}
 	}
-	for _, q := range in.Queries {
-		if err := checkQuery(q, MaxQuery); err != nil {
+	for _, q := range all {
+		if err := check("query", q, MaxQuery); err != nil {
 			return searchOut{}, err
 		}
 	}
@@ -248,7 +243,8 @@ func (t tools) search(ctx context.Context, p rag.Principal, in searchIn) (search
 	hits, err := t.svc.Search(ctx, p, rag.SearchRequest{Query: in.Query, Queries: in.Queries, Collections: in.Collections, Limit: in.Limit, Mode: mode, Context: context})
 	out := searchOut{Hits: []searchHit{}}
 	for _, h := range hits {
-		o := searchHit{h.Collection, h.Path, h.Chunk.HeadingPath, h.Chunk.StartLine, h.Chunk.EndLine, h.Score, h.Similarity, h.LexicalMatched, capText(h.Chunk.Text), nil}
+		o := searchHit{ID: string(h.Chunk.ID), Collection: h.Collection, Path: h.Path, HeadingPath: h.Chunk.HeadingPath, StartLine: h.Chunk.StartLine, EndLine: h.Chunk.EndLine,
+			Score: h.Score, Similarity: h.Similarity, LexicalMatched: h.LexicalMatched, Text: capText(h.Chunk.Text), Truncated: len(h.Chunk.Text) > MaxText}
 		for _, c := range h.Context {
 			o.Context = append(o.Context, ctxText{c.StartLine, c.EndLine, capText(c.Text)})
 		}
