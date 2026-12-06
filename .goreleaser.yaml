@@ -7,6 +7,8 @@ snapshot:
 before:
   hooks:
     - go mod download
+    # Third-party license texts, packed into every zip.
+    - scripts/gen-notices.sh
     # Bake the model: pull it (sha256 verified) on the runner into .models.
     - sh -c 'ANY_RAG_MODELS__CACHE_DIR=.models go run ./cmd/any-rag models pull'
 
@@ -29,7 +31,10 @@ archives:
   - id: any-rag
     formats: [zip]
     name_template: "any-rag_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
-    files: [LICENSE, README.md]
+    files:
+      - LICENSE
+      - README.md
+      - THIRD_PARTY_NOTICES/**
 
 checksum:
   name_template: checksums.txt

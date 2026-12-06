@@ -47,6 +47,10 @@ run = "go-licenses check ./cmd/... --ignore github.com/segmentio/asm --allowed_l
 description = "Dry-run release: binaries, zips, checksums, SBOMs and images, nothing published (needs Docker for images)"
 run = "goreleaser release --snapshot --clean --skip=publish"
 
+[tasks."check:zips"]
+description = "Check the release zips in dist: contents per platform, checksums, linux amd64 binary smoke run"
+run = "scripts/check-zips.sh dist"
+
 [tasks."smoke:image"]
 description = "Run an image and check /readyz plus one ingest and search: mise run smoke:image IMAGE"
 run = "scripts/smoke-image.sh"
