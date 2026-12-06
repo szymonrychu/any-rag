@@ -2,16 +2,15 @@
 package eval
 
 import (
-	"bufio"
 	"encoding/json"
-	"fmt"
+	"errors"
 	"io"
 	"math/rand/v2"
 	"slices"
 )
 
-// Gold is a relevant line span of one document.
-type Gold struct {
+// Span is a line range of one document: a gold label or a ranked hit.
+type Span struct {
 	Path      string `json:"path"`
 	StartLine int    `json:"start_line"`
 	EndLine   int    `json:"end_line"`
@@ -22,14 +21,7 @@ type Case struct {
 	ID    string `json:"id"`
 	Query string `json:"query"`
 	Type  string `json:"type"`
-	Gold  []Gold `json:"gold"`
-}
-
-// Hit is one ranked result span.
-type Hit struct {
-	Path      string
-	StartLine int
-	EndLine   int
+	Gold  []Span `json:"gold"`
 }
 
 // Score is the metrics of one query in one mode. Metrics are omitted for
@@ -46,31 +38,34 @@ type Score struct {
 	LatencyMS float64 `json:"latency_ms"`
 }
 
-// Load reads cases from JSON lines, skipping blank lines.
+// MetricNames labels Score.Metrics.
+var MetricNames = [4]string{"R@5", "R@10", "R@20", "MRR@10"}
+
+// Metrics returns the scored metrics, in MetricNames order.
+func (s Score) Metrics() [4]float64 { return [4]float64{s.Recall5, s.Recall10, s.Recall20, s.MRR10} }
+
+// Load reads cases from a stream of JSON values (one per line).
 func Load(r io.Reader) ([]Case, error) {
 	var cases []Case
-	sc := bufio.NewScanner(r)
-	sc.Buffer(nil, 1<<20)
-	for n := 1; sc.Scan(); n++ {
-		if len(sc.Bytes()) == 0 {
-			continue
-		}
+	dec := json.NewDecoder(r)
+	for {
 		var c Case
-		if err := json.Unmarshal(sc.Bytes(), &c); err != nil {
-			return nil, fmt.Errorf("line %d: %w", n, err)
+		if err := dec.Decode(&c); errors.Is(err, io.EOF) {
+			return cases, nil
+		} else if err != nil {
+			return nil, err
 		}
 		cases = append(cases, c)
 	}
-	return cases, sc.Err()
 }
 
-func overlaps(h Hit, g Gold) bool {
+func overlaps(h Span, g Span) bool {
 	return h.Path == g.Path && h.StartLine <= g.EndLine && g.StartLine <= h.EndLine
 }
 
 // ScoreQuery scores a ranking. Recall@k is the share of gold spans overlapped
 // by a hit in the top k; MRR@10 is 1/rank of the first relevant hit.
-func ScoreQuery(c Case, hits []Hit, latencyMS float64) Score {
+func ScoreQuery(c Case, hits []Span, latencyMS float64) Score {
 	s := Score{ID: c.ID, Type: c.Type, NoAnswer: len(c.Gold) == 0, Returned: len(hits), LatencyMS: latencyMS}
 	if s.NoAnswer {
 		return s
@@ -78,7 +73,7 @@ func ScoreQuery(c Case, hits []Hit, latencyMS float64) Score {
 	recall := func(k int) float64 {
 		found := 0
 		for _, g := range c.Gold {
-			if slices.ContainsFunc(hits[:min(k, len(hits))], func(h Hit) bool { return overlaps(h, g) }) {
+			if slices.ContainsFunc(hits[:min(k, len(hits))], func(h Span) bool { return overlaps(h, g) }) {
 				found++
 			}
 		}
@@ -86,7 +81,7 @@ func ScoreQuery(c Case, hits []Hit, latencyMS float64) Score {
 	}
 	s.Recall5, s.Recall10, s.Recall20 = recall(5), recall(10), recall(20)
 	for i, h := range hits[:min(10, len(hits))] {
-		if slices.ContainsFunc(c.Gold, func(g Gold) bool { return overlaps(h, g) }) {
+		if slices.ContainsFunc(c.Gold, func(g Span) bool { return overlaps(h, g) }) {
 			s.MRR10 = 1 / float64(i+1)
 			break
 		}
