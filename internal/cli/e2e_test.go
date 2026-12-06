@@ -230,7 +230,7 @@ func e2eScenario(t *testing.T, remote bool) {
 	gz := gzip.NewWriter(&raw)
 	tw := tar.NewWriter(gz)
 	for _, f := range []struct{ name, body string }{
-		{"notes.ndjson", `{"type":"manifest","format":1,"collection":"notes"}` + "\n" +
+		{"notes.ndjson", `{"type":"manifest","format":2,"collection":"notes"}` + "\n" +
 			`{"type":"document","path":"fresh.md","content":"# Fresh\n\nA new page.\n"}` + "\n"},
 		{"zzz.ndjson", "not json\n"},
 	} {

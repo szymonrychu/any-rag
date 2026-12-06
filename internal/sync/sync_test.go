@@ -64,8 +64,8 @@ func TestBundleCarriesRecordsAndVectorsLosslessly(t *testing.T) {
 
 func TestDecoderRejectsUnknownFormatAndType(t *testing.T) {
 	for name, line := range map[string]string{
-		"future format": `{"type":"manifest","format":2}`,
-		"unknown type":  `{"type":"mystery"}`,
+		"other format": `{"type":"manifest","format":1}`,
+		"unknown type": `{"type":"mystery"}`,
 	} {
 		if _, err := sync.NewDecoder(bytes.NewBufferString(line)).Next(); err == nil {
 			t.Errorf("%s accepted", name)
