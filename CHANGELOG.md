@@ -12,6 +12,7 @@
 
 ### Added
 
+- `any-rag admin export --out <file.tar.gz>` and `any-rag admin import <file.tar.gz> [--replace]`: full backup and restore of a local database (every tenant, ids, history, tombstones, jobs, cursors), for a local principal in `access.admins` only; local CLI only (refused with `remote.url`), import refuses a non-empty database unless `--replace`. See the admin backup guide.
 - Full backup layer (no command yet): a `.tar.gz` archive (`manifest.json` with format, dialect, schema version, instance id, creation time and row counts, then one NDJSON file of raw rows per table) written and restored by both stores. It copies every row of every tenant (ids, timestamps, history, tombstones, embeddings, jobs and sync cursors), is portable between SQLite and Postgres, restores feed and space counters and rebuilds the FTS, vec0 and HNSW indexes. Import refuses a store holding collections or documents unless replace, runs in one transaction, and is admin only (`access.admins`, not the all-groups local default).
 
 ## v0.1.0 - 2026-12-06

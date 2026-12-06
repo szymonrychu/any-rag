@@ -47,6 +47,7 @@ The standard Go (`go_*`) and process (`process_*`) metrics are included. The Hel
 - Postgres: `pg_dump` or your platform's snapshots; this is the whole state.
 - SQLite: copy the database file while the service is stopped, or use `sqlite3 <db> ".backup <file>"`.
 - Portable: `any-rag export --out backup.tar.gz` writes documents, tombstones and embeddings of every collection the principal may read, and `any-rag import backup.tar.gz` restores them (documents go through ingest, so the target's access rules apply). See the [sync guide](sync.md).
+- Full copy: `any-rag admin export` and `admin import` copy the whole database (every tenant, ids, history, jobs); see [admin backup](admin-backup.md).
 
 Protect backups like the live data. Export bundles are plain `tar.gz` files and database dumps are unencrypted: both can hold confidential documents, and a bundle carries every collection the principal could read. Encrypt them before they leave the host (for example with `age` or `gpg`, or encrypted storage), restrict who can read them, and expire old copies.
 
