@@ -4,10 +4,13 @@ import (
 	"context"
 	"errors"
 	"net"
+	"net/http"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -16,7 +19,9 @@ import (
 	"github.com/szymonrychu/any-rag/internal/config"
 	"github.com/szymonrychu/any-rag/internal/engine"
 	"github.com/szymonrychu/any-rag/internal/mcpserver"
+	"github.com/szymonrychu/any-rag/internal/metrics"
 	"github.com/szymonrychu/any-rag/internal/rag"
+	"github.com/szymonrychu/any-rag/internal/version"
 	"github.com/szymonrychu/any-rag/internal/web"
 )
 
@@ -58,12 +63,18 @@ func runServe(ctx context.Context, cmd *cobra.Command, cfg *config.Config, deps 
 	if cfg.Remote.URL != "" {
 		log.Warn("remote.url is ignored by serve: serve always uses its own database")
 	}
-	e, err := engine.New(ctx, cfg, deps.engineOpts...)
+	var mx *metrics.Metrics
+	engineOpts := deps.engineOpts
+	if cfg.Server.Metrics.Enabled {
+		mx = metrics.New(version.Version, version.Commit)
+		engineOpts = append(slices.Clone(engineOpts), engine.WithMetrics(mx))
+	}
+	e, err := engine.New(ctx, cfg, engineOpts...)
 	if err != nil {
 		return err
 	}
 	defer func() { err = errors.Join(err, e.Close()) }()
-	o := api.Options{Log: log}
+	o := api.Options{Log: log, Metrics: mx, MetricsSeparate: cfg.Server.Metrics.Listen != ""}
 	authn := api.Local(e.LocalPrincipal())
 	var login *web.OIDC
 	if iss := cfg.Auth.OIDC.Issuer; iss != "" && (cfg.Server.Has(config.RoleAPI) || cfg.Server.Has(config.RoleMCP) || cfg.Server.Has(config.RoleUI)) {
@@ -115,6 +126,17 @@ func runServe(ctx context.Context, cmd *cobra.Command, cfg *config.Config, deps 
 	defer cancel()
 	// workers carries the worker result; without the worker role it is pre-filled
 	// with nil so the wait below does not block.
+	if mx != nil && cfg.Server.Metrics.Listen != "" {
+		mln, err := net.Listen("tcp", cfg.Server.Metrics.Listen)
+		if err != nil {
+			return err
+		}
+		mmux := http.NewServeMux()
+		mmux.Handle("GET /metrics", mx.Handler())
+		msrv := &http.Server{Handler: mmux, ReadHeaderTimeout: 10 * time.Second}
+		go func() { _ = msrv.Serve(mln) }()
+		defer func() { _ = msrv.Close() }()
+	}
 	workers := make(chan error, 1)
 	if cfg.Server.Has(config.RoleWorker) {
 		go func() { workers <- e.Run(wctx, cfg.Queue.Workers) }()

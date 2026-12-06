@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/szymonrychu/any-rag/internal/rag"
 	"github.com/szymonrychu/any-rag/internal/search"
@@ -26,6 +27,7 @@ func (e *Engine) Search(ctx context.Context, p rag.Principal, req rag.SearchRequ
 	if !mode.Valid() {
 		return nil, fmt.Errorf("search mode %q: want hybrid, vector or lexical", mode)
 	}
+	defer func(start time.Time) { e.metrics.Search(string(mode), time.Since(start)) }(time.Now())
 	limit := req.Limit
 	if limit <= 0 {
 		limit = defaultSearchLimit

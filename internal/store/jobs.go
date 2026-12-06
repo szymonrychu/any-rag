@@ -287,3 +287,28 @@ func (s timeScan) parse(v string) (err error) {
 	*s.t, err = time.Parse(TimeLayout, v)
 	return err
 }
+
+// JobCount is the number of jobs of one kind in one status, over every tenant.
+type JobCount struct {
+	Kind   rag.JobKind
+	Status rag.JobStatus
+	N      int
+}
+
+// JobCounts groups the whole jobs table by kind and status (metrics).
+func (j *Jobs) JobCounts(ctx context.Context) ([]JobCount, error) {
+	rows, err := j.db.QueryContext(ctx, `SELECT kind, status, COUNT(*) FROM jobs GROUP BY kind, status`)
+	if err != nil {
+		return nil, fmt.Errorf("count jobs: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var out []JobCount
+	for rows.Next() {
+		var c JobCount
+		if err := rows.Scan(&c.Kind, &c.Status, &c.N); err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}

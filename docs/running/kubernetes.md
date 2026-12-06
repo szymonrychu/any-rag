@@ -18,6 +18,6 @@ From a checkout, install the chart directory and pin `image.tag` (the example do
 helm install any-rag charts/any-rag -f examples/kubernetes/values.yaml --set image.tag=0.1.0
 ```
 
-Replace the example.com hosts, the issuer and `CHANGE_ME`. A quick local look without an ingress: `kubectl port-forward svc/any-rag 8080:8080`, then `curl -s http://127.0.0.1:8080/readyz`. The Postgres needs the pgvector extension ([operations guide](../guides/operations.md)); SQLite (`database.driver: sqlite`, the default) fits one replica.
+Replace the example.com hosts, the issuer and `CHANGE_ME`. A quick local look without an ingress: `kubectl port-forward svc/any-rag 8080:8080`, then `curl -s http://127.0.0.1:8080/readyz`. Scrape annotations and a ServiceMonitor are chart values, see [Monitoring](../guides/operations.md#monitoring). The Postgres needs the pgvector extension ([operations guide](../guides/operations.md)); SQLite (`database.driver: sqlite`, the default) fits one replica.
 
 `mise run check:chart` lints and renders the chart in CI, and `mise run check:examples` renders this values file and validates the config it produces.

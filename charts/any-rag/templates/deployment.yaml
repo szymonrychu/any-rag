@@ -20,6 +20,11 @@ spec:
         {{- include "any-rag.selectorLabels" . | nindent 8 }}
       annotations:
         checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+        {{- if .Values.metrics.scrapeAnnotations }}
+        prometheus.io/scrape: "true"
+        prometheus.io/port: {{ .Values.containerPort | quote }}
+        prometheus.io/path: /metrics
+        {{- end }}
     spec:
       securityContext:
         {{- toYaml .Values.podSecurityContext | nindent 8 }}
@@ -32,7 +37,7 @@ spec:
             - --config
             - /etc/any-rag/any-rag.yaml
             - --listen
-            - 0.0.0.0:8080
+            - {{ printf "0.0.0.0:%v" .Values.containerPort | quote }}
             {{- if .Values.insecure }}
             - --insecure
             {{- end }}
@@ -61,7 +66,7 @@ spec:
             {{- end }}
           ports:
             - name: http
-              containerPort: 8080
+              containerPort: {{ .Values.containerPort }}
           livenessProbe:
             httpGet:
               path: {{ .Values.probes.liveness.path }}

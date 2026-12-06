@@ -28,6 +28,12 @@ grep -q '^kind: Ingress$' <<<"$out" || { echo "ingress values rendered no Ingres
 grep -q 'secretKeyRef' <<<"$out" || { echo "postgres values reference no Secret" >&2; exit 1; }
 grep -q 'path: /readyz' <<<"$out" || { echo "readiness probe missing" >&2; exit 1; }
 
+out=$(helm template rel $chart --set metrics.scrapeAnnotations=true --set metrics.serviceMonitor.enabled=true)
+grep -q 'prometheus.io/path: /metrics' <<<"$out" || { echo "scrape annotations missing" >&2; exit 1; }
+grep -q '^kind: ServiceMonitor$' <<<"$out" || { echo "serviceMonitor.enabled rendered no ServiceMonitor" >&2; exit 1; }
+out=$(helm template rel $chart)
+! grep -qE 'prometheus.io/|^kind: ServiceMonitor$' <<<"$out" || { echo "metrics toggles are not off by default" >&2; exit 1; }
+
 must_fail() {
   if helm template rel $chart $base "$@" >/dev/null 2>&1; then
     echo "expected failure: $*" >&2

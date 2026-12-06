@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Monitoring (M34): `serve` exposes unauthenticated `GET /metrics` (Prometheus text) on the main listener, or on `server.metrics.listen`; `server.metrics.enabled` (default true) turns it off. Metrics: HTTP requests and duration by route pattern, jobs by kind and state, job duration and failures, embedder duration and errors, search duration, build info, plus Go and process collectors. The chart gains `metrics.scrapeAnnotations` and `metrics.serviceMonitor.enabled` (both off); `check:chart` covers both. The Monitoring section of the operations guide lists the endpoints and every metric.
+
 - Docs part 3 (M33): `docs/running/` has a page per run mode (local CLI, service via compose, Kubernetes via the chart, MCP stdio, MCP HTTP, remote client, web UI) and an install page for the release zips, with new examples `examples/service`, `examples/kubernetes` (chart values) and `examples/web-ui`. `mise run check:examples` (`scripts/check-examples.sh`) validates every example config, including the config the chart renders from the values example; CI runs it and the run pages that need no external service.
 
 - Helm chart (M32): `charts/any-rag`, the only chart: Deployment, Service, ConfigMap with the YAML config, optional Ingress, optional SQLite PVC, probes on `/healthz` and `/readyz`, `values.schema.json`. Secrets are referenced by Secret name and key (`secretEnv.databaseUrl`, `secretEnv.uiSessionKey`, `extraEnv`); the chart renders no Secret object. Postgres is external. `scripts/check-chart.sh` (`mise run check:chart`, CI job `chart`) lints and templates default and Postgres+Ingress values and checks the guards; the release job packages the chart at the release version and pushes it to `oci://ghcr.io/szymonrychu/charts`.

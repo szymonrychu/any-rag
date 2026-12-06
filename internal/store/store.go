@@ -125,6 +125,8 @@ type Store interface {
 	GetJob(ctx context.Context, p rag.Principal, id rag.JobID) (rag.Job, error)
 	// ListJobs returns the tenant's jobs, newest first, narrowed by status and kind.
 	ListJobs(ctx context.Context, p rag.Principal, f rag.JobFilter) ([]rag.Job, error)
+	// JobCounts counts jobs of every tenant by kind and status.
+	JobCounts(ctx context.Context) ([]JobCount, error)
 	// InstanceID returns the id of this database (origin for sync).
 	InstanceID(ctx context.Context) (rag.InstanceID, error)
 	// EnsureTenant creates the tenant when it does not exist yet.

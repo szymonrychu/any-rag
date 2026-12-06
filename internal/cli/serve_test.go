@@ -292,3 +292,61 @@ func TestServeWithIssuerRequiresTokens(t *testing.T) {
 		t.Errorf("acme a.md after foreign apply = %d %s, want it unchanged", code, body)
 	}
 }
+
+// serve exposes /metrics unauthenticated on the main listener, and not at all
+// when server.metrics.enabled is false.
+func TestServeExposesMetricsUnlessDisabled(t *testing.T) {
+	for name, tc := range map[string]struct {
+		cfg  string
+		want int
+	}{
+		"default":  {serveCfg, http.StatusOK},
+		"disabled": {serveCfg + "server:\n  metrics: {enabled: false}\n", http.StatusNotFound},
+	} {
+		t.Run(name, func(t *testing.T) {
+			base, _, _ := startServe(t, tc.cfg, "127.0.0.1:0")
+			resp, err := http.Get(base + "/metrics")
+			if err != nil {
+				t.Fatal(err)
+			}
+			b, _ := io.ReadAll(resp.Body)
+			_ = resp.Body.Close()
+			if resp.StatusCode != tc.want {
+				t.Fatalf("/metrics = %d, want %d", resp.StatusCode, tc.want)
+			}
+			if tc.want == http.StatusOK && !strings.Contains(string(b), "anyrag_build_info{") {
+				t.Fatalf("/metrics lacks the build info gauge:\n%s", b)
+			}
+		})
+	}
+}
+
+// With server.metrics.listen set, /metrics answers on that address only and
+// the main listener 404s it.
+func TestServeMetricsOnSeparateListener(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	maddr := l.Addr().String()
+	_ = l.Close()
+	base, _, _ := startServe(t, serveCfg+"server:\n  metrics: {listen: '"+maddr+"'}\n", "127.0.0.1:0")
+	get := func(url string) int {
+		resp, err := http.Get(url)
+		if err != nil {
+			return -1
+		}
+		_ = resp.Body.Close()
+		return resp.StatusCode
+	}
+	if code := get(base + "/metrics"); code != http.StatusNotFound {
+		t.Fatalf("main listener /metrics = %d, want 404", code)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for get("http://"+maddr+"/metrics") != http.StatusOK {
+		if time.Now().After(deadline) {
+			t.Fatal("/metrics never answered 200 on the metrics listener")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}

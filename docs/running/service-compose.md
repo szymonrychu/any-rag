@@ -19,4 +19,4 @@ docker compose --profile postgres up -d
 
 That database uses trust authentication (no password) and publishes no port: local and development use only, never production.
 
-Add documents through the API or a [remote client](remote-client.md) pointed at `http://127.0.0.1:8080`. CI runs `mise run check:compose IMAGE` on the snapshot image: `/readyz`, one ingest and search, on SQLite and on the postgres profile.
+Metrics are at `http://127.0.0.1:8080/metrics` ([Monitoring](../guides/operations.md#monitoring)). Add documents through the API or a [remote client](remote-client.md) pointed at `http://127.0.0.1:8080`. CI runs `mise run check:compose IMAGE` on the snapshot image: `/readyz`, one ingest and search, on SQLite and on the postgres profile.

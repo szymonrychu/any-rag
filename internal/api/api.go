@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/szymonrychu/any-rag/internal/metrics"
 	"github.com/szymonrychu/any-rag/internal/rag"
 )
 
@@ -46,10 +47,16 @@ type Options struct {
 	// PrincipalFrom.
 	MCP http.Handler
 	// UI, when set, serves every path the API does not claim (mounted at "/").
-	UI        http.Handler
-	MaxUpload int64
-	Grace     time.Duration
-	Log       *slog.Logger
+	UI http.Handler
+	// Metrics, when set, records every request by route pattern and serves
+	// GET /metrics on this handler unless MetricsSeparate (the process then
+	// serves Metrics.Handler on its own listener). The endpoint is
+	// unauthenticated, like /healthz.
+	Metrics         *metrics.Metrics
+	MetricsSeparate bool
+	MaxUpload       int64
+	Grace           time.Duration
+	Log             *slog.Logger
 }
 
 // ProtectedResource is the RFC 9728 metadata of this resource server. any-rag
@@ -78,6 +85,7 @@ func (p *ProtectedResource) MetadataURL() string { return p.Resource + MetadataP
 type Server struct {
 	o        Options
 	mux      *http.ServeMux
+	h        http.Handler
 	draining atomic.Bool
 }
 
@@ -102,9 +110,13 @@ func New(o Options) *Server {
 	if o.MCP != nil {
 		s.mux.Handle(MCPPath, s.authenticated(o.MCP))
 	}
+	if o.Metrics != nil && !o.MetricsSeparate {
+		s.mux.Handle("GET /metrics", o.Metrics.Handler())
+	}
 	if o.UI != nil {
 		s.mux.Handle("/", o.UI)
 	}
+	s.h = o.Metrics.HTTP(s.mux)
 	return s
 }
 
@@ -134,7 +146,7 @@ func (s *Server) authenticated(h http.Handler) http.Handler {
 }
 
 // Handler is the root handler.
-func (s *Server) Handler() http.Handler { return s.mux }
+func (s *Server) Handler() http.Handler { return s.h }
 
 type status struct {
 	Status string `json:"status"`
@@ -167,7 +179,7 @@ func (s *Server) readyz(w http.ResponseWriter, r *http.Request) {
 // gracefully: in-flight requests get Grace to finish. It returns nil after a
 // clean shutdown.
 func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
-	srv := &http.Server{Handler: s.mux, ReadHeaderTimeout: 10 * time.Second}
+	srv := &http.Server{Handler: s.h, ReadHeaderTimeout: 10 * time.Second}
 	done := make(chan error, 1)
 	go func() { done <- srv.Serve(ln) }()
 	select {
