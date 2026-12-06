@@ -4,8 +4,8 @@
 image:
   repository: ghcr.io/szymonrychu/any-rag
   # Empty means the chart appVersion, which the OCI-published chart sets to the
-  # release version. A checkout install (appVersion 0.0.0) must set an X.Y.Z tag;
-  # the chart refuses to render otherwise.
+  # release version. A checkout install defaults to the first release (0.1.0);
+  # pin image.tag to the X.Y.Z you want.
   tag: ""
   pullPolicy: IfNotPresent
 
@@ -14,6 +14,8 @@ replicaCount: 1
 # The service refuses a non-loopback listen address without OIDC unless it
 # runs with --insecure. Secure by default: set config.auth.oidc.issuer, or set
 # this true only for a private trial (the chart refuses it with an ingress).
+# With the bare defaults the chart renders, but the pod fails closed at runtime:
+# the server exits on a non-loopback listen without OIDC and without --insecure.
 insecure: false
 
 # The YAML config mounted at /etc/any-rag/any-rag.yaml. Keys are documented in
