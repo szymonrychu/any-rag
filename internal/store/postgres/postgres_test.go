@@ -235,8 +235,8 @@ func TestLexicalHonoursTheCollectionLanguage(t *testing.T) {
 	}
 }
 
-// The lexical query must walk the GIN index on chunks.tsv: the plan of the real query text over a corpus where the
-// searched word is rare, without any enable_* switch.
+// The lexical query must walk the GIN index on chunks.tsv: the plan of the real query text over a corpus where
+// the searched word is rare, without any enable_* switch.
 func TestLexicalPlansAnIndexScanOnTheTsvGIN(t *testing.T) {
 	ctx := context.Background()
 	s, dbURL := openURL(t)

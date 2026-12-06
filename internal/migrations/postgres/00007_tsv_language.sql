@@ -5,9 +5,9 @@
 -- every language. fts_language is set only when a collection is created, so
 -- no other write can make a stored tsv stale. Existing rows are rewritten in
 -- committed batches, so a big tenant is not one long transaction.
-ALTER TABLE chunks ALTER COLUMN tsv DROP EXPRESSION;
+ALTER TABLE chunks ALTER COLUMN tsv DROP EXPRESSION IF EXISTS;
 -- +goose StatementBegin
-CREATE FUNCTION chunks_tsv() RETURNS trigger LANGUAGE plpgsql AS $$
+CREATE OR REPLACE FUNCTION chunks_tsv() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
     lang regconfig;
     doc_path text;
@@ -20,7 +20,8 @@ BEGIN
     RETURN NEW;
 END $$;
 -- +goose StatementEnd
-CREATE TRIGGER chunks_tsv BEFORE INSERT OR UPDATE ON chunks FOR EACH ROW EXECUTE FUNCTION chunks_tsv();
+DROP TRIGGER IF EXISTS chunks_tsv ON chunks;
+CREATE TRIGGER chunks_tsv BEFORE INSERT OR UPDATE OF text, heading_path, document_id ON chunks FOR EACH ROW EXECUTE FUNCTION chunks_tsv();
 -- +goose StatementBegin
 DO $$
 DECLARE
