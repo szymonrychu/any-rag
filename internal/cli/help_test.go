@@ -40,8 +40,12 @@ func TestEveryCommandAnswersHelp(t *testing.T) {
 				if sub.Short == "" {
 					t.Fatalf("%s has no short description", strings.Join(p, " "))
 				}
-				if !strings.Contains(got, sub.Short) && !strings.Contains(got, sub.Long) {
-					t.Fatalf("--help lacks the description %q:\n%s", sub.Short, got)
+				desc := sub.Short
+				if sub.Long != "" {
+					desc = sub.Long
+				}
+				if !strings.Contains(got, desc) {
+					t.Fatalf("--help lacks the description %q:\n%s", desc, got)
 				}
 			})
 			walk(sub, p)
