@@ -56,9 +56,8 @@ func adminRun(cmd *cobra.Command, spoolDir string, f func(ctx context.Context, s
 	// The first SIGINT or SIGTERM cancels the context, so the engine and the
 	// writers return and their deferred cleanup removes the temp and spool
 	// files; stop then restores the default handling, so a second one kills us.
-	ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := signalContext(cmd.Context())
 	defer stop()
-	stopOnDone(ctx, stop)
 	opts := []engine.Option{engine.WithoutReconcile()}
 	if deps, _ := cmd.Context().Value(depsKey{}).(*rootDeps); deps != nil {
 		opts = append(opts, deps.engineOpts...)
@@ -93,12 +92,16 @@ func adminRun(cmd *cobra.Command, spoolDir string, f func(ctx context.Context, s
 	})
 }
 
-// stopOnDone calls stop once ctx is done, restoring the default signal handling.
-func stopOnDone(ctx context.Context, stop func()) {
+// signalContext returns a context cancelled by the first SIGINT or SIGTERM.
+// Cancellation also releases the signal handler, restoring the default
+// handling so a second signal kills the process.
+func signalContext(parent context.Context) (context.Context, context.CancelFunc) {
+	ctx, stop := signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM)
 	go func() {
 		<-ctx.Done()
 		stop()
 	}()
+	return ctx, stop
 }
 
 func errNotAdmin(err error) error {

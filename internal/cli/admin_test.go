@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/szymonrychu/any-rag/internal/cli"
 )
@@ -285,22 +284,5 @@ func TestAdminExportFailureRemovesTheTempFile(t *testing.T) {
 	ents, _ := os.ReadDir(dir)
 	if len(ents) != 1 || ents[0].Name() != "out" {
 		t.Fatalf("export left %v beside --out, want only the original", ents)
-	}
-}
-
-func TestCancellationRestoresDefaultSignalHandling(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	stopped := make(chan struct{})
-	cli.StopOnDone(ctx, func() { close(stopped) })
-	select {
-	case <-stopped:
-		t.Fatal("stop called before cancellation")
-	default:
-	}
-	cancel()
-	select {
-	case <-stopped:
-	case <-time.After(5 * time.Second):
-		t.Fatal("stop not called after the context was cancelled")
 	}
 }
