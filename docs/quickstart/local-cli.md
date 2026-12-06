@@ -19,6 +19,6 @@ any-rag collections list
 any-rag jobs list
 ```
 
-Each hit prints a score, `collection/path:first-last` line range and snippet. Use `-o json` for scripts, `--mode lexical` to skip the vector side, and `any-rag get notes/hello.md` for a document's metadata.
+Each hit prints a score, `collection/path:first-last` line range and snippet. Use `-o json` for scripts, `--methods lexical` to skip the vector side, and `any-rag get notes/hello.md` for a document's metadata.
 
 Next: [MCP over stdio](mcp-stdio.md), [concepts](../concepts.md). Every flag is in the [CLI reference](../reference/cli/any-rag.md).

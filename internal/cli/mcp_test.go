@@ -82,7 +82,7 @@ func mcpScenario(t *testing.T, s *mcp.ClientSession, col string) {
 		t.Fatalf("ingest = %+v %q", ing, e)
 	}
 	var hits mcpHits
-	if e := mcpCall(t, s, "search", map[string]any{"query": "giraffe acacia", "collections": []string{col}, "mode": "lexical"}, &hits); e != "" || len(hits.Hits) == 0 || hits.Hits[0].Path != "zoo/giraffe.md" {
+	if e := mcpCall(t, s, "search", map[string]any{"query": "giraffe acacia", "collections": []string{col}, "methods": []string{"lexical"}}, &hits); e != "" || len(hits.Hits) == 0 || hits.Hits[0].Path != "zoo/giraffe.md" {
 		t.Fatalf("search = %+v %q", hits, e)
 	}
 	var doc struct{ Status string }
@@ -108,7 +108,7 @@ func mcpScenario(t *testing.T, s *mcp.ClientSession, col string) {
 		{"query": ""},
 		{"query": strings.Repeat("q", 5000)},
 		{"query": "x", "limit": -1},
-		{"query": "x", "mode": "fuzzy"},
+		{"query": "x", "methods": []string{"fuzzy"}},
 	} {
 		if e := mcpCall(t, s, "search", bad, nil); e == "" {
 			t.Errorf("search %v accepted, want an input error", bad)
@@ -118,7 +118,7 @@ func mcpScenario(t *testing.T, s *mcp.ClientSession, col string) {
 		t.Fatalf("delete_document: %q", e)
 	}
 	hits = mcpHits{}
-	if e := mcpCall(t, s, "search", map[string]any{"query": "giraffe acacia", "collections": []string{col}, "mode": "lexical"}, &hits); e != "" || len(hits.Hits) != 0 {
+	if e := mcpCall(t, s, "search", map[string]any{"query": "giraffe acacia", "collections": []string{col}, "methods": []string{"lexical"}}, &hits); e != "" || len(hits.Hits) != 0 {
 		t.Fatalf("search after delete_document = %+v %q, want no hits", hits, e)
 	}
 }
@@ -208,7 +208,7 @@ func TestMCPOverHTTPRequiresTokensAndEnforcesTenantAndACL(t *testing.T) {
 				t.Errorf("other tenant list_collections = %+v %q, want none", cols, e)
 			}
 			var hits mcpHits
-			e := mcpCall(t, other, "search", map[string]any{"query": "zebra stripes", "mode": "lexical"}, &hits)
+			e := mcpCall(t, other, "search", map[string]any{"query": "zebra stripes", "methods": []string{"lexical"}}, &hits)
 			if e == "" && len(hits.Hits) != 0 {
 				t.Errorf("other tenant search found %+v", hits)
 			}
@@ -358,7 +358,7 @@ func TestE2EMCPStdioDrainsAtEOF(t *testing.T) {
 		`{"jsonrpc":"2.0","method":"notifications/initialized"}`,
 		`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`,
 		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"ingest","arguments":{"collection":"notes","path":"a.md","content":"# A\n\nzebra stripes\n","wait":true}}}`,
-		`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"search","arguments":{"query":"zebra","mode":"vector"}}}`,
+		`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"search","arguments":{"query":"zebra","methods":["vector"]}}}`,
 	}, "\n") + "\n"
 	cmd := exec.Command(bin, "mcp", "--config", cfg)
 	cmd.Stdin = strings.NewReader(in)

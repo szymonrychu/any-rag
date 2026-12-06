@@ -246,7 +246,7 @@ func TestServeWithIssuerRequiresTokens(t *testing.T) {
 
 	// Once the worker has indexed a.md, the tenant finds it; another tenant
 	// with every group reaches none of its search hits, chunks, jobs or sync.
-	search := `{"query":"hello","mode":"lexical"}`
+	search := `{"query":"hello","methods":["lexical"]}`
 	var hits []struct {
 		Chunk struct {
 			ID string `json:"id"`

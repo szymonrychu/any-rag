@@ -64,7 +64,7 @@ type (
 		Queries     []string `json:"queries,omitempty" jsonschema:"extra phrasings of the question (synonyms, sub-questions); all are searched and fused with query; at most 8 non-blank queries in total"`
 		Collections []string `json:"collections,omitempty" jsonschema:"collections to search; all readable when empty"`
 		Limit       int      `json:"limit,omitempty" jsonschema:"maximum number of hits, 1 to 100 (default 10)"`
-		Mode        string   `json:"mode,omitempty" jsonschema:"hybrid (default), vector or lexical"`
+		Methods     []string `json:"methods,omitempty" jsonschema:"search methods, any of: vector, lexical, graph; all when empty"`
 		Context     *int     `json:"context,omitempty" jsonschema:"neighbouring chunks to return on each side of a hit, 0 to 3 (default 1); each keeps its own line range"`
 	}
 	searchOut struct {
@@ -85,6 +85,12 @@ type (
 		Text           string    `json:"text"`
 		Truncated      bool      `json:"truncated,omitempty"`
 		Context        []ctxText `json:"context,omitempty"`
+		Links          []hitLink `json:"links,omitempty"`
+	}
+	hitLink struct {
+		Collection string `json:"collection"`
+		Path       string `json:"path"`
+		Relation   string `json:"relation"`
 	}
 	ctxText struct {
 		StartLine int    `json:"start_line"`
@@ -254,22 +260,30 @@ func (t tools) search(ctx context.Context, p rag.Principal, in searchIn) (search
 	if in.Limit < 1 {
 		return searchOut{}, invalid{"limit must be at least 1"}
 	}
-	mode := rag.SearchMode(in.Mode)
-	if mode == "" {
-		mode = rag.SearchHybrid
-	}
-	if !mode.Valid() {
-		return searchOut{}, invalid{"mode must be hybrid, vector or lexical"}
+	methods := make([]rag.SearchMethod, len(in.Methods))
+	for i, m := range in.Methods {
+		methods[i] = rag.SearchMethod(m)
+		if !methods[i].Valid() {
+			return searchOut{}, invalid{"methods must be vector, lexical or graph"}
+		}
 	}
 	context := defaultContext
 	if in.Context != nil {
 		context = *in.Context
 	}
-	hits, err := t.svc.Search(ctx, p, rag.SearchRequest{Query: in.Query, Queries: in.Queries, Collections: in.Collections, Limit: in.Limit, Mode: mode, Context: context})
+	hits, err := t.svc.Search(ctx, p, rag.SearchRequest{Query: in.Query, Queries: in.Queries, Collections: in.Collections, Limit: in.Limit, Methods: methods, Context: context})
 	out := searchOut{Hits: []searchHit{}}
 	for _, h := range hits {
 		o := searchHit{ID: string(h.Chunk.ID), Collection: h.Collection, Path: h.Path, HeadingPath: h.Chunk.HeadingPath, StartLine: h.Chunk.StartLine, EndLine: h.Chunk.EndLine,
 			Score: h.Score, Similarity: h.Similarity, LexicalMatched: h.LexicalMatched, Text: capText(h.Chunk.Text), Truncated: len(h.Chunk.Text) > MaxText}
+		self := rag.DocRef{Collection: h.Collection, Path: h.Path}
+		for _, l := range h.Links {
+			other := l.To
+			if l.To == self {
+				other = l.From
+			}
+			o.Links = append(o.Links, hitLink{other.Collection, other.Path, string(l.Relation)})
+		}
 		for _, c := range h.Context {
 			o.Context = append(o.Context, ctxText{c.StartLine, c.EndLine, capText(c.Text)})
 		}

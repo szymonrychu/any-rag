@@ -10,4 +10,4 @@ any-rag ingest notes --collection notes
 any-rag search "how are hits cited" --collection notes
 ```
 
-`-o json` prints machine-readable output, `--mode lexical` skips the vector side. Every command is in the [CLI reference](../reference/cli/any-rag.md); the longer walk-through is the [quickstart](../quickstart/local-cli.md).
+`-o json` prints machine-readable output, `--methods lexical` skips the vector side. Every command is in the [CLI reference](../reference/cli/any-rag.md); the longer walk-through is the [quickstart](../quickstart/local-cli.md).

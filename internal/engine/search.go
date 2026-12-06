@@ -24,8 +24,9 @@ const (
 
 // Search ranks readable chunks (plan 2.8): a vector list per embedding space
 // of the requested collections (the query embedded with that space's
-// embedder) and a lexical list, fused by reciprocal rank fusion. Mode vector
-// or lexical keeps only that side; hybrid (the default) fuses both. Every
+// embedder) and a lexical list, fused by reciprocal rank fusion. Methods pick
+// the lists (none: all); graph adds the one-hop neighbours of the top seed
+// documents as one more list. Every
 // list is read-group filtered inside the store's SQL. The lists are wider than
 // the limit; after fusion repeated chunks (same chunk_hash) are dropped and a
 // document keeps at most MaxPerDocument hits, and only then is the result cut
@@ -43,14 +44,11 @@ func (e *Engine) Search(ctx context.Context, p rag.Principal, req rag.SearchRequ
 	if len(queries) > maxSearchQueries {
 		return nil, fmt.Errorf("too many queries: %d, at most %d allowed: %w", len(queries), maxSearchQueries, rag.ErrInvalid)
 	}
-	mode := req.Mode
-	if mode == "" {
-		mode = rag.SearchHybrid
+	methods, label, err := parseMethods(req.Methods)
+	if err != nil {
+		return nil, err
 	}
-	if !mode.Valid() {
-		return nil, fmt.Errorf("search mode %q: want hybrid, vector or lexical", mode)
-	}
-	defer func(start time.Time) { e.metrics.Search(string(mode), time.Since(start)) }(time.Now())
+	defer func(start time.Time) { e.metrics.Search(label, time.Since(start)) }(time.Now())
 	limit := req.Limit
 	if limit <= 0 {
 		limit = defaultSearchLimit
@@ -74,10 +72,12 @@ func (e *Engine) Search(ctx context.Context, p rag.Principal, req rag.SearchRequ
 			return nil, fmt.Errorf("search collection %q: %w", want, rag.ErrNotFound)
 		}
 	}
-	var lists [][]rag.ChunkID
+	// Graph seeds from the requested passes only; from both when neither is.
+	seedBoth := methods[rag.SearchGraph] && !methods[rag.SearchVector] && !methods[rag.SearchLexical]
+	var vecLists, lexLists [][]rag.ChunkID
 	sim, lexical := map[rag.ChunkID]float64{}, map[rag.ChunkID]bool{}
 	for _, query := range queries {
-		if mode != rag.SearchLexical {
+		if methods[rag.SearchVector] || seedBoth {
 			for space, in := range bySpace {
 				hits, err := e.vectorList(ctx, p, space, in, query, pool)
 				if err != nil {
@@ -86,10 +86,10 @@ func (e *Engine) Search(ctx context.Context, p rag.Principal, req rag.SearchRequ
 				for _, h := range hits {
 					sim[h.ChunkID] = max(sim[h.ChunkID], h.Score)
 				}
-				lists = append(lists, chunkIDs(hits, func(h store.VectorHit) rag.ChunkID { return h.ChunkID }))
+				vecLists = append(vecLists, chunkIDs(hits, func(h store.VectorHit) rag.ChunkID { return h.ChunkID }))
 			}
 		}
-		if mode != rag.SearchVector && len(names) > 0 {
+		if (methods[rag.SearchLexical] || seedBoth) && len(names) > 0 {
 			hits, err := e.st.Lexical(ctx, p, store.LexicalQuery{Collections: names, Query: query, K: pool})
 			if err != nil {
 				return nil, err
@@ -97,8 +97,26 @@ func (e *Engine) Search(ctx context.Context, p rag.Principal, req rag.SearchRequ
 			for _, h := range hits {
 				lexical[h.ChunkID] = true
 			}
-			lists = append(lists, chunkIDs(hits, func(h store.LexicalHit) rag.ChunkID { return h.ChunkID }))
+			lexLists = append(lexLists, chunkIDs(hits, func(h store.LexicalHit) rag.ChunkID { return h.ChunkID }))
 		}
+	}
+	var lists [][]rag.ChunkID
+	if methods[rag.SearchVector] {
+		lists = append(lists, vecLists...)
+	}
+	if methods[rag.SearchLexical] {
+		lists = append(lists, lexLists...)
+	}
+	if methods[rag.SearchGraph] {
+		seedLists := lists
+		if len(seedLists) == 0 {
+			seedLists = append(slices.Clone(vecLists), lexLists...)
+		}
+		g, err := e.graphList(ctx, p, search.Fuse(0, seedLists...), limit, names)
+		if err != nil {
+			return nil, err
+		}
+		lists = append(lists, g)
 	}
 	snippetReq := req
 	snippetReq.Query = queries[0]
@@ -107,7 +125,13 @@ func (e *Engine) Search(ctx context.Context, p rag.Principal, req rag.SearchRequ
 		return nil, err
 	}
 	for i := range out {
-		out[i].Similarity, out[i].LexicalMatched = sim[out[i].Chunk.ID], lexical[out[i].Chunk.ID]
+		if methods[rag.SearchVector] {
+			out[i].Similarity = sim[out[i].Chunk.ID]
+		}
+		out[i].LexicalMatched = methods[rag.SearchLexical] && lexical[out[i].Chunk.ID]
+	}
+	if err := e.attachLinks(ctx, p, out, names); err != nil {
+		return nil, err
 	}
 	return out, nil
 }

@@ -125,7 +125,7 @@ func TestOpenAPIContractHoldsForEveryRoute(t *testing.T) {
 	c.call("GET", "/api/v1/jobs?status=bogus", "", nil, 400)
 	c.call("GET", "/api/v1/collections/notes/documents/a.md", "", nil, 200)
 
-	raw = c.call("POST", "/api/v1/search", js, []byte(`{"query":"birds","collections":["notes"],"mode":"lexical"}`), 200)
+	raw = c.call("POST", "/api/v1/search", js, []byte(`{"query":"birds","collections":["notes"],"methods":["lexical"]}`), 200)
 	var hits []rag.SearchHit
 	if err := json.Unmarshal(raw, &hits); err != nil || len(hits) == 0 {
 		t.Fatalf("search %s: %v", raw, err)

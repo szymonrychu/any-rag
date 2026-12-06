@@ -44,7 +44,7 @@ func New(version, commit string) *Metrics {
 	m.jobFail = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "anyrag_job_failures_total", Help: "Job handler runs that returned an error, by kind."}, []string{"kind"})
 	m.embedDur = prometheus.NewHistogramVec(prometheus.HistogramOpts{Name: "anyrag_embedder_request_duration_seconds", Help: "Embedder request duration by embedder name.", Buckets: prometheus.ExponentialBuckets(0.005, 4, 8)}, []string{"embedder"})
 	m.embedErr = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "anyrag_embedder_errors_total", Help: "Embedder requests that failed, by embedder name."}, []string{"embedder"})
-	m.searchDur = prometheus.NewHistogramVec(prometheus.HistogramOpts{Name: "anyrag_search_duration_seconds", Help: "Search duration by mode.", Buckets: prometheus.DefBuckets}, []string{"mode"})
+	m.searchDur = prometheus.NewHistogramVec(prometheus.HistogramOpts{Name: "anyrag_search_duration_seconds", Help: "Search duration by method set.", Buckets: prometheus.DefBuckets}, []string{"methods"})
 	build := prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "anyrag_build_info", Help: "Build information; the value is always 1."}, []string{"version", "commit"})
 	build.WithLabelValues(version, commit).Set(1)
 	m.reg.MustRegister(collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}),
@@ -119,12 +119,12 @@ func (m *Metrics) Embed(embedder string, d time.Duration, err error) {
 	}
 }
 
-// Search records one search of the given mode.
-func (m *Metrics) Search(mode string, d time.Duration) {
+// Search records one search of the given method set (sorted, joined with +).
+func (m *Metrics) Search(methods string, d time.Duration) {
 	if m == nil {
 		return
 	}
-	m.searchDur.WithLabelValues(mode).Observe(d.Seconds())
+	m.searchDur.WithLabelValues(methods).Observe(d.Seconds())
 }
 
 // jobsTTL is how long one count query serves scrapes.

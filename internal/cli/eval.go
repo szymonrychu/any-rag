@@ -8,6 +8,7 @@ import (
 	"maps"
 	"os"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -16,7 +17,7 @@ import (
 	"github.com/szymonrychu/any-rag/internal/rag"
 )
 
-// evalReport holds the per-query scores of each search mode; it is what
+// evalReport holds the per-query scores of each method set; it is what
 // -o json prints and --compare reads.
 type evalReport struct {
 	Modes map[string][]eval.Score `json:"modes"`
@@ -27,8 +28,8 @@ func newEvalCmd() *cobra.Command {
 		Use:   "eval -f cases.jsonl --collection <name>",
 		Short: "Score search against labelled queries: Recall@5/10/20, MRR@10, latency",
 		Long: `Run each query of a JSON-lines file ({"id","query","type","gold":[{"path","start_line","end_line"}]})
-through the local engine in each mode and print Recall@5/10/20, MRR@10 and
-p50/p95 latency per mode and query type. A hit is relevant when it has the
+through the local engine in each method set and print Recall@5/10/20, MRR@10 and
+p50/p95 latency per method set and query type. A hit is relevant when it has the
 gold path and its line range overlaps a gold span; empty gold is a no-answer
 query, only counted. --compare takes the "-o json" output of an earlier run
 and adds the mean change and paired bootstrap 95% CI per metric: a gain counts
@@ -37,14 +38,18 @@ only if the CI excludes 0.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			file, _ := cmd.Flags().GetString("file")
 			col, _ := cmd.Flags().GetString("collection")
-			modes, _ := cmd.Flags().GetStringSlice("mode")
+			modes, _ := cmd.Flags().GetStringSlice("methods")
 			basePath, _ := cmd.Flags().GetString("compare")
 			if file == "" || col == "" {
 				return usagef("--file and --collection are required")
 			}
+			sets := map[string][]rag.SearchMethod{}
 			for _, m := range modes {
-				if !rag.SearchMode(m).Valid() {
-					return usagef("--mode: %q is not hybrid, vector or lexical", m)
+				for _, name := range strings.Split(m, "+") {
+					if !rag.SearchMethod(name).Valid() {
+						return usagef("--methods: %q is not vector, lexical or graph (join a set with +)", name)
+					}
+					sets[m] = append(sets[m], rag.SearchMethod(name))
 				}
 			}
 			f, err := os.Open(file)
@@ -71,7 +76,7 @@ only if the CI excludes 0.`,
 				for _, m := range modes {
 					for _, c := range cases {
 						start := time.Now()
-						hits, err := svc.Search(ctx, p, rag.SearchRequest{Query: c.Query, Collections: []string{col}, Limit: 20, Mode: rag.SearchMode(m)})
+						hits, err := svc.Search(ctx, p, rag.SearchRequest{Query: c.Query, Collections: []string{col}, Limit: 20, Methods: sets[m]})
 						if err != nil {
 							return result{}, fmt.Errorf("%s (%s): %w", c.ID, m, err)
 						}
@@ -95,7 +100,7 @@ only if the CI excludes 0.`,
 	}
 	cmd.Flags().StringP("file", "f", "", "cases file, JSON lines (required)")
 	cmd.Flags().String("collection", "", "collection to search (required)")
-	cmd.Flags().StringSlice("mode", []string{"hybrid", "vector", "lexical"}, "search modes to run")
+	cmd.Flags().StringSlice("methods", []string{"vector+lexical", "vector", "lexical"}, "method sets to run, each a +-joined set of vector, lexical, graph")
 	cmd.Flags().String("compare", "", "the -o json output of an earlier run to compare against")
 	return cmd
 }

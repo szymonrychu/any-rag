@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Changed
+
+- Breaking: search `mode` (hybrid, vector, lexical) is replaced by `methods` (any of vector, lexical, graph; empty means all) in the API, MCP `search`, `rag.SearchRequest`, `search --methods` and `eval --methods` (values are +-joined sets, report keys likewise, `hybrid` is now `vector+lexical`); the `mode` metric label is `methods`. There is no alias for `mode`. Search hits carry their `links`, and `graph` adds the one-hop linked neighbours of the top hits as one more ranked list; the web search page has a checkbox per method.
+
 ### Added
 
 - rag.Service gains Link, Unlink, Links and Graph (engine and remote client); ingest files may carry links to existing documents, created with origin ingest.
@@ -57,7 +61,7 @@ First release: one `CGO_ENABLED=0` binary, `any-rag`, for retrieval over Markdow
 
 ### Modes
 
-- Local CLI: `collections list|create|delete`, `ingest <path|dir|glob|->` (`--wait`, `--path` for stdin), `search` (`--k`, `--mode hybrid|vector|lexical`), `get <collection>/<path>` or `--chunk`, `delete`, `jobs list|get`, `export`, `import`, `push`, `pull`, `login`, `logout`, `whoami`, `serve`, `mcp`, `ui`, `models list|pull`, `config validate|show|schema` and `version`, with `-o text|json` on the data commands. Locally `ingest` returns once the embeddings are stored.
+- Local CLI: `collections list|create|delete`, `ingest <path|dir|glob|->` (`--wait`, `--path` for stdin), `search` (`--k`, `--methods`), `get <collection>/<path>` or `--chunk`, `delete`, `jobs list|get`, `export`, `import`, `push`, `pull`, `login`, `logout`, `whoami`, `serve`, `mcp`, `ui`, `models list|pull`, `config validate|show|schema` and `version`, with `-o text|json` on the data commands. Locally `ingest` returns once the embeddings are stored.
 - `any-rag serve` runs the roles of `server.roles` in one process: `api` (`/api/v1`, described by `docs/reference/openapi.yaml`, a contract test checks every route), `mcp` (stateless streamable HTTP at `/mcp`), `ui` and `worker` (queue workers), plus `/healthz`, `/readyz` and graceful shutdown. Uploads return 202 with job ids once the document is stored; embedding is asynchronous and the job status is queryable.
 - `any-rag mcp` serves the tools `search`, `get_document`, `get_chunk`, `list_collections`, `ingest`, `delete_document` and `job_status` over stdio on the official MCP Go SDK: stdout carries only protocol frames, logs go to stderr, and every request read before stdin closes is answered. Tool inputs are bounded and tool errors are fixed messages.
 - Web UI (`any-rag ui`, or the `ui` role of `serve`): collections, Markdown upload, search with highlighted snippets, document view, jobs with htmx polling; server-rendered, vendored htmx 2.0.8, strict CSP, CSRF token on forms.

@@ -37,7 +37,7 @@ Like `/healthz`, `/metrics` needs no token, so keep it off public ingress paths.
 | `anyrag_job_failures_total` | counter | `kind` | Handler runs that returned an error (including ones that are retried). |
 | `anyrag_embedder_request_duration_seconds` | histogram | `embedder` | Embedder requests, documents and queries, by config name. |
 | `anyrag_embedder_errors_total` | counter | `embedder` | Failed embedder requests. |
-| `anyrag_search_duration_seconds` | histogram | `mode` | Search duration by `hybrid`, `vector` or `lexical`. |
+| `anyrag_search_duration_seconds` | histogram | `methods` | Search duration by method set, such as `lexical+vector`. |
 | `anyrag_build_info` | gauge | `version`, `commit` | Always 1. |
 
 The standard Go (`go_*`) and process (`process_*`) metrics are included. The Helm chart can add the `prometheus.io/*` pod annotations (`metrics.scrapeAnnotations`) and a prometheus-operator ServiceMonitor (`metrics.serviceMonitor.enabled`), both off by default; its probes use `/healthz` and `/readyz`.
