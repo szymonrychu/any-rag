@@ -7,6 +7,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"time"
 
@@ -96,15 +97,57 @@ type LexicalHit struct {
 	Score      float64
 }
 
-// LexicalIndex answers full-text queries over chunk text: SQLite FTS5 bm25,
-// Postgres tsvector ts_rank_cd. All words of the query must match (AND), so
-// identifiers and error codes find exactly their chunks.
+// LexicalIndex answers full-text queries over chunk text, heading path and
+// document path (the paths weigh more): SQLite FTS5 bm25, Postgres tsvector
+// ts_rank_cd. Chunks matching all words of the query come first, so identifiers
+// and error codes find exactly their chunks; when they are fewer than K, chunks
+// matching any word follow (AndThenOr), so a question still finds something.
 type LexicalIndex interface {
 	// Lexical returns up to K chunks of live documents the principal may read
 	// (a read group in Principal.Groups, or BypassACL), best first, ties by
 	// chunk id. Unlike KNN it does not wait for embeddings: a pending document
 	// is searchable. The read-group filter runs inside the query.
 	Lexical(ctx context.Context, p rag.Principal, q LexicalQuery) ([]LexicalHit, error)
+}
+
+// AndThenOr runs the all-words query and, when it returns fewer than k hits,
+// appends the any-word hits not seen yet, up to k. query returns rows of
+// chunk id, document id and score.
+func AndThenOr(k int, query func(anyWord bool) (*sql.Rows, error)) ([]LexicalHit, error) {
+	hits, err := lexicalHits(query(false))
+	if err != nil || len(hits) >= k {
+		return hits, err
+	}
+	more, err := lexicalHits(query(true))
+	if err != nil {
+		return nil, err
+	}
+	seen := map[rag.ChunkID]bool{}
+	for _, h := range hits {
+		seen[h.ChunkID] = true
+	}
+	for _, h := range more {
+		if len(hits) < k && !seen[h.ChunkID] {
+			hits = append(hits, h)
+		}
+	}
+	return hits, nil
+}
+
+func lexicalHits(rows *sql.Rows, err error) ([]LexicalHit, error) {
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []LexicalHit
+	for rows.Next() {
+		var h LexicalHit
+		if err := rows.Scan(&h.ChunkID, &h.DocumentID, &h.Score); err != nil {
+			return nil, err
+		}
+		out = append(out, h)
+	}
+	return out, rows.Err()
 }
 
 // TenantCollection names a collection of a tenant.

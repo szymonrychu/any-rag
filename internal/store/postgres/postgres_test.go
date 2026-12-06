@@ -235,8 +235,7 @@ func TestLexicalHonoursTheCollectionLanguage(t *testing.T) {
 	}
 }
 
-// The simple-language branch of the lexical UNION ALL must walk the GIN index
-// on chunks.tsv: the plan of the real query text over a corpus where the
+// The lexical query must walk the GIN index on chunks.tsv: the plan of the real query text over a corpus where the
 // searched word is rare, without any enable_* switch.
 func TestLexicalPlansAnIndexScanOnTheTsvGIN(t *testing.T) {
 	ctx := context.Background()

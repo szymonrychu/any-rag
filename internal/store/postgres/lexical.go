@@ -2,34 +2,32 @@ package postgres
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 
 	"github.com/szymonrychu/any-rag/internal/rag"
 	"github.com/szymonrychu/any-rag/internal/store"
 )
 
-// lexicalQuery ranks chunks by ts_rank_cd of websearch_to_tsquery ($1 tenant,
-// $2 collection names, $3 and $4 the read-group join, $5 text, $6 limit).
-// Collections in the default `simple` language use the generated tsv column
-// and its GIN index; collections with another fts_language are matched on a
-// vector built at query time in that language (no index: only their chunks
-// are scanned, and they are the exception).
-var lexicalQuery = buildLexicalQuery()
+// Lexical tsqueries in each collection's fts_language: all words
+// (websearch_to_tsquery) and any word (the plain query's ANDs turned to ORs).
+const (
+	andTsquery = "websearch_to_tsquery(col.fts_language::regconfig, $5)"
+	orTsquery  = "replace(plainto_tsquery(col.fts_language::regconfig, $5)::text, '&', '|')::tsquery"
+)
 
-func buildLexicalQuery() string {
-	branch := func(vec, lang, cond string) string {
-		return fmt.Sprintf(`SELECT c.id, c.document_id, ts_rank_cd(%[1]s, websearch_to_tsquery(%[2]s, $5)) AS score
+// lexicalQuery ranks chunks by ts_rank_cd of tsq over chunks.tsv (written by
+// a trigger in the collection's language, walked through its GIN index) with
+// normalisation 1, so long chunks do not win by length ($1 tenant,
+// $2 collection names, $3 and $4 the read-group join, $5 text, $6 limit).
+func lexicalQuery(tsq string) string {
+	return fmt.Sprintf(`SELECT c.id, c.document_id, ts_rank_cd(c.tsv, %[1]s, 1) AS score
 		FROM chunks c
 		JOIN documents d ON d.tenant_id = c.tenant_id AND d.id = c.document_id
 		JOIN collections col ON col.tenant_id = d.tenant_id AND col.id = d.collection_id
-		WHERE c.tenant_id = $1 AND col.name = ANY($2) AND d.deleted_at IS NULL AND %[3]s
-		AND %[1]s @@ websearch_to_tsquery(%[2]s, $5) AND `+readACL(3), vec, lang, cond)
-	}
-	return `SELECT id, document_id, score FROM (` +
-		branch("c.tsv", "'simple'", "col.fts_language = 'simple'") + `
-		UNION ALL ` +
-		branch("to_tsvector(col.fts_language::regconfig, c.text)", "col.fts_language::regconfig", "col.fts_language <> 'simple'") +
-		`) r ORDER BY score DESC, id LIMIT $6`
+		WHERE c.tenant_id = $1 AND col.name = ANY($2) AND d.deleted_at IS NULL
+		AND c.tsv @@ %[1]s AND `+readACL(3)+`
+		ORDER BY score DESC, c.id LIMIT $6`, tsq)
 }
 
 // Lexical ranks chunks with tsvector full-text search.
@@ -41,20 +39,14 @@ func (s *Store) Lexical(ctx context.Context, p rag.Principal, q store.LexicalQue
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, lexicalQuery, append(args, q.Query, q.K)...)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-	var out []store.LexicalHit
-	for rows.Next() {
-		var h store.LexicalHit
-		if err := rows.Scan(&h.ChunkID, &h.DocumentID, &h.Score); err != nil {
-			return nil, err
+	args = append(args, q.Query, q.K)
+	return store.AndThenOr(q.K, func(anyWord bool) (*sql.Rows, error) {
+		tsq := andTsquery
+		if anyWord {
+			tsq = orTsquery
 		}
-		out = append(out, h)
-	}
-	return out, rows.Err()
+		return s.db.QueryContext(ctx, lexicalQuery(tsq), args...)
+	})
 }
 
 // checkLanguage rejects an fts_language Postgres has no text search
