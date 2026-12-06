@@ -3,6 +3,7 @@ go = "1.27.4"
 golangci-lint = "2.15.0"
 gitleaks = "8.30.1"
 goreleaser = "2.20.4"
+helm = "3.19.0"
 "go:github.com/google/go-licenses/v2" = "2.0.1"
 "aqua:anchore/syft" = "1.57.2"
 
@@ -54,6 +55,10 @@ run = "scripts/check-zips.sh dist"
 [tasks."smoke:image"]
 description = "Run an image and check /readyz plus one ingest and search: mise run smoke:image IMAGE"
 run = "scripts/smoke-image.sh"
+
+[tasks."check:chart"]
+description = "Check charts/any-rag: one chart, helm lint and template for default and Postgres+Ingress values, no Secret objects, guards fail closed"
+run = "scripts/check-chart.sh"
 
 [tasks."check:compose"]
 description = "Check docker-compose.yml with an image: renders, serves /readyz, ingests and searches on sqlite and on the postgres profile: mise run check:compose IMAGE"

@@ -1,0 +1,10 @@
+apiVersion: v2
+name: any-rag
+description: "RAG over markdown, one any-rag service (HTTP API, MCP, web UI, worker) on SQLite or an external Postgres"
+type: application
+version: 0.0.0
+appVersion: "0.1.0"
+home: https://github.com/szymonrychu/any-rag
+sources:
+  - https://github.com/szymonrychu/any-rag
+license: Apache-2.0

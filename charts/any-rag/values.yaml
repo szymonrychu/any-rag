@@ -1,0 +1,106 @@
+# any-rag chart. No secret values live here: secrets are referenced by the name
+# of a Secret you create yourself.
+
+image:
+  repository: ghcr.io/szymonrychu/any-rag
+  # Empty means the chart appVersion, which the OCI-published chart sets to the
+  # release version. A checkout install defaults to the first release (0.1.0);
+  # pin image.tag to the X.Y.Z you want.
+  tag: ""
+  pullPolicy: IfNotPresent
+
+replicaCount: 1
+
+# The service refuses a non-loopback listen address without OIDC unless it
+# runs with --insecure. Secure by default: set config.auth.oidc.issuer, or set
+# this true only for a private trial (the chart refuses it with an ingress).
+# With the bare defaults the chart renders, but the pod fails closed at runtime:
+# the server exits on a non-loopback listen without OIDC and without --insecure.
+insecure: false
+
+# The YAML config mounted at /etc/any-rag/any-rag.yaml. Keys are documented in
+# docs/reference/config.md. Never put secret values here: reference them as
+# ${VAR} and provide VAR through secretEnv or extraEnv.
+config:
+  embedders:
+    minilm:
+      kind: local
+      model: sentence-transformers/all-MiniLM-L6-v2
+  collections:
+    - name: docs
+      embedder: minilm
+  access:
+    rules:
+      - collection: docs
+        path: "**"
+        read: [users]
+        write: [users]
+
+database:
+  # sqlite or postgres. Postgres is external: any-rag does not deploy one.
+  driver: sqlite
+  # Used for sqlite only (a URL without credentials).
+  sqliteUrl: file:/data/any-rag.db
+
+# Environment variables read from existing Secrets, by name and key. The chart
+# never holds the values.
+secretEnv:
+  # ANY_RAG_DATABASE__URL, required when database.driver is postgres.
+  databaseUrl:
+    secretName: ""
+    key: url
+  # ANY_RAG_UI_SESSION_KEY, required when auth.oidc.issuer is set and the ui role runs.
+  uiSessionKey:
+    secretName: ""
+    key: session-key
+
+# Extra container env entries (name plus value or valueFrom.secretKeyRef).
+extraEnv: []
+
+persistence:
+  # SQLite data volume; ignored when database.driver is postgres.
+  enabled: true
+  size: 2Gi
+  storageClass: ""
+  accessModes: [ReadWriteOnce]
+
+service:
+  type: ClusterIP
+  port: 8080
+
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  hosts:
+    - host: any-rag.example.com
+      paths:
+        - path: /
+          pathType: Prefix
+  tls: []
+
+resources: {}
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 65532
+  runAsGroup: 65532
+  fsGroup: 65532
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: [ALL]
+
+probes:
+  liveness:
+    path: /healthz
+    initialDelaySeconds: 5
+    periodSeconds: 10
+  readiness:
+    path: /readyz
+    initialDelaySeconds: 5
+    periodSeconds: 5
