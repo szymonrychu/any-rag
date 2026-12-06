@@ -76,6 +76,9 @@ func (e *Engine) checkIngestLinks(ctx context.Context, p rag.Principal, ref rag.
 		if l.Relation != "" && !l.Relation.Valid() {
 			return fmt.Errorf("%s/%s: link relation %q: %w", ref.Collection, ref.Path, l.Relation, rag.ErrInvalid)
 		}
+		if l.To == ref {
+			return fmt.Errorf("%s/%s: link to itself: %w", ref.Collection, ref.Path, rag.ErrInvalid)
+		}
 		if _, err := e.st.GetDocument(ctx, p, l.To); err != nil {
 			return fmt.Errorf("%s/%s: link target %s/%s: %w", ref.Collection, ref.Path, l.To.Collection, l.To.Path, err)
 		}

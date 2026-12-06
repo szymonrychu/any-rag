@@ -657,6 +657,21 @@ func TestIngestWithLinkCreatesEdge(t *testing.T) {
 	}
 }
 
+func TestIngestSelfLinkIsInvalid(t *testing.T) {
+	ctx := context.Background()
+	var n atomic.Int64
+	e := open(t, stubConfig(databases(t)["sqlite"](t), "a"), &n)
+	p := e.LocalPrincipal()
+	self := rag.DocRef{Collection: "docs", Path: "s.md"}
+	f := rag.IngestFile{Path: "s.md", Content: []byte("# S\n"), Links: []rag.Link{{To: self}}}
+	if _, err := e.Ingest(ctx, p, rag.IngestRequest{Collection: "docs", Files: []rag.IngestFile{f}}); !errors.Is(err, rag.ErrInvalid) {
+		t.Fatalf("self link: err = %v, want ErrInvalid", err)
+	}
+	if _, err := e.GetDocument(ctx, p, self); !errors.Is(err, rag.ErrNotFound) {
+		t.Fatalf("s.md written despite the self link: %v", err)
+	}
+}
+
 func TestGraphLimitIsClamped(t *testing.T) {
 	ctx := context.Background()
 	var n atomic.Int64

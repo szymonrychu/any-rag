@@ -148,5 +148,5 @@ Non-obvious decisions, newest last. Each entry: date, decision, why.
 ## 2026-12-06 link service and ingest links (S-250 step 2)
 
 - The engine clamps the Graph limit (below 1: 50, above: 200) because the store treats a limit below 1 as unbounded. Link and Unlink authorize the write on `from` with `rules.AuthorizeWrite` and then the store checks again.
-- Ingest links are validated (relation, target readable as the caller) before the file is written, so a missing target fails that file with ErrNotFound and writes nothing; edges are added after the file, also for unchanged content (idempotent). Files before a failing one stay written, as for any ingest error.
+- Ingest links are validated (relation, target readable as the caller) before the file is written, so a missing target fails that file with ErrNotFound and writes nothing (a target ingested in the same batch is not yet written, so it fails with ErrNotFound: link it in a second call); edges are added after the file, also for unchanged content (idempotent). Files before a failing one stay written, as for any ingest error.
 - The client sends ingest links as repeated `link=c/p` and `relation` multipart fields after each file part; the Unlink answer is read as `{"removed": n}` (route lands in step 3).

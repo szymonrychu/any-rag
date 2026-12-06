@@ -58,6 +58,9 @@ func (e *Engine) Ingest(ctx context.Context, p rag.Principal, req rag.IngestRequ
 	for _, f := range req.Files {
 		ref := rag.DocRef{Collection: req.Collection, Path: f.Path}
 		ok, err := e.ingestWithLinks(ctx, p, ref, f)
+		if ok {
+			changed = append(changed, ref)
+		}
 		if err != nil {
 			// Files already written still need their embedding.
 			if len(changed) > 0 {
@@ -67,9 +70,7 @@ func (e *Engine) Ingest(ctx context.Context, p rag.Principal, req rag.IngestRequ
 			}
 			return res, err
 		}
-		if ok {
-			changed = append(changed, ref)
-		} else {
+		if !ok {
 			res.Unchanged = append(res.Unchanged, f.Path)
 		}
 	}
@@ -98,6 +99,8 @@ func (e *Engine) ingestWithLinks(ctx context.Context, p rag.Principal, ref rag.D
 	if err != nil {
 		return false, err
 	}
+	// A written file is reported even when linking then fails, so it is
+	// still enqueued for embedding.
 	return ok, e.linkIngested(ctx, p, ref, f.Links)
 }
 
