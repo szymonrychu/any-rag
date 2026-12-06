@@ -56,11 +56,11 @@ type Embedder struct {
 
 // Rerank configures the optional reranker; it is off when url is empty.
 type Rerank struct {
-	URL       string `koanf:"url" yaml:"url"`                 // Full URL of the rerank endpoint; empty turns reranking off.
-	Model     string `koanf:"model" yaml:"model"`             // Model name sent to jina and cohere endpoints.
-	APIKeyEnv string `koanf:"api_key_env" yaml:"api_key_env"` // Name of the environment variable holding the bearer token; empty sends none.
-	TopN      int    `koanf:"top_n" yaml:"top_n"`             // Candidates sent to the reranker after fusion, dedup and the per-document cap.
-	Kind      string `koanf:"kind" yaml:"kind"`               // Wire format: tei, jina or cohere.
+	URL    string `koanf:"url" yaml:"url"`         // Full URL of the rerank endpoint; empty turns reranking off.
+	Model  string `koanf:"model" yaml:"model"`     // Model name sent to jina and cohere endpoints.
+	APIKey string `koanf:"api_key" yaml:"api_key"` // Bearer token for the reranker; reference an ENV variable with ${VAR}; empty sends none.
+	TopN   int    `koanf:"top_n" yaml:"top_n"`     // Candidates sent to the reranker after fusion, dedup and the per-document cap.
+	Kind   string `koanf:"kind" yaml:"kind"`       // Wire format: tei, jina or cohere.
 }
 
 // Collection declares a named collection bound to an embedder.
@@ -211,6 +211,9 @@ func (c Config) Redacted() Redacted {
 		e.BaseURL = redactURL(e.BaseURL)
 		e.ExtraBody = maskValues(e.ExtraBody)
 		out.Embedders[k] = e
+	}
+	if out.Rerank.APIKey != "" {
+		out.Rerank.APIKey = redacted
 	}
 	if out.UI.SessionKey != "" {
 		out.UI.SessionKey = redacted

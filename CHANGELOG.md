@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Optional HTTP reranker (`rerank: {url, model, api_key_env, top_n: 50, kind: tei|jina|cohere}`, off when `url` is empty): the top_n candidates after fusion, dedup and the per-document cap are rescored and reordered, then cut to the limit; a reranker error is logged and the fused order is returned. Hit `score` is the reranker score when it ran.
+- Optional HTTP reranker (`rerank: {url, model, api_key, top_n: 50, kind: tei|jina|cohere}`, off when `url` is empty): the top_n candidates after fusion, dedup and the per-document cap are rescored and reordered, then cut to the limit; a reranker error is logged and the fused order is returned. Hit `score` is the reranker score when it ran.
 
 - Search accepts `queries` (extra phrasings; HTTP JSON field and MCP array): every query runs the same retrieval and all ranked lists fuse in one RRF. Hits carry `similarity` (best cosine over the vector lists) and `lexical_matched`. The MCP `search` output drops the snippet and internal ids and caps each text at 4000 bytes on a UTF-8 boundary; fetch a whole document with `get_document`.
 

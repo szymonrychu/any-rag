@@ -55,7 +55,7 @@ Load order: defaults, YAML file (`--config`, `ANY_RAG_CONFIG`, `./any-rag.yaml`,
 | `models.cache_dir` | `ANY_RAG_MODELS__CACHE_DIR` | string |  | Directory for downloaded local models; the user cache dir when empty. |
 | `rerank.url` | `ANY_RAG_RERANK__URL` | string |  | Full URL of the rerank endpoint; empty turns reranking off. |
 | `rerank.model` | `ANY_RAG_RERANK__MODEL` | string |  | Model name sent to jina and cohere endpoints. |
-| `rerank.api_key_env` | `ANY_RAG_RERANK__API_KEY_ENV` | string |  | Name of the environment variable holding the bearer token; empty sends none. |
+| `rerank.api_key` | `ANY_RAG_RERANK__API_KEY` | string |  | Bearer token for the reranker; reference an ENV variable with ${VAR}; empty sends none. |
 | `rerank.top_n` | `ANY_RAG_RERANK__TOP_N` | int | `50` | Candidates sent to the reranker after fusion, dedup and the per-document cap. |
 | `rerank.kind` | `ANY_RAG_RERANK__KIND` | string | `tei` | Wire format: tei, jina or cohere. |
 | `log.level` | `ANY_RAG_LOG__LEVEL` | string | `info` | Log level: debug, info, warn or error. |
@@ -71,6 +71,7 @@ Load order: defaults, YAML file (`--config`, `ANY_RAG_CONFIG`, `./any-rag.yaml`,
 - `embedders.<name>.extra_body`: every leaf value `***`, keys kept
 - `remote.token`: `***` when set
 - `remote.url`: URL rebuilt from scheme and host
+- `rerank.api_key`: `***` when set
 - `ui.session_key`: `***` when set
 
 URLs keep only scheme and host (IPv6 zone and port included, verbatim); anything that is not `scheme://host` is shown as `***`. Secrets embedded in a URL path are not detectable, so pass them through `${VAR}` fields instead.

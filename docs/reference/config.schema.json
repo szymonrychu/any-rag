@@ -432,9 +432,9 @@
           "type": "string",
           "description": "Model name sent to jina and cohere endpoints."
         },
-        "api_key_env": {
+        "api_key": {
           "type": "string",
-          "description": "Name of the environment variable holding the bearer token; empty sends none."
+          "description": "Bearer token for the reranker; reference an ENV variable with ${VAR}; empty sends none."
         },
         "top_n": {
           "type": "integer",

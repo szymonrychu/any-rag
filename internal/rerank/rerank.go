@@ -6,14 +6,19 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
-	"os"
+	"net/url"
+	"strings"
 	"time"
 
 	"github.com/szymonrychu/any-rag/internal/config"
 )
+
+// maxResponseBytes caps the reply read; the HTTP code mirrors embed/openai.go.
+const maxResponseBytes = 16 << 20
 
 type item struct {
 	Index          int      `json:"index"`
@@ -34,7 +39,7 @@ func New(c config.Rerank) *Client {
 	if c.URL == "" {
 		return nil
 	}
-	return &Client{TopN: c.TopN, cfg: c, key: os.Getenv(c.APIKeyEnv), client: &http.Client{Timeout: 30 * time.Second}}
+	return &Client{TopN: c.TopN, cfg: c, key: c.APIKey, client: &http.Client{Timeout: 30 * time.Second}}
 }
 
 // Scores returns one relevance score per text, in input order. Errors never
@@ -60,13 +65,18 @@ func (c *Client) Scores(ctx context.Context, query string, texts []string) ([]fl
 	}
 	resp, err := c.client.Do(hreq)
 	if err != nil {
-		return nil, fmt.Errorf("rerank: %w", err)
+		// A *url.Error carries the full URL, which may hold credentials: report only the op.
+		var ue *url.Error
+		if errors.As(err, &ue) {
+			return nil, fmt.Errorf("rerank: %s request failed", strings.ToLower(ue.Op))
+		}
+		return nil, errors.New("rerank: request failed")
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("rerank: server returned status %d", resp.StatusCode)
 	}
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes))
 	if err != nil {
 		return nil, fmt.Errorf("rerank: read response: %w", err)
 	}
