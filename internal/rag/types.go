@@ -4,6 +4,7 @@ import (
 	"errors"
 	"regexp"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -109,13 +110,23 @@ const (
 	RelationSeeAlso     Relation = "see_also"
 )
 
+// Relations lists every relation, the default first.
+func Relations() []Relation {
+	return []Relation{RelationRelatesTo, RelationBuildsOn, RelationDerivedFrom, RelationContradicts, RelationSupersedes, RelationSeeAlso}
+}
+
+// RelationNames is the relations joined as "a, b, ... or z" for messages.
+func RelationNames() string {
+	var names []string
+	for _, r := range Relations() {
+		names = append(names, string(r))
+	}
+	return strings.Join(names[:len(names)-1], ", ") + " or " + names[len(names)-1]
+}
+
 // Valid reports whether r is one of the fixed relations.
 func (r Relation) Valid() bool {
-	switch r {
-	case RelationRelatesTo, RelationBuildsOn, RelationDerivedFrom, RelationContradicts, RelationSupersedes, RelationSeeAlso:
-		return true
-	}
-	return false
+	return slices.Contains(Relations(), r)
 }
 
 // DocStatus is the ingestion state of a document.

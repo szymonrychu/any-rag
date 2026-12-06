@@ -35,9 +35,16 @@ leaves its document in the database; remove it with "any-rag delete".`,
 			if col == "" {
 				return usagef("--collection is required")
 			}
+			links, err := linkFlags(cmd)
+			if err != nil {
+				return err
+			}
 			files, err := collectFiles(args, stdinPath, cmd.InOrStdin())
 			if err != nil {
 				return err
+			}
+			for i := range files {
+				files[i].Links = links
 			}
 			if len(files) == 0 {
 				return usagef("no markdown files match %s", strings.Join(args, " "))
@@ -68,6 +75,8 @@ leaves its document in the database; remove it with "any-rag delete".`,
 	}
 	cmd.Flags().String("collection", "", "target collection (required)")
 	cmd.Flags().Bool("wait", true, "wait until the documents are embedded (--wait=false only queues them)")
+	cmd.Flags().StringArray("link", nil, "link every ingested document to this existing <collection>/<path> (repeatable)")
+	cmd.Flags().String("relation", "", "relation of the --link links: "+relationHelp)
 	cmd.Flags().String("path", "stdin.md", "document path used for stdin (-)")
 	return cmd
 }
@@ -164,4 +173,22 @@ func readTree(root, base string, add func(string, []byte)) error {
 		add(filepath.ToSlash(name), b)
 		return nil
 	})
+}
+
+// linkFlags builds the ingest links of --link and --relation.
+func linkFlags(cmd *cobra.Command) ([]rag.Link, error) {
+	targets, _ := cmd.Flags().GetStringArray("link")
+	rel, err := relationFlag(cmd)
+	if err != nil {
+		return nil, err
+	}
+	var links []rag.Link
+	for _, t := range targets {
+		to, err := splitRef(t)
+		if err != nil {
+			return nil, err
+		}
+		links = append(links, rag.Link{To: to, Relation: rel})
+	}
+	return links, nil
 }

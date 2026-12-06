@@ -148,3 +148,75 @@ func TestSearchOutputIsTrimmed(t *testing.T) {
 		t.Fatalf("text %d bytes, output %.200s", len(out.Hits[0].Text), b)
 	}
 }
+
+type linkSpy struct {
+	rag.Service
+	linked []rag.Link
+	ingest rag.IngestRequest
+}
+
+func (s *linkSpy) Link(_ context.Context, _ rag.Principal, l rag.Link) error {
+	s.linked = append(s.linked, l)
+	return nil
+}
+
+func (s *linkSpy) Ingest(_ context.Context, _ rag.Principal, req rag.IngestRequest) (rag.IngestResult, error) {
+	s.ingest = req
+	return rag.IngestResult{}, nil
+}
+
+// linkClient connects an MCP client to a server over a linkSpy and returns a
+// tool caller reporting whether the call was a tool error.
+func linkClient(t *testing.T) (*linkSpy, func(tool string, args map[string]any) bool) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	t.Cleanup(cancel)
+	spy := &linkSpy{}
+	srv := mcpserver.New(spy, mcpserver.Fixed(rag.Principal{}), slog.New(slog.NewTextHandler(io.Discard, nil)), mcpserver.Options{})
+	ct, st := mcp.NewInMemoryTransports()
+	ss, err := srv.Connect(ctx, st, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ss.Close() })
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil).Connect(ctx, ct, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cs.Close() })
+	return spy, func(tool string, args map[string]any) bool {
+		res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: tool, Arguments: args})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.IsError
+	}
+}
+
+func linkArgs(relation string) map[string]any {
+	return map[string]any{"from": map[string]any{"collection": "c", "path": "a.md"}, "to": map[string]any{"collection": "c", "path": "b.md"}, "relation": relation}
+}
+
+// link passes the typed relation to the service.
+func TestLinkToolPassesRelationToService(t *testing.T) {
+	spy, call := linkClient(t)
+	if call("link", linkArgs("builds_on")) || len(spy.linked) != 1 || spy.linked[0].Relation != rag.RelationBuildsOn || spy.linked[0].To.Path != "b.md" {
+		t.Fatalf("link reached the service as %+v", spy.linked)
+	}
+}
+
+// An unknown relation is a tool error and reaches nothing.
+func TestLinkToolRejectsUnknownRelation(t *testing.T) {
+	spy, call := linkClient(t)
+	if !call("link", linkArgs("bogus")) || len(spy.linked) != 0 {
+		t.Errorf("unknown relation: want a tool error and no service call, got %+v", spy.linked)
+	}
+}
+
+func TestIngestToolPassesLinksToService(t *testing.T) {
+	spy, call := linkClient(t)
+	if call("ingest", map[string]any{"collection": "c", "path": "a.md", "content": "# A", "links": []any{map[string]any{"collection": "c", "path": "b.md", "relation": "see_also"}}}) ||
+		len(spy.ingest.Files) != 1 || len(spy.ingest.Files[0].Links) != 1 || spy.ingest.Files[0].Links[0].Relation != rag.RelationSeeAlso {
+		t.Errorf("ingest links reached the service as %+v", spy.ingest)
+	}
+}

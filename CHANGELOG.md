@@ -6,6 +6,7 @@
 
 - rag.Service gains Link, Unlink, Links and Graph (engine and remote client); ingest files may carry links to existing documents, created with origin ingest.
 - Store: an `edges` table (migrations sqlite 00009, postgres 00008) and `store.Graph` (`Link`, `Unlink`, `Edges`, `GraphMap`) for typed document links in the fixed relation set `rag.Relation`; edges follow read access of both endpoints, are included in backups, and a link change appends a changes row for the source document.
+- Surfaces for links: HTTP `POST/DELETE /api/v1/links`, `GET /api/v1/collections/{c}/links/{path}`, `GET /api/v1/graph`, upload fields `link` and `relation`; MCP tools `link`, `unlink`, `links`, `graph` and `links` on `ingest`; CLI `link`, `unlink`, `links`, `graph` and `ingest --link --relation`.
 
 ## v0.3.0 - 2026-12-06
 

@@ -134,6 +134,12 @@ func TestOpenAPIContractHoldsForEveryRoute(t *testing.T) {
 	c.call("GET", "/api/v1/chunks/"+string(hits[0].Chunk.ID), "", nil, 200)
 	c.call("GET", "/api/v1/chunks/nope", "", nil, 404)
 
+	c.call("POST", "/api/v1/links", js, []byte(`{"from":{"collection":"notes","path":"a.md"},"to":{"collection":"notes","path":"b.md"},"relation":"see_also"}`), 204)
+	c.call("GET", "/api/v1/collections/notes/links/a.md", "", nil, 200)
+	c.call("GET", "/api/v1/graph?collection=notes&limit=5", "", nil, 200)
+	c.call("DELETE", "/api/v1/links?from=notes/a.md&to=notes/b.md&relation=see_also", "", nil, 200)
+	c.call("DELETE", "/api/v1/links?from=notes&to=notes/b.md", "", nil, 400)
+
 	c.call("GET", "/api/v1/sync/changes?collection=notes", "", nil, 200)
 	c.call("POST", "/api/v1/sync/apply?collection=notes", "application/x-ndjson", []byte("{}\n"), 400)
 

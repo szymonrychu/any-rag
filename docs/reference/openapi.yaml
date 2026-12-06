@@ -35,8 +35,8 @@ paths:
     parameters: [{name: c, in: path, required: true, schema: {type: string}}]
     post:
       summary: Upload Markdown, a single body (path query parameter) or multipart/form-data with one file part per document
-      parameters: [{name: path, in: query, schema: {type: string}}]
-      requestBody: {required: true, content: {text/markdown: {schema: {type: string}}, multipart/form-data: {schema: {type: object, properties: {file: {type: string, format: binary}}}}}}
+      parameters: [{name: path, in: query, schema: {type: string}}, {name: link, in: query, description: "<collection>/<path> of an existing document; repeatable, linked from every uploaded file", schema: {type: array, items: {type: string}}, style: form, explode: true}, {name: relation, in: query, description: "Relation of the link parameters; default relates_to", schema: {$ref: "#/components/schemas/Relation"}}]
+      requestBody: {required: true, content: {text/markdown: {schema: {type: string}}, multipart/form-data: {schema: {type: object, properties: {file: {type: string, format: binary}, link: {type: array, items: {type: string}, description: "<collection>/<path> of an existing document; follows its file part, repeatable"}, relation: {type: array, items: {$ref: "#/components/schemas/Relation"}, description: "Relation of the link field before it"}}}}}}
       responses: {"202": {description: Accepted; job ids of the queued embedding, content: {application/json: {schema: {$ref: "#/components/schemas/IngestResult"}}}}, "400": {$ref: "#/components/responses/E400"}, "401": {$ref: "#/components/responses/E401"}, "403": {$ref: "#/components/responses/E403"}, "404": {$ref: "#/components/responses/E404"}, "413": {$ref: "#/components/responses/E413"}}
   /api/v1/collections/{c}/documents/{path}:
     parameters: [{name: c, in: path, required: true, schema: {type: string}}, {name: path, in: path, required: true, schema: {type: string}}]
@@ -46,6 +46,25 @@ paths:
     delete:
       summary: Delete a document
       responses: {"204": {description: Deleted}, "401": {$ref: "#/components/responses/E401"}, "403": {$ref: "#/components/responses/E403"}, "404": {$ref: "#/components/responses/E404"}}
+  /api/v1/links:
+    post:
+      summary: Add a link between two documents (idempotent); an empty relation means relates_to
+      requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/Link"}}}}
+      responses: {"204": {description: Linked}, "400": {$ref: "#/components/responses/E400"}, "401": {$ref: "#/components/responses/E401"}, "403": {$ref: "#/components/responses/E403"}, "404": {$ref: "#/components/responses/E404"}}
+    delete:
+      summary: Remove the links from one document to another, of one relation or all when relation is empty
+      parameters: [{name: from, in: query, required: true, description: "<collection>/<path>", schema: {type: string}}, {name: to, in: query, required: true, description: "<collection>/<path>", schema: {type: string}}, {name: relation, in: query, schema: {$ref: "#/components/schemas/Relation"}}]
+      responses: {"200": {description: Number of removed links, content: {application/json: {schema: {$ref: "#/components/schemas/Removed"}}}}, "400": {$ref: "#/components/responses/E400"}, "401": {$ref: "#/components/responses/E401"}, "403": {$ref: "#/components/responses/E403"}, "404": {$ref: "#/components/responses/E404"}}
+  /api/v1/collections/{c}/links/{path}:
+    parameters: [{name: c, in: path, required: true, schema: {type: string}}, {name: path, in: path, required: true, schema: {type: string}}]
+    get:
+      summary: The readable links touching a document, both directions
+      responses: {"200": {description: Array of links, content: {application/json: {schema: {type: array, items: {$ref: "#/components/schemas/Link"}}}}}, "401": {$ref: "#/components/responses/E401"}, "403": {$ref: "#/components/responses/E403"}, "404": {$ref: "#/components/responses/E404"}}
+  /api/v1/graph:
+    get:
+      summary: The most linked readable documents and the links among them
+      parameters: [{name: collection, in: query, description: "Repeatable; all readable when absent", schema: {type: array, items: {type: string}}, style: form, explode: true}, {name: limit, in: query, description: "Default 50, at most 200", schema: {type: integer, minimum: 1}}]
+      responses: {"200": {description: Graph, content: {application/json: {schema: {$ref: "#/components/schemas/Graph"}}}}, "400": {$ref: "#/components/responses/E400"}, "401": {$ref: "#/components/responses/E401"}, "403": {$ref: "#/components/responses/E403"}}
   /api/v1/chunks/{id}:
     parameters: [{name: id, in: path, required: true, schema: {type: string}}]
     get:
@@ -160,6 +179,31 @@ components:
       required: [ordinal, start_line, end_line, text]
       additionalProperties: false
       properties: {ordinal: {type: integer}, start_line: {type: integer}, end_line: {type: integer}, text: {type: string}}
+    Relation:
+      type: string
+      enum: [relates_to, builds_on, derived_from, contradicts, supersedes, see_also]
+    DocRef:
+      type: object
+      required: [collection, path]
+      additionalProperties: false
+      properties: {collection: {type: string}, path: {type: string}}
+    Link:
+      type: object
+      required: [from, to]
+      additionalProperties: false
+      properties: {from: {$ref: "#/components/schemas/DocRef"}, to: {$ref: "#/components/schemas/DocRef"}, relation: {$ref: "#/components/schemas/Relation"}, origin: {type: string}, created_by: {type: string}, created_at: {type: string, format: date-time}}
+    Removed:
+      type: object
+      required: [removed]
+      additionalProperties: false
+      properties: {removed: {type: integer}}
+    Graph:
+      type: object
+      required: [nodes, edges]
+      additionalProperties: false
+      properties:
+        nodes: {type: array, items: {type: object, required: [collection, path, degree], additionalProperties: false, properties: {collection: {type: string}, path: {type: string}, degree: {type: integer}}}}
+        edges: {type: array, items: {$ref: "#/components/schemas/Link"}}
     IngestResult:
       type: object
       required: [job_ids]
