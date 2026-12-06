@@ -75,6 +75,20 @@ func WithLocalFactory(f func(config.Embedder) (embed.Embedder, error)) Option {
 	return func(o *options) { o.local = f }
 }
 
+func resolveLocal(rules *access.Rules, cfg *config.Config) rag.Principal {
+	return rules.Resolve(access.LocalPrincipal(cfg.Local.Principal, rag.TenantID(cfg.Tenancy.DefaultTenant)))
+}
+
+// ResolveLocalPrincipal is the principal New gives local commands, computed
+// from config alone: no store is opened, migrated or created.
+func ResolveLocalPrincipal(cfg *config.Config) (rag.Principal, error) {
+	rules, err := access.New(cfg.Access)
+	if err != nil {
+		return rag.Principal{}, fmt.Errorf("%w: %w", config.ErrInvalid, err)
+	}
+	return resolveLocal(rules, cfg), nil
+}
+
 // New builds the engine from validated config: access rules, the local
 // principal (access.LocalPrincipal, the only source of AllGroups, resolved
 // against the admin groups), every configured embedder (kind local through
@@ -106,7 +120,7 @@ func New(ctx context.Context, cfg *config.Config, opts ...Option) (*Engine, erro
 		st = o.wrapStore(st)
 	}
 	e := &Engine{st: st, rules: rules, embedders: reg, spaces: map[rag.SpaceID]embed.Embedder{}, byName: map[string]rag.SpaceID{},
-		principal: rules.Resolve(access.LocalPrincipal(cfg.Local.Principal, rag.TenantID(cfg.Tenancy.DefaultTenant))),
+		principal: resolveLocal(rules, cfg),
 		retention: cfg.Sync.TombstoneRetention, metrics: o.metrics, spoolDir: o.spoolDir}
 	handlers := map[rag.JobKind]queue.Handler{
 		rag.JobEmbedDocument:     e.embedHandler,

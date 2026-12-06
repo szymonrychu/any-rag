@@ -169,17 +169,6 @@ func RunBackup(t *testing.T, src, dst Opener) {
 		}
 	})
 
-	t.Run("IsEmptyUntilACollectionExists", func(t *testing.T) {
-		f := setup(t, dst)
-		if empty, err := f.s.IsEmpty(ctx); err != nil || !empty {
-			t.Fatalf("fresh store empty = %v, %v", empty, err)
-		}
-		f.collection(t, f.b, "docs")
-		if empty, err := f.s.IsEmpty(ctx); err != nil || empty {
-			t.Errorf("store with a collection empty = %v, %v", empty, err)
-		}
-	})
-
 	t.Run("ImportWithoutReplaceChecksEmptinessInsideTheTransaction", func(t *testing.T) {
 		f := setup(t, dst)
 		f.collection(t, f.a, "keep")
@@ -187,8 +176,49 @@ func RunBackup(t *testing.T, src, dst Opener) {
 		if err := f.s.ImportBackup(ctx, false, eof); !errors.Is(err, rag.ErrExists) {
 			t.Fatalf("import into a store with a collection: %v, want ErrExists", err)
 		}
-		if empty, _ := f.s.IsEmpty(ctx); empty {
-			t.Error("a refused import wiped the store")
+		if cols, _ := f.s.ListCollections(ctx, f.a); len(cols) != 1 {
+			t.Errorf("a refused import changed the store: collections = %+v", cols)
+		}
+	})
+
+	t.Run("CancellationStopsExportAndImportBetweenRows", func(t *testing.T) {
+		f := setup(t, src)
+		populate(t, f)
+		want := Export(t, f.s)
+		cctx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		emitted := 0
+		_, err := f.s.ExportBackup(cctx, func(string, map[string]any) error {
+			emitted++
+			cancel()
+			return nil
+		})
+		if !errors.Is(err, context.Canceled) || emitted > 1 {
+			t.Errorf("export after cancel: error %v, %d rows emitted; want context.Canceled after the first row", err, emitted)
+		}
+		target := setup(t, dst)
+		target.collection(t, target.b, "keep")
+		cctx, cancel = context.WithCancel(ctx)
+		defer cancel()
+		i, calls := 0, 0
+		err = target.s.ImportBackup(cctx, true, func() (string, map[string]any, error) {
+			calls++
+			cancel()
+			if i == len(want.all) {
+				return "", nil, io.EOF
+			}
+			dec := json.NewDecoder(bytes.NewReader([]byte(want.all[i])))
+			dec.UseNumber()
+			var row map[string]any
+			err := dec.Decode(&row)
+			i++
+			return want.seq[i-1], row, err
+		})
+		if !errors.Is(err, context.Canceled) || calls > 2 {
+			t.Errorf("import after cancel: error %v, %d rows read; want context.Canceled right after the first rows", err, calls)
+		}
+		if cols, _ := target.s.ListCollections(ctx, target.b); len(cols) != 1 {
+			t.Errorf("a cancelled import changed the store: %+v", cols)
 		}
 	})
 

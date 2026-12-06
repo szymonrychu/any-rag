@@ -114,3 +114,12 @@ Non-obvious decisions, newest last. Each entry: date, decision, why.
 - Admin commands check the local principal's admin flag in `adminRun` before creating the temp file or opening the archive, so a refused run touches nothing and reports the admin error first.
 - `adminRun` wraps the command context in `signal.NotifyContext` (SIGINT, SIGTERM) so cancellation reaches the export and its deferred cleanup removes temp and spool files.
 - Kubernetes backup is documented as scale to 0, one-off pod, throwaway shell pod for `kubectl cp`: the image is distroless (no tar, no shell), and exec into the live pod breaks the quiesced rule.
+
+## 2026-12-06 admin backup final review fixes (S-249)
+
+- Archive table set is checked in the engine (`checkTables`, order-free set equality) after the schema check and before the store is touched: the backup package knows no stores, so the engine compares the manifest with `store.BackupTableNames()`.
+- The admin gate resolves the principal from config alone (`engine.ResolveLocalPrincipal`, same rules as `engine.New`) before `engine.New`, so a refused run never migrates, registers spaces or creates a SQLite file.
+- Cancellation: `adminRun` calls `stop()` when the first signal cancels the context, restoring default handling so a second Ctrl-C kills the process. The writer (`WithContext`), reader (`NewReader(ctx, ...)`) and the store export/import loops check ctx per row, and between tables; archive copy reads stop on ctx too. Per-row `ctx.Err()` is cheap next to JSON encoding.
+- Only archive format errors carry `backup.ErrFormat` (engine maps those to `rag.ErrInvalid`). The reader wraps its input in a `source` that records the first read error or ctx error; any failure while such an error is recorded keeps that error, everything else is a format error. Classifying by source rather than by gzip/tar error types avoids guessing what the decompressors pass through.
+- A row line is decoded then must hit EOF on `Token()`: two values or trailing non-whitespace is a format error.
+- Removed `Backup.IsEmpty` from the store interface (only `store.RequireEmpty` used the helper).

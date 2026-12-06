@@ -8,7 +8,9 @@ import (
 	"archive/tar"
 	"bufio"
 	"bytes"
+	"cmp"
 	"compress/gzip"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -28,6 +30,10 @@ const (
 	ManifestName = "manifest.json"
 	Ext          = ".ndjson"
 )
+
+// ErrFormat marks an archive that is malformed or over its limits. Read
+// errors of the source and context cancellation never carry it.
+var ErrFormat = errors.New("invalid backup archive")
 
 // Row is one table row: column name to its portable JSON value (numbers
 // decode as json.Number).
@@ -74,6 +80,7 @@ type Writer struct {
 	spools  map[string]*spool
 	dir     string
 	lineMax int
+	ctx     context.Context
 }
 
 // WriterOption customises NewWriter.
@@ -87,6 +94,9 @@ func WithSpoolDir(dir string) WriterOption { return func(w *Writer) { w.dir = di
 // always importable.
 func WithLineLimit(n int) WriterOption { return func(w *Writer) { w.lineMax = n } }
 
+// WithContext makes Row and Close stop with ctx's error once it is done.
+func WithContext(ctx context.Context) WriterOption { return func(w *Writer) { w.ctx = ctx } }
+
 type spool struct {
 	f   *os.File
 	buf *bufio.Writer
@@ -94,7 +104,7 @@ type spool struct {
 
 // NewWriter starts an archive of the named tables, in restore order.
 func NewWriter(out io.Writer, tables []string, opts ...WriterOption) *Writer {
-	w := &Writer{out: out, spools: map[string]*spool{}, lineMax: DefaultLimits.LineBytes}
+	w := &Writer{out: out, spools: map[string]*spool{}, lineMax: DefaultLimits.LineBytes, ctx: context.Background()}
 	for _, o := range opts {
 		o(w)
 	}
@@ -106,6 +116,9 @@ func NewWriter(out io.Writer, tables []string, opts ...WriterOption) *Writer {
 
 // Row appends a row to its table.
 func (w *Writer) Row(table string, row Row) error {
+	if err := w.ctx.Err(); err != nil {
+		return err
+	}
 	i := w.index(table)
 	if i < 0 {
 		return fmt.Errorf("backup: table %q is not in the archive", table)
@@ -179,6 +192,9 @@ func (w *Writer) Close(m Manifest) (err error) {
 		return err
 	}
 	for _, t := range w.tables {
+		if err := w.ctx.Err(); err != nil {
+			return err
+		}
 		if err := w.addTable(tw, t.Name); err != nil {
 			return err
 		}
@@ -201,7 +217,7 @@ func (w *Writer) addTable(tw *tar.Writer, name string) error {
 	if _, err := sp.f.Seek(0, io.SeekStart); err != nil {
 		return err
 	}
-	return add(tw, name+Ext, size, sp.f)
+	return add(tw, name+Ext, size, &ctxReader{ctx: w.ctx, r: sp.f})
 }
 
 // Abort removes the spool files without writing an archive.
@@ -212,6 +228,19 @@ func (w *Writer) Abort() error {
 	}
 	w.spools = map[string]*spool{}
 	return errors.Join(errs...)
+}
+
+// ctxReader fails a read once ctx is done, so a long copy stops.
+type ctxReader struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (c *ctxReader) Read(p []byte) (int, error) {
+	if err := c.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return c.r.Read(p)
 }
 
 func add(tw *tar.Writer, name string, size int64, r io.Reader) error {
@@ -226,6 +255,8 @@ func add(tw *tar.Writer, name string, size int64, r io.Reader) error {
 type Reader struct {
 	Manifest Manifest
 	lim      Limits
+	ctx      context.Context
+	src      *source
 	tr       *tar.Reader
 	gz       *gzip.Reader
 	files    int
@@ -236,30 +267,76 @@ type Reader struct {
 	rows     *bufio.Scanner
 }
 
+// source remembers the first error the underlying reader or ctx produced, so
+// a failed read is told apart from a malformed archive.
+type source struct {
+	ctx context.Context
+	r   io.Reader
+	err error
+}
+
+func (s *source) Read(p []byte) (int, error) {
+	if err := s.ctx.Err(); err != nil {
+		s.err = cmp.Or(s.err, err)
+		return 0, err
+	}
+	n, err := s.r.Read(p)
+	if err != nil && !errors.Is(err, io.EOF) {
+		s.err = cmp.Or(s.err, err)
+	}
+	return n, err
+}
+
+// fail marks err as an archive format error unless the source or ctx caused it.
+func (rd *Reader) fail(err error) error {
+	switch {
+	case err == nil || errors.Is(err, io.EOF):
+		return err
+	case rd.src.err != nil:
+		return fmt.Errorf("backup: %w", rd.src.err)
+	case rd.ctx.Err() != nil:
+		return rd.ctx.Err()
+	case errors.Is(err, ErrFormat):
+		return err
+	}
+	return fmt.Errorf("%w: %v", ErrFormat, err)
+}
+
 // NewReader reads the manifest, which must be the first entry, within lim.
-func NewReader(r io.Reader, lim Limits) (*Reader, error) {
-	gz, err := gzip.NewReader(r)
+// Reads stop with ctx's error once it is done.
+func NewReader(ctx context.Context, r io.Reader, lim Limits) (*Reader, error) {
+	rd := &Reader{lim: lim, ctx: ctx, src: &source{ctx: ctx, r: r}}
+	gz, err := gzip.NewReader(rd.src)
 	if err != nil {
-		return nil, fmt.Errorf("backup: %w", err)
+		return nil, rd.fail(err)
 	}
-	rd := &Reader{lim: lim, gz: gz, tr: tar.NewReader(sync.Capped(gz, lim.TotalBytes))}
-	h, err := rd.header()
-	if err != nil {
-		return nil, err
-	}
-	if h.Name != ManifestName {
-		return nil, fmt.Errorf("backup: first entry is %q, want %s", h.Name, ManifestName)
-	}
-	if h.Size > lim.ManifestBytes {
-		return nil, fmt.Errorf("backup: manifest exceeds %d bytes", lim.ManifestBytes)
-	}
-	if err := json.NewDecoder(rd.tr).Decode(&rd.Manifest); err != nil {
-		return nil, fmt.Errorf("backup: manifest: %w", err)
-	}
-	if rd.Manifest.Format != Format {
-		return nil, fmt.Errorf("backup: format %d is not supported (want %d)", rd.Manifest.Format, Format)
+	rd.gz, rd.tr = gz, tar.NewReader(sync.Capped(gz, lim.TotalBytes))
+	if err := rd.manifest(); err != nil {
+		_ = gz.Close()
+		return nil, rd.fail(err)
 	}
 	return rd, nil
+}
+
+func (rd *Reader) manifest() error {
+	lim := rd.lim
+	h, err := rd.header()
+	if err != nil {
+		return err
+	}
+	if h.Name != ManifestName {
+		return fmt.Errorf("backup: first entry is %q, want %s", h.Name, ManifestName)
+	}
+	if h.Size > lim.ManifestBytes {
+		return fmt.Errorf("backup: manifest exceeds %d bytes", lim.ManifestBytes)
+	}
+	if err := json.NewDecoder(rd.tr).Decode(&rd.Manifest); err != nil {
+		return fmt.Errorf("backup: manifest: %w", err)
+	}
+	if rd.Manifest.Format != Format {
+		return fmt.Errorf("backup: format %d is not supported (want %d)", rd.Manifest.Format, Format)
+	}
+	return nil
 }
 
 // Close releases the decompressor.
@@ -285,6 +362,14 @@ func (rd *Reader) header() (*tar.Header, error) {
 // Next returns the next row and its table, io.EOF after the last table. Each
 // table file must follow the manifest order and hold its manifest row count.
 func (rd *Reader) Next() (string, Row, error) {
+	table, row, err := rd.advance()
+	return table, row, rd.fail(err)
+}
+
+func (rd *Reader) advance() (string, Row, error) {
+	if err := rd.ctx.Err(); err != nil {
+		return "", nil, err
+	}
 	for {
 		if rd.rows != nil {
 			if row, ok, err := rd.line(); err != nil || ok {
@@ -331,6 +416,9 @@ func (rd *Reader) line() (Row, bool, error) {
 		var row Row
 		if err := d.Decode(&row); err != nil || row == nil {
 			return nil, false, fmt.Errorf("backup: table %s row %d is not a JSON object", rd.table, rd.got+1)
+		}
+		if _, err := d.Token(); !errors.Is(err, io.EOF) {
+			return nil, false, fmt.Errorf("backup: table %s row %d holds more than one JSON value", rd.table, rd.got+1)
 		}
 		rd.got++
 		return row, true, nil

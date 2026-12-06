@@ -4,7 +4,10 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"os"
+	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -14,6 +17,7 @@ import (
 	"github.com/szymonrychu/any-rag/internal/engine"
 	"github.com/szymonrychu/any-rag/internal/migrations"
 	"github.com/szymonrychu/any-rag/internal/rag"
+	"github.com/szymonrychu/any-rag/internal/store"
 )
 
 func admin(e interface{ LocalPrincipal() rag.Principal }) rag.Principal {
@@ -174,4 +178,85 @@ func (w *spoolProbe) Write(p []byte) (int, error) {
 		w.sawSpool = len(ents) > 0
 	}
 	return len(p), nil
+}
+
+func exported(t *testing.T) []byte {
+	t.Helper()
+	var n atomic.Int64
+	src := open(t, stubConfig(databases(t)["sqlite"](t), "a"), &n)
+	if _, err := src.Ingest(context.Background(), src.LocalPrincipal(), rag.IngestRequest{Collection: "docs", Files: corpus, Wait: true}); err != nil {
+		t.Fatal(err)
+	}
+	var archive bytes.Buffer
+	if _, err := src.AdminExport(context.Background(), admin(src), &archive); err != nil {
+		t.Fatal(err)
+	}
+	return archive.Bytes()
+}
+
+func TestImportRefusesAnArchiveWithAnotherTableSetAndKeepsTheStore(t *testing.T) {
+	ctx := context.Background()
+	good := exported(t)
+	rd, err := backup.NewReader(ctx, bytes.NewReader(good), backup.DefaultLimits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	all := store.BackupTableNames()
+	for name, tables := range map[string][]string{"missing table": all[:len(all)-1], "extra table": append(slices.Clone(all), "bogus"), "no tables": nil} {
+		var buf bytes.Buffer
+		w := backup.NewWriter(&buf, tables)
+		if err := w.Close(rd.Manifest); err != nil {
+			t.Fatal(err)
+		}
+		var n atomic.Int64
+		dst := open(t, stubConfig(databases(t)["sqlite"](t), "a"), &n)
+		if _, err := dst.Ingest(ctx, dst.LocalPrincipal(), rag.IngestRequest{Collection: "docs", Files: corpus, Wait: true}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := dst.AdminImport(ctx, admin(dst), &buf, true); !errors.Is(err, rag.ErrInvalid) {
+			t.Errorf("%s: import = %v, want ErrInvalid", name, err)
+		}
+		if cols, err := dst.ListCollections(ctx, dst.LocalPrincipal()); err != nil || len(cols) == 0 || cols[0].Name != "docs" {
+			t.Errorf("%s: store after the refused import = %+v, %v", name, cols, err)
+		}
+	}
+}
+
+type failingReader struct{ err error }
+
+func (f failingReader) Read([]byte) (int, error) { return 0, f.err }
+
+func TestImportKeepsReadErrorsAndCancellationOutOfErrInvalid(t *testing.T) {
+	ctx := context.Background()
+	good := exported(t)
+	var n atomic.Int64
+	dst := open(t, stubConfig(databases(t)["sqlite"](t), "a"), &n)
+	eio := errors.New("input/output error")
+	_, err := dst.AdminImport(ctx, admin(dst), io.MultiReader(bytes.NewReader(good[:len(good)/2]), failingReader{eio}), true)
+	if !errors.Is(err, eio) || errors.Is(err, rag.ErrInvalid) {
+		t.Errorf("import with a failing source = %v, want the I/O error and not ErrInvalid", err)
+	}
+	cctx, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := dst.AdminImport(cctx, admin(dst), bytes.NewReader(good), true); !errors.Is(err, context.Canceled) || errors.Is(err, rag.ErrInvalid) {
+		t.Errorf("cancelled import = %v, want context.Canceled and not ErrInvalid", err)
+	}
+	_, err = dst.AdminImport(ctx, admin(dst), strings.NewReader("not an archive"), true)
+	if !errors.Is(err, rag.ErrInvalid) {
+		t.Errorf("garbage import = %v, want ErrInvalid", err)
+	}
+}
+
+func TestCancelledExportLeavesNoSpoolFiles(t *testing.T) {
+	dir := t.TempDir()
+	var n atomic.Int64
+	e := openWith(t, stubConfig(databases(t)["sqlite"](t), "a"), &n, engine.WithSpoolDir(dir))
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := e.AdminExport(ctx, admin(e), io.Discard); !errors.Is(err, context.Canceled) {
+		t.Errorf("cancelled export = %v, want context.Canceled", err)
+	}
+	if left, _ := os.ReadDir(dir); len(left) != 0 {
+		t.Errorf("spool files left behind: %v", left)
+	}
 }

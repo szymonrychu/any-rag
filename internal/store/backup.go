@@ -126,8 +126,6 @@ type Backup interface {
 	// it first checks inside that transaction that the store is empty and
 	// returns rag.ErrExists otherwise, so check and wipe are atomic.
 	ImportBackup(ctx context.Context, replace bool, next func() (string, map[string]any, error)) error
-	// IsEmpty reports whether no tenant holds a collection or a document.
-	IsEmpty(ctx context.Context) (bool, error)
 }
 
 // BackupDialect is what differs between the stores.
@@ -185,6 +183,9 @@ func SpaceDims(ctx context.Context, tx *sql.Tx) (map[rag.SpaceID]int, error) {
 // ExportTables streams every row of BackupTables through emit.
 func ExportTables(ctx context.Context, tx *sql.Tx, d BackupDialect, emit func(string, map[string]any) error) error {
 	for _, t := range BackupTables {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		exprs := make([]string, len(t.Columns))
 		for i, c := range t.Columns {
 			exprs[i] = d.Select(quote(c.Name), c.Kind)
@@ -194,14 +195,14 @@ func ExportTables(ctx context.Context, tx *sql.Tx, d BackupDialect, emit func(st
 		if err != nil {
 			return fmt.Errorf("export %s: %w", t.Name, err)
 		}
-		if err := exportRows(rows, t, emit); err != nil {
+		if err := exportRows(ctx, rows, t, emit); err != nil {
 			return fmt.Errorf("export %s: %w", t.Name, err)
 		}
 	}
 	return nil
 }
 
-func exportRows(rows *sql.Rows, t BackupTable, emit func(string, map[string]any) error) (err error) {
+func exportRows(ctx context.Context, rows *sql.Rows, t BackupTable, emit func(string, map[string]any) error) (err error) {
 	defer func() { err = errors.Join(err, rows.Close()) }()
 	vals := make([]any, len(t.Columns))
 	ptrs := make([]any, len(t.Columns))
@@ -209,6 +210,9 @@ func exportRows(rows *sql.Rows, t BackupTable, emit func(string, map[string]any)
 		ptrs[i] = &vals[i]
 	}
 	for rows.Next() {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if err := rows.Scan(ptrs...); err != nil {
 			return err
 		}
@@ -321,6 +325,9 @@ func ImportRows(ctx context.Context, tx *sql.Tx, d BackupDialect, next func() (s
 		}
 	}()
 	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		name, row, err := next()
 		if errors.Is(err, io.EOF) {
 			return nil

@@ -255,3 +255,16 @@ func TestAdminNonAdminCreatesNoFile(t *testing.T) {
 		t.Fatalf("non-admin import of a missing file: %v, want the admin refusal first", err)
 	}
 }
+
+func TestAdminNonAdminDoesNotCreateTheDatabase(t *testing.T) {
+	db := filepath.Join(t.TempDir(), "never.db")
+	cfg := adminCfgAt(t, filepath.ToSlash(db), embedStub(t), "[eng]", "")
+	for _, args := range [][]string{{"admin", "export", "--out", filepath.Join(t.TempDir(), "x.tar.gz")}, {"admin", "import", filepath.Join(t.TempDir(), "missing.tar.gz")}} {
+		if _, err := run(t, cfg, args...); err == nil || !strings.Contains(err.Error(), "not an admin") {
+			t.Fatalf("%v: %v, want the admin refusal", args[:2], err)
+		}
+	}
+	if left, _ := filepath.Glob(db + "*"); len(left) != 0 {
+		t.Fatalf("a refused admin run created database files: %v", left)
+	}
+}
