@@ -5,28 +5,50 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/spf13/cobra"
+
 	"github.com/szymonrychu/any-rag/internal/cli"
 )
 
-// TestEveryCommandAnswersHelp covers AC4: each subcommand the acceptance
-// criteria name exists and prints its usage for --help.
+// TestEveryCommandAnswersHelp covers AC4: it walks the real command tree and
+// checks that every command, nested ones included, prints its own usage line
+// and short description for --help. A command added later is covered with no
+// edit here.
 func TestEveryCommandAnswersHelp(t *testing.T) {
-	for _, name := range []string{
-		"collections", "ingest", "search", "get", "delete", "jobs", "export", "import",
-		"push", "pull", "login", "serve", "mcp", "ui", "models", "config", "version",
-	} {
-		t.Run(name, func(t *testing.T) {
-			var out bytes.Buffer
-			root := cli.NewRootCmd()
-			root.SetOut(&out)
-			root.SetErr(&out)
-			root.SetArgs([]string{name, "--help"})
-			if err := root.Execute(); err != nil {
-				t.Fatalf("%s --help: %v", name, err)
+	var walk func(c *cobra.Command, path []string)
+	count := 0
+	walk = func(c *cobra.Command, path []string) {
+		for _, sub := range c.Commands() {
+			if sub.Name() == "help" || sub.Name() == "completion" {
+				continue
 			}
-			if !strings.Contains(out.String(), "Usage:\n  any-rag "+name) {
-				t.Fatalf("%s --help printed no usage of %s:\n%s", name, name, out.String())
-			}
-		})
+			p := append(append([]string{}, path...), sub.Name())
+			count++
+			t.Run(strings.Join(p, " "), func(t *testing.T) {
+				var out bytes.Buffer
+				root := cli.NewRootCmd()
+				root.SetOut(&out)
+				root.SetErr(&out)
+				root.SetArgs(append(append([]string{}, p...), "--help"))
+				if err := root.Execute(); err != nil {
+					t.Fatalf("%s --help: %v", strings.Join(p, " "), err)
+				}
+				got := out.String()
+				if want := "any-rag " + strings.Join(p, " "); !strings.Contains(got, want) {
+					t.Fatalf("--help lacks the usage line %q:\n%s", want, got)
+				}
+				if sub.Short == "" {
+					t.Fatalf("%s has no short description", strings.Join(p, " "))
+				}
+				if !strings.Contains(got, sub.Short) && !strings.Contains(got, sub.Long) {
+					t.Fatalf("--help lacks the description %q:\n%s", sub.Short, got)
+				}
+			})
+			walk(sub, p)
+		}
+	}
+	walk(cli.NewRootCmd(), nil)
+	if count < 17 {
+		t.Fatalf("walked only %d commands; the tree looks truncated", count)
 	}
 }
