@@ -92,10 +92,12 @@ access:
     - {collection: "*", path: "**", read: [users], write: [users]}
 YAML
 go build -o "$tmp/any-rag" ./cmd/any-rag
+export ANY_RAG_CONFIG="$tmp/any-rag.yaml"
 cd "$tmp"
 ./any-rag models pull >&2
 ./any-rag ingest corpus --collection eval >&2
-./any-rag eval -f "$root/testdata/eval/docs.jsonl" --collection eval "$@"
+cd "$root"
+"$tmp/any-rag" eval -f testdata/eval/docs.jsonl --collection eval "$@"
 '''
 
 [tasks."eval:baseline"]
