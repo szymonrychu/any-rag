@@ -1,0 +1,81 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "image": {
+      "type": "object",
+      "properties": {
+        "repository": {"type": "string", "minLength": 1},
+        "tag": {"type": "string"},
+        "pullPolicy": {"enum": ["Always", "IfNotPresent", "Never"]}
+      }
+    },
+    "imagePullSecrets": {"type": "array"},
+    "replicaCount": {"type": "integer", "minimum": 1},
+    "insecure": {"type": "boolean"},
+    "config": {"type": "object"},
+    "database": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "driver": {"enum": ["sqlite", "postgres"]},
+        "sqliteUrl": {"type": "string"}
+      }
+    },
+    "secretEnv": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "databaseUrl": {"$ref": "#/definitions/secretRef"},
+        "uiSessionKey": {"$ref": "#/definitions/secretRef"}
+      }
+    },
+    "extraEnv": {"type": "array", "items": {"type": "object", "required": ["name"]}},
+    "persistence": {
+      "type": "object",
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "size": {"type": "string"},
+        "storageClass": {"type": "string"},
+        "accessModes": {"type": "array", "items": {"type": "string"}},
+        "existingClaim": {"type": "string"}
+      }
+    },
+    "service": {
+      "type": "object",
+      "properties": {
+        "type": {"enum": ["ClusterIP", "NodePort", "LoadBalancer"]},
+        "port": {"type": "integer", "minimum": 1, "maximum": 65535}
+      }
+    },
+    "ingress": {
+      "type": "object",
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "className": {"type": "string"},
+        "annotations": {"type": "object"},
+        "hosts": {"type": "array", "items": {"type": "object", "required": ["host"]}},
+        "tls": {"type": "array"}
+      }
+    },
+    "resources": {"type": "object"},
+    "nodeSelector": {"type": "object"},
+    "tolerations": {"type": "array"},
+    "affinity": {"type": "object"},
+    "podAnnotations": {"type": "object"},
+    "podSecurityContext": {"type": "object"},
+    "securityContext": {"type": "object"},
+    "probes": {"type": "object"}
+  },
+  "definitions": {
+    "secretRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "secretName": {"type": "string"},
+        "key": {"type": "string", "minLength": 1}
+      }
+    }
+  }
+}

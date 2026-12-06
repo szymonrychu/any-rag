@@ -1,0 +1,29 @@
+# Postgres and Ingress: CI renders this to prove the second shape.
+replicaCount: 2
+insecure: false
+config:
+  server:
+    public_url: https://any-rag.example.com
+  auth:
+    oidc:
+      issuer: https://idp.example.com
+      audience: any-rag
+      client_id: any-rag
+database:
+  driver: postgres
+secretEnv:
+  databaseUrl:
+    secretName: any-rag-db
+  uiSessionKey:
+    secretName: any-rag-ui
+ingress:
+  enabled: true
+  className: nginx
+  hosts:
+    - host: any-rag.example.com
+      paths:
+        - path: /
+          pathType: Prefix
+  tls:
+    - secretName: any-rag-tls
+      hosts: [any-rag.example.com]
