@@ -18,6 +18,7 @@ RAG service, CLI and MCP server in a single binary
 * [any-rag collections](any-rag_collections.md)	 - List, create and delete collections
 * [any-rag config](any-rag_config.md)	 - Inspect the effective configuration
 * [any-rag delete](any-rag_delete.md)	 - Delete a document
+* [any-rag eval](any-rag_eval.md)	 - Score search against labelled queries: Recall@5/10/20, MRR@10, latency
 * [any-rag export](any-rag_export.md)	 - Write collections (documents, tombstones, embeddings) to a .tar.gz bundle
 * [any-rag get](any-rag_get.md)	 - Show a document's metadata or one chunk
 * [any-rag import](any-rag_import.md)	 - Apply a bundle through the ingest path; "-" reads it from stdin
