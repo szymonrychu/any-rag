@@ -31,7 +31,17 @@ const (
 	TypeDocument  = "document"
 	TypeTombstone = "tombstone"
 	TypeEmbedding = "embedding"
+	// TypeLinks carries the full outgoing link set of the document at Path.
+	TypeLinks = "links"
 )
+
+// LinkRef is one outgoing link of a links record: the target document and why.
+type LinkRef struct {
+	Collection string `json:"collection"`
+	Path       string `json:"path"`
+	Relation   string `json:"relation"`
+	Origin     string `json:"origin,omitempty"`
+}
 
 // Record is one NDJSON line. The type selects which fields are set.
 type Record struct {
@@ -68,6 +78,9 @@ type Record struct {
 	// Groups are informative: the receiver stamps its own from its rules.
 	ReadGroups  []string `json:"read_groups,omitempty"`
 	WriteGroups []string `json:"write_groups,omitempty"`
+
+	// links (with Path): the document's whole outgoing set, empty when none
+	Links []LinkRef `json:"links,omitempty"`
 
 	// embedding
 	ChunkHash string `json:"chunk_hash,omitempty"`
@@ -145,7 +158,7 @@ func (d *Decoder) Next() (Record, error) {
 		if r.Format != Format {
 			return Record{}, fmt.Errorf("sync format %d is not supported (want %d)", r.Format, Format)
 		}
-	case TypeDocument, TypeTombstone, TypeEmbedding:
+	case TypeDocument, TypeTombstone, TypeEmbedding, TypeLinks:
 	default:
 		return Record{}, fmt.Errorf("unknown sync record type %q", r.Type)
 	}

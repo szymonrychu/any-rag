@@ -116,6 +116,7 @@ func (e *Engine) spoolChanges(ctx context.Context, p rag.Principal, req rag.Chan
 		}
 		counts[n.Type]++
 		counts[sync.TypeEmbedding] += n.Embeddings
+		counts[sync.TypeLinks] += n.Links
 	}
 	if err := body.Flush(); err != nil {
 		return nil, err
@@ -159,6 +160,7 @@ func ancestors(h []string, hashes ...string) []string {
 type written struct {
 	Type       string
 	Embeddings int
+	Links      int
 }
 
 // writeDocument writes the record of the document's current state, followed by
@@ -183,12 +185,42 @@ func (e *Engine) writeDocument(ctx context.Context, p rag.Principal, w io.Writer
 	rec := sync.Record{Type: sync.TypeDocument, Path: ref.Path, DocumentID: string(doc.ID), Version: doc.Version,
 		ContentHash: doc.ContentHash, ParentHash: doc.ParentHash, Ancestors: hist, Origin: doc.OriginInstanceID, UpdatedAt: &at,
 		FrontMatter: doc.FrontMatter, Content: content, ReadGroups: doc.ReadGroups, WriteGroups: doc.WriteGroups}
-	if err := sync.Encode(w, rec); err != nil || spaceKey == "" {
+	if err := sync.Encode(w, rec); err != nil {
 		return written{Type: sync.TypeDocument}, err
 	}
+	n := 0
+	if spaceKey != "" {
+		if n, err = e.writeEmbeddings(ctx, p, w, ref, spaceKey); err != nil {
+			return written{}, err
+		}
+	}
+	if err := e.writeLinks(ctx, p, w, ref, doc.ID); err != nil {
+		return written{}, err
+	}
+	return written{Type: sync.TypeDocument, Embeddings: n, Links: 1}, nil
+}
+
+// writeLinks writes the document's whole outgoing link set (readable by p;
+// empty when none) so the receiver can also see links removed.
+func (e *Engine) writeLinks(ctx context.Context, p rag.Principal, w io.Writer, ref rag.DocRef, id rag.DocumentID) error {
+	edges, err := e.st.Edges(ctx, p, []rag.DocumentID{id})
+	if err != nil {
+		return err
+	}
+	rec := sync.Record{Type: sync.TypeLinks, Path: ref.Path}
+	for _, ed := range edges {
+		if ed.FromID == id {
+			rec.Links = append(rec.Links, sync.LinkRef{Collection: ed.To.Collection, Path: ed.To.Path, Relation: string(ed.Relation), Origin: ed.Origin})
+		}
+	}
+	return sync.Encode(w, rec)
+}
+
+// writeEmbeddings writes the embeddings of the document's chunks and returns how many.
+func (e *Engine) writeEmbeddings(ctx context.Context, p rag.Principal, w io.Writer, ref rag.DocRef, spaceKey string) (int, error) {
 	chunks, err := e.st.ListChunks(ctx, p, ref)
 	if err != nil {
-		return written{}, err
+		return 0, err
 	}
 	hashes := make([]string, len(chunks))
 	for i, c := range chunks {
@@ -196,15 +228,15 @@ func (e *Engine) writeDocument(ctx context.Context, p rag.Principal, w io.Writer
 	}
 	es, err := e.st.ListEmbeddings(ctx, p, ref.Collection, hashes)
 	if err != nil {
-		return written{}, err
+		return 0, err
 	}
 	for _, em := range es {
 		if err := sync.Encode(w, sync.Record{Type: sync.TypeEmbedding, SpaceKey: spaceKey, ChunkHash: em.ChunkHash,
 			Window: em.Window, Vector: sync.EncodeVector(em.Vector)}); err != nil {
-			return written{}, err
+			return 0, err
 		}
 	}
-	return written{Type: sync.TypeDocument, Embeddings: len(es)}, nil
+	return len(es), nil
 }
 
 // Apply writes the records into a collection through the ingest path: the
@@ -243,6 +275,7 @@ func (e *Engine) apply(ctx context.Context, p rag.Principal, recs io.ReadCloser,
 
 	var changed []rag.DocRef
 	var batch []store.Embedding
+	var linkRecs []sync.Record
 	var accept map[string]bool // chunk hashes the preceding document may carry vectors for
 	flush := func() error {
 		defer func() { batch = nil }()
@@ -300,6 +333,11 @@ func (e *Engine) apply(ctx context.Context, p rag.Principal, recs io.ReadCloser,
 			if _, err := e.applyRecord(ctx, p, &rep, ref, r, "", opt, func() (bool, error) { return true, e.DeleteDocument(ctx, p, ref) }); err != nil {
 				return rep, err
 			}
+		case sync.TypeLinks:
+			if r.Path == "" {
+				return rep, invalidf("links record without a path")
+			}
+			linkRecs = append(linkRecs, r)
 		case sync.TypeEmbedding:
 			if !accept[r.ChunkHash] || r.SpaceKey != first.SpaceKey {
 				continue
@@ -311,8 +349,14 @@ func (e *Engine) apply(ctx context.Context, p rag.Principal, recs io.ReadCloser,
 			batch = append(batch, store.Embedding{ChunkHash: r.ChunkHash, Window: r.Window, Vector: v})
 		}
 	}
-	if err := flush(); err != nil || len(changed) == 0 || opt.DryRun {
+	if err := flush(); err != nil {
 		return rep, err
+	}
+	if err := e.applyLinks(ctx, p, &rep, name, linkRecs, opt.DryRun); err != nil {
+		return rep, err
+	}
+	if len(changed) == 0 || opt.DryRun {
+		return rep, nil
 	}
 	id, err := e.enqueueEmbed(ctx, p, rag.JobEmbedDocument, name)
 	if err != nil {
@@ -383,4 +427,78 @@ func (e *Engine) chunkHashes(ctx context.Context, p rag.Principal, ref rag.DocRe
 		out[c.ChunkHash] = true
 	}
 	return out, nil
+}
+
+// applyLinks makes each document's outgoing links here equal to its links
+// record, as the applying principal (write on the document, read on a
+// target). A document missing or deleted here, or whose record was a
+// conflict, is left alone; a missing or unreadable target is skipped, a refusal
+// reported forbidden. A dry run only counts.
+func (e *Engine) applyLinks(ctx context.Context, p rag.Principal, rep *rag.ApplyReport, collection string, recs []sync.Record, dry bool) error {
+	sys := system(p.TenantID)
+	for _, r := range recs {
+		from := rag.DocRef{Collection: collection, Path: r.Path}
+		doc, err := e.st.GetDocument(ctx, sys, from)
+		if isNotFound(err) || err == nil && (doc.Deleted || slices.Contains(rep.Conflicts, r.Path)) {
+			continue
+		} else if err != nil {
+			return err
+		}
+		have, err := e.st.Edges(ctx, sys, []rag.DocumentID{doc.ID})
+		if err != nil {
+			return err
+		}
+		type key struct {
+			to  rag.DocRef
+			rel rag.Relation
+		}
+		want := map[key]bool{}
+		for _, l := range r.Links {
+			want[key{rag.DocRef{Collection: l.Collection, Path: l.Path}, rag.Relation(l.Relation)}] = true
+		}
+		cur := map[key]bool{}
+		for _, ed := range have {
+			if ed.FromID == doc.ID {
+				cur[key{ed.To, ed.Relation}] = true
+			}
+		}
+		for k := range want {
+			if !cur[k] {
+				err = syncLink(rep, from, dry, func() error { return e.Link(ctx, p, rag.Link{From: from, To: k.to, Relation: k.rel}) })
+			}
+			if err != nil {
+				return err
+			}
+		}
+		for k := range cur {
+			if !want[k] {
+				err = syncLink(rep, from, dry, func() error { _, err := e.Unlink(ctx, p, from, k.to, k.rel); return err })
+			}
+			if err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// syncLink counts one link change into rep, running change unless dry.
+func syncLink(rep *rag.ApplyReport, from rag.DocRef, dry bool, change func() error) error {
+	if dry {
+		rep.Applied++
+		return nil
+	}
+	switch err := change(); {
+	case errors.Is(err, rag.ErrForbidden):
+		if !slices.Contains(rep.Forbidden, from.Path) {
+			rep.Forbidden = append(rep.Forbidden, from.Path)
+		}
+	case isNotFound(err):
+		rep.Skipped++
+	case err != nil:
+		return err
+	default:
+		rep.Applied++
+	}
+	return nil
 }

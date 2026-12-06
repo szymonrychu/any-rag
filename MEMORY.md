@@ -156,3 +156,8 @@ Non-obvious decisions, newest last. Each entry: date, decision, why.
 - Upload link fields: multipart `link` starts a link on the file part before it and `relation` sets the relation of the link before it (the order the client writes); query `link` (repeatable) and `relation` apply to every file of the request. `c/p` splits at the first slash. DELETE /links answers `{"removed": n}`.
 - MCP tool inputs cannot carry a real enum (the go-sdk jsonschema tag is a description), so the relation set is listed in the description and validated in the tool; an unknown relation is a tool error before the service is called.
 - CLI `ingest --link` applies to every ingested file; `--relation` is shared by link, unlink and ingest.
+
+## 2026-12-06 sync links (S-250 step 5)
+
+- A links record follows every live document (and its embeddings) with the document's whole readable outgoing set, empty when none; this is how unlinks travel. Nothing in sync keys on (document, version): the feed is collapsed per document and apply compares content hashes, so a link-only change arrives as the unchanged document (counted Skipped) plus a links record.
+- Apply collects links records and applies them after the last record, so targets in the same stream exist. A source missing or deleted locally, or whose document record was a conflict, is left alone. Diff is against all local outgoing edges (any origin); adds count as Applied, a refusal puts the source path in Forbidden once, a missing or unreadable target counts Skipped. Dry run counts the diff as Applied and writes nothing.

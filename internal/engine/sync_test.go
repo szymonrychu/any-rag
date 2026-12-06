@@ -418,3 +418,94 @@ func TestPeerSyncOfUnknownLocalCollectionNeverContactsTheRemote(t *testing.T) {
 		})
 	}
 }
+
+// applyAs applies the whole feed of src to dst as p.
+func applyAs(t *testing.T, dst, src *engine.Engine, p rag.Principal, opt rag.ApplyOptions) rag.ApplyReport {
+	t.Helper()
+	opt.Collection = "docs"
+	rep, err := dst.Apply(context.Background(), p, io.NopCloser(bytes.NewReader(exportAll(t, src))), opt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rep
+}
+
+// TestLinksTravelAndUnlinkPropagates: a link arrives with its documents, an
+// unlink travels as the unchanged document plus an empty link set, a target
+// the receiver lacks is skipped, and a principal that cannot write the source
+// document gets its path reported forbidden and no edge.
+func TestLinksTravelAndUnlinkPropagates(t *testing.T) {
+	ctx := context.Background()
+	var n atomic.Int64
+	a, b := rag.DocRef{Collection: "docs", Path: "a.md"}, rag.DocRef{Collection: "docs", Path: "b.md"}
+	files := []rag.IngestFile{{Path: "a.md", Content: []byte("# A\n\nalpha\n")}, {Path: "b.md", Content: []byte("# B\n\nbeta\n")}}
+	src := open(t, stubConfig(config.Database{Driver: "sqlite", URL: "file:" + filepath.Join(t.TempDir(), "src.db")}, "a"), &n)
+	sp := src.LocalPrincipal()
+	if _, err := src.Ingest(ctx, sp, rag.IngestRequest{Collection: "docs", Files: files, Wait: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := src.Link(ctx, sp, rag.Link{From: a, To: b, Relation: rag.RelationRelatesTo}); err != nil {
+		t.Fatal(err)
+	}
+	newDst := func() (*engine.Engine, rag.Principal) {
+		d := open(t, stubConfig(config.Database{Driver: "sqlite", URL: "file:" + filepath.Join(t.TempDir(), "dst.db")}, "a"), &n)
+		return d, d.LocalPrincipal()
+	}
+	edges := func(d *engine.Engine, p rag.Principal) []rag.Link {
+		got, err := d.Links(ctx, p, a)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+
+	dst, dp := newDst()
+	applyAs(t, dst, src, dp, rag.ApplyOptions{Wait: true})
+	if got := edges(dst, dp); len(got) != 1 || got[0].From != a || got[0].To != b || got[0].Relation != rag.RelationRelatesTo {
+		t.Fatalf("receiver links = %+v; want a -> b relates_to", got)
+	}
+
+	if _, err := src.Unlink(ctx, sp, a, b, rag.RelationRelatesTo); err != nil {
+		t.Fatal(err)
+	}
+	if rep := applyAs(t, dst, src, dp, rag.ApplyOptions{Wait: true}); len(rep.Forbidden) != 0 || len(rep.Conflicts) != 0 {
+		t.Fatalf("unlink push report = %+v; want no forbidden or conflicts", rep)
+	}
+	if got := edges(dst, dp); len(got) != 0 {
+		t.Fatalf("receiver links after unlink = %+v; want none", got)
+	}
+
+	t.Run("dry run changes nothing", func(t *testing.T) {
+		if err := src.Link(ctx, sp, rag.Link{From: a, To: b, Relation: rag.RelationRelatesTo}); err != nil {
+			t.Fatal(err)
+		}
+		applyAs(t, dst, src, dp, rag.ApplyOptions{DryRun: true})
+		if got := edges(dst, dp); len(got) != 0 {
+			t.Fatalf("receiver links after dry run = %+v; want none", got)
+		}
+	})
+
+	t.Run("missing target is skipped", func(t *testing.T) {
+		d, p := newDst()
+		if _, err := d.Ingest(ctx, p, rag.IngestRequest{Collection: "docs", Files: files[:1], Wait: true}); err != nil {
+			t.Fatal(err)
+		}
+		if rep := applyAs(t, d, src, p, rag.ApplyOptions{}); rep.Skipped == 0 {
+			t.Fatalf("report = %+v; want the link to a missing target skipped", rep)
+		}
+	})
+
+	t.Run("no write on the source document", func(t *testing.T) {
+		d, p := newDst()
+		reader := rag.Principal{Subject: "r", TenantID: p.TenantID, Groups: []string{"r"}}
+		if _, err := d.Ingest(ctx, p, rag.IngestRequest{Collection: "docs", Files: files, Wait: true}); err != nil {
+			t.Fatal(err)
+		}
+		if rep := applyAs(t, d, src, reader, rag.ApplyOptions{}); !slices.Contains(rep.Forbidden, "a.md") {
+			t.Fatalf("report = %+v; want a.md forbidden", rep)
+		}
+		if got := edges(d, p); len(got) != 0 {
+			t.Fatalf("receiver links = %+v; want none", got)
+		}
+	})
+}
