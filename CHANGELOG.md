@@ -10,6 +10,10 @@
 - `push` and `pull` of a collection that does not exist fail without a "pushed" or "pulled" success line; the report prints on error only when it holds applied or conflicting work.
 - Docs: `ingest` does not remove documents whose files are gone; use `delete`.
 
+### Added
+
+- Full backup layer (no command yet): a `.tar.gz` archive (`manifest.json` with format, dialect, schema version, instance id, creation time and row counts, then one NDJSON file of raw rows per table) written and restored by both stores. It copies every row of every tenant (ids, timestamps, history, tombstones, embeddings, jobs and sync cursors), is portable between SQLite and Postgres, restores feed and space counters and rebuilds the FTS, vec0 and HNSW indexes. Import refuses a store holding collections or documents unless replace, runs in one transaction, and is admin only (`access.admins`, not the all-groups local default).
+
 ## v0.1.0 - 2026-12-06
 
 First release: one `CGO_ENABLED=0` binary, `any-rag`, for retrieval over Markdown, as a local CLI, an MCP server (stdio and streamable HTTP), an HTTP service with a web UI, and a remote client of that service. Zips for linux, darwin and windows on amd64 and arm64, a multi-arch image and a helm chart.

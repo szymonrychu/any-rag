@@ -45,6 +45,15 @@ type ApplyReport struct {
 	Cursor int64 `json:"cursor,omitempty"`
 }
 
+// BackupReport describes a full backup archive: the source database and the
+// rows of each table.
+type BackupReport struct {
+	Dialect       string           `json:"dialect"`
+	SchemaVersion int64            `json:"schema_version"`
+	InstanceID    InstanceID       `json:"instance_id"`
+	Rows          map[string]int64 `json:"rows"`
+}
+
 // Service is implemented by engine (local database) and client (remote API).
 type Service interface {
 	ListCollections(ctx context.Context, p Principal) ([]Collection, error)
@@ -66,6 +75,14 @@ type Service interface {
 	// opt.Collection) and returns one report per file.
 	ImportBundle(ctx context.Context, p Principal, r io.Reader, opt ApplyOptions) (map[string]ApplyReport, error)
 	Whoami(ctx context.Context, p Principal) (Principal, error)
+	// AdminExport writes a .tar.gz full backup of every tenant: every row of
+	// every table, ids, history, tombstones, jobs and sync cursors included.
+	// Only an Admin principal (access.admins) may call it, else ErrForbidden.
+	AdminExport(ctx context.Context, p Principal, w io.Writer) (BackupReport, error)
+	// AdminImport restores a full backup. It refuses (ErrExists) a store
+	// holding any collection or document unless replace, which wipes every
+	// tenant's data first. Admin only, like AdminExport.
+	AdminImport(ctx context.Context, p Principal, r io.Reader, replace bool) (BackupReport, error)
 	// Ready reports whether the backing store is reachable (readiness probe).
 	Ready(ctx context.Context) error
 }
