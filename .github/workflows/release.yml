@@ -1,13 +1,18 @@
 name: release
 
-# Tag-driven: pushing vX.Y.Z publishes zips, checksums, SBOMs and the image.
+# Tag-driven: pushing vX.Y.Z (or the tag workflow dispatching this one on the tag ref) publishes zips, checksums, SBOMs and the image.
 # The tag commit must be on main; the notes come from CHANGELOG.md "## vX.Y.Z".
 on:
   push:
     tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+  workflow_dispatch: # run on a tag ref, started by tag.yml (a GITHUB_TOKEN tag push triggers nothing)
 
 permissions:
   contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
 
 env:
   CGO_ENABLED: "0"
@@ -24,6 +29,7 @@ jobs:
           fetch-depth: 0
       - name: Tag must be an ancestor of main
         run: |
+          case "$GITHUB_REF" in refs/tags/v*) ;; *) echo "run release on a vX.Y.Z tag ref" >&2; exit 1;; esac
           git fetch --no-tags origin main
           git merge-base --is-ancestor "$GITHUB_SHA" origin/main \
             || { echo "tag $GITHUB_REF_NAME is not on main" >&2; exit 1; }

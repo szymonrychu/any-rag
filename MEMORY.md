@@ -123,3 +123,8 @@ Non-obvious decisions, newest last. Each entry: date, decision, why.
 - Only archive format errors carry `backup.ErrFormat` (engine maps those to `rag.ErrInvalid`). The reader wraps its input in a `source` that records the first read error or ctx error; any failure while such an error is recorded keeps that error, everything else is a format error. Classifying by source rather than by gzip/tar error types avoids guessing what the decompressors pass through.
 - A row line is decoded then must hit EOF on `Token()`: two values or trailing non-whitespace is a format error.
 - Removed `Backup.IsEmpty` from the store interface (only `store.RequireEmpty` used the helper).
+
+## 2026-12-06 automatic release tagging (T-1167)
+
+- `tag.yml` runs on `workflow_run` of ci (success, push, main), tags the newest `## vX.Y.Z` CHANGELOG section on the run's head_sha if the tag does not exist, then runs `gh workflow run release.yml --ref vX.Y.Z`. A GITHUB_TOKEN tag push triggers no workflow, but workflow_dispatch is allowed.
+- Chosen over workflow_call because release.yml keeps using GITHUB_REF_NAME and GITHUB_SHA unchanged (a called workflow would see main, not the tag). release.yml gained `workflow_dispatch` and refuses a non-tag ref; the "tag on main" check stays. No PAT needed.

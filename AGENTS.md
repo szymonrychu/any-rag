@@ -45,3 +45,7 @@ Build with `CGO_ENABLED=0`. No Docker daemon is assumed locally: container-backe
 - Before each commit: `gitleaks git --pre-commit --staged --redact --no-banner`. Never skip hooks.
 - Keep PRs at about 400 changed lines or fewer, excluding generated files.
 - GitHub Actions are pinned by full commit SHA with a version comment.
+
+## Releasing
+
+No manual step. In a PR, add `## vX.Y.Z - date` as the newest CHANGELOG section (move the Unreleased notes into it) and merge. When ci passes on main, `.github/workflows/tag.yml` creates the annotated tag vX.Y.Z on that commit (nothing happens if the tag exists) and dispatches `release.yml`, which publishes. If the tag exists but has no GitHub release, the next tag.yml run dispatches release; a failed release is re-run with `gh workflow run release.yml --ref vX.Y.Z`. v0.2.0 already has a tag and a release, so merging the auto-tag workflow triggers nothing. Never tag by hand.
