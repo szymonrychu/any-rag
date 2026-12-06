@@ -95,15 +95,17 @@ func (c *Client) Scores(ctx context.Context, query string, texts []string) ([]fl
 		return nil, fmt.Errorf("rerank: decode response: %w", err)
 	}
 	scores := make([]float64, len(texts))
+	got := make([]bool, len(texts))
 	seen := 0
 	for _, it := range items {
 		s := it.Score
 		if s == nil {
 			s = it.RelevanceScore
 		}
-		if s == nil || it.Index < 0 || it.Index >= len(texts) {
-			return nil, fmt.Errorf("rerank: malformed item (index %d)", it.Index)
+		if s == nil || it.Index < 0 || it.Index >= len(texts) || got[it.Index] {
+			return nil, fmt.Errorf("rerank: malformed or duplicate item (index %d)", it.Index)
 		}
+		got[it.Index] = true
 		scores[it.Index] = *s
 		seen++
 	}
