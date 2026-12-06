@@ -16,6 +16,32 @@ Keep the password out of the file: set `ANY_RAG_DATABASE__URL` to the full URL f
 
 `server.roles` picks what a process runs: `api`, `mcp`, `ui`, `worker`. A worker polls the job queue (embedding, restamping, tombstone collection); jobs are leased (`queue.lease`), retried up to `queue.max_attempts`, then marked `dead`. To scale, run several replicas against one Postgres: web replicas with `roles: [api, mcp, ui]` and worker replicas with `roles: [worker]`, and raise `queue.workers` for embedding throughput (bounded by your embedder's rate limits). Watch `any-rag jobs list --status dead` and `GET /readyz` (store reachable) and `GET /healthz`.
 
+## Monitoring
+
+`serve` (never the CLI, `mcp` or `ui`) exposes three unauthenticated endpoints on the main listener:
+
+| Endpoint | Meaning |
+|----------|---------|
+| `GET /healthz` | The process is up. Use it as the liveness probe. |
+| `GET /readyz` | 200 when the database answers a real query (migrations run at startup, before the listener opens) and the process is not shutting down; 503 otherwise. Use it as the readiness probe. |
+| `GET /metrics` | Prometheus text format. |
+
+Like `/healthz`, `/metrics` needs no token, so keep it off public ingress paths. `server.metrics.enabled` (default true) turns it off; `server.metrics.listen` (for example `0.0.0.0:9090`) serves it on a separate address instead, and then it is not on the main listener. Labels never carry a tenant, user, collection or document.
+
+| Metric | Type | Labels | Meaning |
+|--------|------|--------|---------|
+| `anyrag_http_requests_total` | counter | `route`, `method`, `code` | Requests by route pattern (for example `GET /api/v1/jobs/{id}`, never the raw path; `unmatched` for no route) and status class (`2xx`). |
+| `anyrag_http_request_duration_seconds` | histogram | `route`, `method`, `code` | Request duration. |
+| `anyrag_jobs` | gauge | `kind`, `state` | Jobs in the table (`queued`, `running`, `done`, `failed`, `dead`), cached for 5 seconds. Alert on `state="dead"`. |
+| `anyrag_job_duration_seconds` | histogram | `kind` | Job handler duration. |
+| `anyrag_job_failures_total` | counter | `kind` | Handler runs that returned an error (including ones that are retried). |
+| `anyrag_embedder_request_duration_seconds` | histogram | `embedder` | Embedder requests, documents and queries, by config name. |
+| `anyrag_embedder_errors_total` | counter | `embedder` | Failed embedder requests. |
+| `anyrag_search_duration_seconds` | histogram | `mode` | Search duration by `hybrid`, `vector` or `lexical`. |
+| `anyrag_build_info` | gauge | `version`, `commit` | Always 1. |
+
+The standard Go (`go_*`) and process (`process_*`) metrics are included. The Helm chart can add the `prometheus.io/*` pod annotations (`metrics.scrapeAnnotations`) and a prometheus-operator ServiceMonitor (`metrics.serviceMonitor.enabled`), both off by default; its probes use `/healthz` and `/readyz`.
+
 ## Backups
 
 - Postgres: `pg_dump` or your platform's snapshots; this is the whole state.

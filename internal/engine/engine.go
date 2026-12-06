@@ -14,6 +14,7 @@ import (
 	"github.com/szymonrychu/any-rag/internal/config"
 	"github.com/szymonrychu/any-rag/internal/embed"
 	"github.com/szymonrychu/any-rag/internal/embed/local"
+	"github.com/szymonrychu/any-rag/internal/metrics"
 	"github.com/szymonrychu/any-rag/internal/models"
 	"github.com/szymonrychu/any-rag/internal/queue"
 	"github.com/szymonrychu/any-rag/internal/rag"
@@ -33,6 +34,7 @@ type Engine struct {
 	principal rag.Principal
 	worker    *queue.Worker
 	retention time.Duration
+	metrics   *metrics.Metrics
 }
 
 var _ rag.Service = (*Engine)(nil)
@@ -43,6 +45,12 @@ type Option func(*options)
 type options struct {
 	local     func(config.Embedder) (embed.Embedder, error)
 	wrapStore func(store.Store) store.Store
+	metrics   *metrics.Metrics
+}
+
+// WithMetrics records job, embedder and search metrics in m (serve only).
+func WithMetrics(m *metrics.Metrics) Option {
+	return func(o *options) { o.metrics = m }
 }
 
 // WithLocalFactory replaces how kind local embedders are built (tests use a stub).
@@ -82,13 +90,25 @@ func New(ctx context.Context, cfg *config.Config, opts ...Option) (*Engine, erro
 	}
 	e := &Engine{st: st, rules: rules, embedders: reg, spaces: map[rag.SpaceID]embed.Embedder{}, byName: map[string]rag.SpaceID{},
 		principal: rules.Resolve(access.LocalPrincipal(cfg.Local.Principal, rag.TenantID(cfg.Tenancy.DefaultTenant))),
-		retention: cfg.Sync.TombstoneRetention}
-	e.worker = &queue.Worker{Backend: st, Name: "engine", Lease: cfg.Queue.Lease, Handlers: map[rag.JobKind]queue.Handler{
+		retention: cfg.Sync.TombstoneRetention, metrics: o.metrics}
+	handlers := map[rag.JobKind]queue.Handler{
 		rag.JobEmbedDocument:     e.embedHandler,
 		rag.JobReembedCollection: e.embedHandler,
 		rag.JobRestampACL:        RestampHandler(st, rules),
 		rag.JobGCTombstones:      e.gcHandler,
-	}}
+	}
+	for kind, h := range handlers {
+		handlers[kind] = e.timed(kind, h)
+	}
+	e.worker = &queue.Worker{Backend: st, Name: "engine", Lease: cfg.Queue.Lease, Handlers: handlers}
+	e.metrics.TrackJobs(func(ctx context.Context) ([]metrics.JobCount, error) {
+		cs, err := st.JobCounts(ctx)
+		out := make([]metrics.JobCount, len(cs))
+		for i, c := range cs {
+			out[i] = metrics.JobCount{Kind: string(c.Kind), Status: string(c.Status), N: c.N}
+		}
+		return out, err
+	})
 	if err := e.start(ctx, cfg); err != nil {
 		_ = st.Close()
 		return nil, err
@@ -116,7 +136,7 @@ func (e *Engine) start(ctx context.Context, cfg *config.Config) error {
 		if err != nil {
 			return err
 		}
-		e.spaces[id], e.byName[name] = emb, id
+		e.spaces[id], e.byName[name] = e.measured(name, emb), id
 	}
 	sys := system(e.principal.TenantID)
 	if err := e.st.EnsureTenant(ctx, sys.TenantID); err != nil {

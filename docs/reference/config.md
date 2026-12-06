@@ -45,6 +45,8 @@ Load order: defaults, YAML file (`--config`, `ANY_RAG_CONFIG`, `./any-rag.yaml`,
 | `server.listen` | `ANY_RAG_SERVER__LISTEN` | string | `127.0.0.1:7878` | HTTP listen address. |
 | `server.roles` | `ANY_RAG_SERVER__ROLES` | list of string | `api,mcp,ui,worker` | Roles the server runs: api, mcp, ui, worker. |
 | `server.public_url` | `ANY_RAG_SERVER__PUBLIC_URL` | string |  | Externally visible base URL, used in OAuth metadata and links. |
+| `server.metrics.enabled` | `ANY_RAG_SERVER__METRICS__ENABLED` | bool | `true` | Serve GET /metrics. |
+| `server.metrics.listen` | `ANY_RAG_SERVER__METRICS__LISTEN` | string |  | Separate listen address for /metrics; empty serves it on the main listener. |
 | `ui.session_key` | `ANY_RAG_UI__SESSION_KEY` | string | `${ANY_RAG_UI_SESSION_KEY}` | Secret that signs UI session cookies. |
 | `queue.workers` | `ANY_RAG_QUEUE__WORKERS` | int | `2` | Concurrent job workers. |
 | `queue.lease` | `ANY_RAG_QUEUE__LEASE` | duration | `1m0s` | Job lease duration before another worker may retry it. ENV values need a unit (for example 60s); a YAML integer means nanoseconds. |

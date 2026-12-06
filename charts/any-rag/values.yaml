@@ -79,6 +79,19 @@ ingress:
           pathType: Prefix
   tls: []
 
+# Prometheus metrics: the service exposes GET /metrics on the main port,
+# unauthenticated (keep it off the public ingress). Both toggles are off by
+# default. Leave server.metrics.listen unset in config: the chart scrapes the
+# main port.
+metrics:
+  # Adds prometheus.io/scrape, port and path annotations to the pod.
+  scrapeAnnotations: false
+  serviceMonitor:
+    # Renders a prometheus-operator ServiceMonitor (needs its CRD installed).
+    enabled: false
+    interval: 30s
+    labels: {}
+
 resources: {}
 
 podSecurityContext:

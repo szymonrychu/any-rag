@@ -305,6 +305,22 @@
       "type": "object",
       "description": "Log configures the stderr logger."
     },
+    "Metrics": {
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "Serve GET /metrics.",
+          "default": true
+        },
+        "listen": {
+          "type": "string",
+          "description": "Separate listen address for /metrics; empty serves it on the main listener."
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "description": "Metrics configures the unauthenticated Prometheus endpoint of serve."
+    },
     "Models": {
       "properties": {
         "cache_dir": {
@@ -431,6 +447,10 @@
         "public_url": {
           "type": "string",
           "description": "Externally visible base URL, used in OAuth metadata and links."
+        },
+        "metrics": {
+          "$ref": "#/$defs/Metrics",
+          "description": "Prometheus /metrics endpoint (serve only)."
         }
       },
       "additionalProperties": false,

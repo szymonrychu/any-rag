@@ -126,6 +126,13 @@ type Server struct {
 	Listen    string   `koanf:"listen" yaml:"listen"`         // HTTP listen address.
 	Roles     []string `koanf:"roles" yaml:"roles"`           // Roles the server runs: api, mcp, ui, worker.
 	PublicURL string   `koanf:"public_url" yaml:"public_url"` // Externally visible base URL, used in OAuth metadata and links.
+	Metrics   Metrics  `koanf:"metrics" yaml:"metrics"`       // Prometheus /metrics endpoint (serve only).
+}
+
+// Metrics configures the unauthenticated Prometheus endpoint of serve.
+type Metrics struct {
+	Enabled bool   `koanf:"enabled" yaml:"enabled"` // Serve GET /metrics.
+	Listen  string `koanf:"listen" yaml:"listen"`   // Separate listen address for /metrics; empty serves it on the main listener.
 }
 
 // UI configures the web UI.
@@ -162,7 +169,7 @@ func Default() Config {
 		Database: Database{Driver: "sqlite", URL: "file:" + filepath.Join(dataDir(), "any-rag.db")},
 		Tenancy:  Tenancy{DefaultTenant: "default"},
 		Local:    Local{Principal: Principal{Subject: "local", Groups: []string{"*"}}},
-		Server:   Server{Listen: "127.0.0.1:7878", Roles: slices.Clone(roles)},
+		Server:   Server{Listen: "127.0.0.1:7878", Roles: slices.Clone(roles), Metrics: Metrics{Enabled: true}},
 		Queue:    Queue{Workers: 2, Lease: 60 * time.Second, MaxAttempts: 8},
 		Sync:     Sync{TombstoneRetention: 2160 * time.Hour},
 		Log:      Log{Level: "info", Format: "text"},
