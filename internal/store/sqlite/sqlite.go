@@ -92,6 +92,8 @@ var jobsDialect = store.JobsDialect{
 		"{now}", `strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`,
 		"{later}", `strftime('%Y-%m-%dT%H:%M:%fZ', 'now', ?)`,
 		"{json}", "?",
+		"{ts}", "?",
+		"{edge_ms}", "edges.updated_at",
 		"{groups}", "SELECT value FROM json_each(?)").Replace,
 	Duration: func(d time.Duration) any { return fmt.Sprintf("%+.3f seconds", d.Seconds()) },
 }

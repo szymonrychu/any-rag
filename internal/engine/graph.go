@@ -16,16 +16,10 @@ const (
 
 // Link adds a link from a document the principal may write.
 func (e *Engine) Link(ctx context.Context, p rag.Principal, l rag.Link) error {
-	l.Origin = store.OriginManual
-	return e.link(ctx, p, l)
-}
-
-// link is Link keeping l.Origin (sync applies the sender's origin).
-func (e *Engine) link(ctx context.Context, p rag.Principal, l rag.Link) error {
 	if _, err := e.rules.AuthorizeWrite(p, l.From); err != nil {
 		return err
 	}
-	_, err := e.st.Link(ctx, p, store.Edge{From: l.From, To: l.To, Relation: l.Relation, Origin: l.Origin})
+	_, err := e.st.Link(ctx, p, store.Edge{From: l.From, To: l.To, Relation: l.Relation, Origin: store.OriginManual})
 	return err
 }
 
@@ -76,7 +70,7 @@ func links(edges []store.Edge) []rag.Link {
 }
 
 // checkIngestLinks fails before anything is written when a link has an
-// invalid relation or a target that is missing or unreadable.
+// invalid relation or a target that is missing, tombstoned or unreadable.
 func (e *Engine) checkIngestLinks(ctx context.Context, p rag.Principal, ref rag.DocRef, ls []rag.Link) error {
 	for _, l := range ls {
 		if l.Relation != "" && !l.Relation.Valid() {
@@ -85,7 +79,7 @@ func (e *Engine) checkIngestLinks(ctx context.Context, p rag.Principal, ref rag.
 		if l.To == ref {
 			return fmt.Errorf("%s/%s: link to itself: %w", ref.Collection, ref.Path, rag.ErrInvalid)
 		}
-		if _, err := e.st.GetDocument(ctx, p, l.To); err != nil {
+		if err := e.readable(ctx, p, l.To); err != nil {
 			return fmt.Errorf("%s/%s: link target %s/%s: %w", ref.Collection, ref.Path, l.To.Collection, l.To.Path, err)
 		}
 	}

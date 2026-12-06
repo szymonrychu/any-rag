@@ -84,7 +84,7 @@ var BackupTables = []BackupTable{
 		cols(Text, "content", "sync_source"))},
 	{Name: "document_groups", OrderBy: "document_id, group_name, mode", Columns: cols(Text, "tenant_id", "document_id", "group_name", "mode")},
 	{Name: "edges", OrderBy: "from_doc, to_doc, relation", Columns: join(cols(Text, "tenant_id", "from_doc", "to_doc", "relation", "origin", "created_by"),
-		cols(Time, "created_at"))},
+		cols(Time, "created_at", "updated_at", "deleted_at"))},
 	{Name: "chunks", OrderBy: "tenant_id, document_id, ordinal", Columns: join(cols(Text, "id", "tenant_id", "document_id"),
 		cols(Int, "ordinal"), cols(Text, "kind", "chunk_hash", "heading_path", "text"),
 		cols(Int, "start_line", "end_line", "start_byte", "end_byte"), cols(Text, "lang"))},

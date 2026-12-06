@@ -21,6 +21,7 @@ const jobsChannel = "any_rag_jobs"
 var jobsDialect = store.JobsDialect{
 	Rewrite: func(q string) string {
 		q = strings.NewReplacer("{now}", "now()", "{later}", "now() + make_interval(secs => ?)", "{json}", "?::jsonb",
+			"{ts}", "CAST(CAST(? AS text) AS timestamptz)", "{edge_ms}", "date_trunc('milliseconds', edges.updated_at)",
 			"{groups}", "SELECT jsonb_array_elements_text(?::jsonb)").Replace(q)
 		var b strings.Builder
 		n := 0

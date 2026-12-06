@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/szymonrychu/any-rag/internal/rag"
 	"github.com/szymonrychu/any-rag/internal/store"
@@ -146,6 +147,16 @@ func runGraph(t *testing.T, open Opener) {
 		if n := edgeCount(t, f, f.editor, a); n != 0 {
 			t.Errorf("edges of a after unlink = %d, want 0", n)
 		}
+		if nodes, _, err := f.s.GraphMap(ctx, f.editor, nil, 0); err != nil || len(nodes) != 0 {
+			t.Errorf("graph map after unlink = %+v, %v, want empty", nodes, err)
+		}
+		// Linking again revives the unlinked edge.
+		if ok, err := f.s.Link(ctx, f.editor, link(a, b, "")); err != nil || !ok {
+			t.Errorf("relink = %v, %v, want true", ok, err)
+		}
+		if n := edgeCount(t, f, f.editor, a); n != 1 {
+			t.Errorf("edges of a after relink = %d, want 1", n)
+		}
 	})
 
 	t.Run("GraphMapRanksByDegreeAndKeepsOnlyEdgesAmongTheTop", func(t *testing.T) {
@@ -172,7 +183,7 @@ func runGraph(t *testing.T, open Opener) {
 		}
 	})
 
-	t.Run("LinkChangesAppendOneFeedRowForFromOnlyWhenTheEdgeSetChanges", func(t *testing.T) {
+	t.Run("LinkChangesAppendOneFeedRowPerEndpointOnlyWhenTheEdgeSetChanges", func(t *testing.T) {
 		f := setupGraph(t)
 		feed := func(doc rag.DocRef) int {
 			cs, err := f.s.Changes(ctx, f.a, "docs", 0, 0, true)
@@ -187,23 +198,67 @@ func runGraph(t *testing.T, open Opener) {
 			}
 			return n
 		}
-		before := feed(a)
+		// Each document starts with the one row of its own write.
+		check := func(step string, want int) {
+			t.Helper()
+			if gotA, gotB := feed(a), feed(b); gotA != want || gotB != want {
+				t.Errorf("%s: feed rows for a, b = %d, %d, want %d each", step, gotA, gotB, want)
+			}
+		}
 		mustLink(t, f, f.editor, link(a, b, ""))
 		mustLink(t, f, f.editor, link(a, b, ""))
-		if got := feed(a); got != before+1 {
-			t.Errorf("feed rows for a after two identical links = %d, want %d", got, before+1)
+		check("two identical links", 2)
+		for range 2 {
+			if _, err := f.s.Unlink(ctx, f.editor, a, b, ""); err != nil {
+				t.Fatal(err)
+			}
 		}
-		if got := feed(b); got != 1 {
-			t.Errorf("feed rows for the target = %d, want 1 (its own write only)", got)
+		check("unlink twice", 3)
+		mustLink(t, f, f.editor, link(a, b, ""))
+		check("relink", 4)
+	})
+
+	t.Run("ApplyEdgeKeepsTheSenderTimeAndDeletedWinsATie", func(t *testing.T) {
+		f := setupGraph(t)
+		t1 := time.Date(2026, 12, 6, 10, 0, 0, 123_000_000, time.UTC)
+		live := func() []store.Edge {
+			es, err := f.s.SyncEdges(ctx, f.editor, f.id(a))
+			if err != nil {
+				t.Fatal(err)
+			}
+			return es
 		}
-		if _, err := f.s.Unlink(ctx, f.editor, a, b, ""); err != nil {
-			t.Fatal(err)
+		for _, step := range []struct {
+			name    string
+			at      time.Time
+			deleted bool
+			dry     bool
+			changed bool
+			gone    bool // the edge here is unlinked after the step
+		}{
+			{"absent edge added with the sender time", t1, false, false, true, false},
+			{"older unlink ignored", t1.Add(-time.Second), true, false, false, false},
+			{"same millisecond live ignored", t1.Add(400 * time.Microsecond), false, false, false, false},
+			{"tie unlink wins", t1, true, false, true, true},
+			{"tie link loses", t1, false, false, false, true},
+			{"newer link on a dry run writes nothing", t1.Add(time.Second), false, true, true, true},
+			{"newer link revives", t1.Add(time.Second), false, false, true, false},
+		} {
+			e := store.Edge{From: a, To: b, Relation: rag.RelationRelatesTo, Origin: store.OriginIngest, UpdatedAt: step.at, Deleted: step.deleted}
+			changed, err := f.s.ApplyEdge(ctx, f.editor, e, step.dry)
+			if err != nil || changed != step.changed {
+				t.Fatalf("%s: changed = %v, %v; want %v", step.name, changed, err, step.changed)
+			}
+			es := live()
+			if len(es) != 1 || es[0].Deleted != step.gone {
+				t.Fatalf("%s: edges = %+v; want one, deleted %v", step.name, es, step.gone)
+			}
 		}
-		if _, err := f.s.Unlink(ctx, f.editor, a, b, ""); err != nil {
-			t.Fatal(err)
+		if es := live(); !es[0].UpdatedAt.Equal(t1.Add(time.Second)) || es[0].Origin != store.OriginIngest {
+			t.Errorf("edge = %+v; want the sender time and origin", es[0])
 		}
-		if got := feed(a); got != before+2 {
-			t.Errorf("feed rows for a after unlink twice = %d, want %d", got, before+2)
+		if _, err := f.s.ApplyEdge(ctx, f.viewer, store.Edge{From: c, To: d, Relation: rag.RelationRelatesTo, Origin: store.OriginManual, UpdatedAt: t1}, false); !errors.Is(err, rag.ErrForbidden) {
+			t.Errorf("apply without write on from = %v; want forbidden", err)
 		}
 	})
 }

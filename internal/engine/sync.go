@@ -201,18 +201,17 @@ func (e *Engine) writeDocument(ctx context.Context, p rag.Principal, w io.Writer
 	return written{Type: sync.TypeDocument, Embeddings: n, Links: 1}, nil
 }
 
-// writeLinks writes the document's whole outgoing link set (readable by p;
-// empty when none) so the receiver can also see links removed.
+// writeLinks writes every edge touching the document, both directions and
+// unlinked ones included, whose endpoints p may both read (empty when none):
+// the record of either endpoint can then carry a link or its removal.
 func (e *Engine) writeLinks(ctx context.Context, p rag.Principal, w io.Writer, ref rag.DocRef, id rag.DocumentID) error {
-	edges, err := e.st.Edges(ctx, p, []rag.DocumentID{id})
+	edges, err := e.st.SyncEdges(ctx, p, id)
 	if err != nil {
 		return err
 	}
 	rec := sync.Record{Type: sync.TypeLinks, Path: ref.Path}
 	for _, ed := range edges {
-		if ed.FromID == id {
-			rec.Links = append(rec.Links, sync.LinkRef{Collection: ed.To.Collection, Path: ed.To.Path, Relation: string(ed.Relation), Origin: ed.Origin})
-		}
+		rec.Links = append(rec.Links, sync.LinkRef{From: ed.From, To: ed.To, Relation: string(ed.Relation), Origin: ed.Origin, Deleted: ed.Deleted, UpdatedAt: ed.UpdatedAt})
 	}
 	return sync.Encode(w, rec)
 }
@@ -278,7 +277,7 @@ func (e *Engine) apply(ctx context.Context, p rag.Principal, recs io.ReadCloser,
 	var batch []store.Embedding
 	links := map[string][]sync.LinkRef{} // the last links record per path
 	linkable := map[string]bool{}        // paths whose document record was applied or unchanged
-	carried := map[string]bool{}         // paths with a document or tombstone record in this stream
+	refused := map[string]bool{}         // paths whose document record was a conflict or forbidden
 	var accept map[string]bool           // chunk hashes the preceding document may carry vectors for
 	flush := func() error {
 		defer func() { batch = nil }()
@@ -306,7 +305,6 @@ func (e *Engine) apply(ctx context.Context, p rag.Principal, recs io.ReadCloser,
 			if r.Path == "" {
 				return rep, invalidf("%s record without a path", r.Type)
 			}
-			carried[r.Path] = true
 			if seen != nil {
 				seen[r.Path] = true
 			}
@@ -321,9 +319,8 @@ func (e *Engine) apply(ctx context.Context, p rag.Principal, recs io.ReadCloser,
 			_, hash := normalized([]byte(r.Content))
 			before := rep.Applied + rep.Skipped
 			ok, err := e.applyRecord(ctx, p, &rep, ref, r, hash, opt, func() (bool, error) { return e.ingestFile(ctx, p, ref, []byte(r.Content), source) })
-			if rep.Applied+rep.Skipped > before {
-				linkable[r.Path] = true
-			}
+			linkable[r.Path] = rep.Applied+rep.Skipped > before
+			refused[r.Path] = !linkable[r.Path]
 			switch {
 			case err != nil:
 				return rep, err
@@ -358,7 +355,7 @@ func (e *Engine) apply(ctx context.Context, p rag.Principal, recs io.ReadCloser,
 	if err := flush(); err != nil {
 		return rep, err
 	}
-	if err := e.applyLinks(ctx, p, &rep, name, linkable, carried, links, !opt.DryRun); err != nil {
+	if err := e.applyLinks(ctx, p, &rep, name, linkable, refused, links, !opt.DryRun); err != nil {
 		return rep, err
 	}
 	if len(changed) == 0 || opt.DryRun {
@@ -395,7 +392,7 @@ func (e *Engine) applyRecord(ctx context.Context, p rag.Principal, rep *rag.Appl
 	switch {
 	case err != nil && !isNotFound(err):
 		return false, err
-	case err == nil && !p.BypassACL() && !slices.ContainsFunc(cur.WriteGroups, func(g string) bool { return slices.Contains(p.Groups, g) }):
+	case err == nil && !mayWrite(p, cur):
 		// The document's own write groups refuse the principal: decided before
 		// comparing hashes, so skipped and conflict counts reveal nothing.
 		return forbidden()
@@ -435,91 +432,102 @@ func (e *Engine) chunkHashes(ctx context.Context, p rag.Principal, ref rag.DocRe
 	return out, nil
 }
 
-// applyLinks makes the outgoing links of each linkable document equal to its
-// links record (a path without one is left alone), as the applying principal:
-// write on the document, read on a target. Only links to targets in this
-// stream's collection whose target path has a document or tombstone record in
-// this stream (carried) are removed; any other target may have been invisible
-// to the sender, so sync only adds such links. An invalid entry or a missing or unreadable
-// target is skipped, a refusal reported forbidden. Without write it only
-// counts, treating the linkable documents as present.
+// mayWrite reports whether the document's own write groups admit p.
+func mayWrite(p rag.Principal, doc rag.Document) bool {
+	return p.BypassACL() || slices.ContainsFunc(doc.WriteGroups, func(g string) bool { return slices.Contains(p.Groups, g) })
+}
+
+type edgeKey struct {
+	from, to rag.DocRef
+	rel      rag.Relation
+}
+
+// applyLinks applies the edges carried by the links records of the linkable
+// documents, as the applying principal, with the sender's state and time: the
+// store writes an entry only when it is newer than the edge here (last writer
+// wins, deleted wins a tie; see store.Graph.ApplyEdge), so the order of the
+// entries does not matter. An edge is left alone, uncounted, when an
+// endpoint's document record in this stream was refused (conflict or
+// forbidden), and unless both endpoints are live and readable here and p may
+// write the source: the record of its other endpoint, in a later page or
+// collection, carries the same edge. Applied counts the edges changed, Skipped
+// the invalid entries, including one not touching its record's own document.
+// Without write nothing is written, and an edge to a document the stream
+// creates counts as changed.
 func (e *Engine) applyLinks(ctx context.Context, p rag.Principal, rep *rag.ApplyReport, collection string,
-	linkable, carried map[string]bool, recs map[string][]sync.LinkRef, write bool) error {
-	sys := system(p.TenantID)
-	type key struct {
-		to  rag.DocRef
-		rel rag.Relation
-	}
+	linkable, refused map[string]bool, recs map[string][]sync.LinkRef, write bool) error {
+	isRefused := func(ref rag.DocRef) bool { return ref.Collection == collection && refused[ref.Path] }
+	want := map[edgeKey][]sync.LinkRef{}
+	var order []edgeKey
 	for _, path := range slices.Sorted(maps.Keys(recs)) {
 		if !linkable[path] {
 			continue
 		}
-		from := rag.DocRef{Collection: collection, Path: path}
-		cur := map[key]bool{}
-		if doc, err := e.st.GetDocument(ctx, sys, from); err == nil {
-			have, err := e.st.Edges(ctx, sys, []rag.DocumentID{doc.ID})
-			if err != nil {
-				return err
+		own := rag.DocRef{Collection: collection, Path: path}
+		for _, l := range recs[path] {
+			k := edgeKey{l.From, l.To, rag.Relation(l.Relation)}
+			if !k.rel.Valid() || k.from.Collection == "" || k.from.Path == "" || k.to.Collection == "" || k.to.Path == "" ||
+				k.from == k.to || k.from != own && k.to != own || l.Origin != store.OriginManual && l.Origin != store.OriginIngest {
+				rep.Skipped++
+				continue
 			}
-			for _, ed := range have {
-				if ed.FromID == doc.ID {
-					cur[key{ed.To, ed.Relation}] = true
-				}
+			if isRefused(k.from) || isRefused(k.to) {
+				continue
 			}
-		} else if !isNotFound(err) {
+			if want[k] == nil {
+				order = append(order, k)
+			}
+			want[k] = append(want[k], l)
+		}
+	}
+	// present: the document is live and readable here (on a dry run, also
+	// when the stream creates it); its id is empty when it is not yet here.
+	present := func(ref rag.DocRef) (rag.Document, bool, error) {
+		doc, err := e.st.GetDocument(ctx, p, ref)
+		switch {
+		case err == nil && !doc.Deleted:
+			return doc, true, nil
+		case err != nil && !isNotFound(err):
+			return doc, false, err
+		}
+		return rag.Document{}, !write && ref.Collection == collection && linkable[ref.Path], nil
+	}
+	for _, k := range order {
+		from, ok, err := present(k.from)
+		if err != nil {
 			return err
 		}
-		// change counts one link change into rep and, with write, runs it.
-		change := func(to rag.DocRef, run func() error) error {
-			err := e.readable(ctx, p, to)
-			if !write && isNotFound(err) && to.Collection == collection && linkable[to.Path] {
-				err = nil // the real run creates it before the links apply
+		if !ok || from.ID != "" && !mayWrite(p, from) {
+			continue
+		}
+		if _, err := e.rules.AuthorizeWrite(p, k.from); errors.Is(err, rag.ErrForbidden) {
+			continue
+		} else if err != nil {
+			return err
+		}
+		to, ok, err := present(k.to)
+		if err != nil {
+			return err
+		} else if !ok {
+			continue
+		}
+		changed := from.ID == "" || to.ID == "" // a dry run of documents the stream creates
+		for _, l := range want[k] {
+			if changed && !write {
+				break
 			}
-			if err == nil && write {
-				err = run()
-			}
+			ed := store.Edge{From: k.from, To: k.to, Relation: k.rel, Origin: l.Origin, UpdatedAt: l.UpdatedAt, Deleted: l.Deleted}
+			c, err := e.st.ApplyEdge(ctx, p, ed, !write)
 			switch {
-			case errors.Is(err, rag.ErrForbidden):
-				if !slices.Contains(rep.Forbidden, path) {
-					rep.Forbidden = append(rep.Forbidden, path)
-				}
-			case isNotFound(err):
-				rep.Skipped++
+			case errors.Is(err, rag.ErrForbidden) || isNotFound(err): // changed since the checks above
+				continue
 			case err != nil:
 				return err
-			default:
-				rep.Applied++
 			}
-			return nil
+			changed = changed || c
 		}
-		want := map[key]bool{}
-		for _, l := range recs[path] {
-			k := key{rag.DocRef{Collection: l.Collection, Path: l.Path}, rag.Relation(l.Relation)}
-			if want[k] {
-				continue
-			}
-			want[k] = true
-			if cur[k] {
-				continue
-			}
-			if !k.rel.Valid() || k.to.Collection == "" || k.to.Path == "" || k.to == from ||
-				l.Origin != store.OriginManual && l.Origin != store.OriginIngest {
-				rep.Skipped++
-				continue
-			}
-			if err := change(k.to, func() error {
-				return e.link(ctx, p, rag.Link{From: from, To: k.to, Relation: k.rel, Origin: l.Origin})
-			}); err != nil {
-				return err
-			}
-		}
-		for k := range cur {
-			if want[k] || k.to.Collection != collection || !carried[k.to.Path] {
-				continue
-			}
-			if err := change(k.to, func() error { _, err := e.Unlink(ctx, p, from, k.to, k.rel); return err }); err != nil {
-				return err
-			}
+		if changed {
+			rep.Applied++
 		}
 	}
 	return nil
