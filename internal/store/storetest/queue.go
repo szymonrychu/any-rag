@@ -149,6 +149,30 @@ func RunQueue(t *testing.T, open Opener) {
 		}
 	})
 
+	t.Run("JobCountsGroupsByKindAndStatusAcrossTenants", func(t *testing.T) {
+		f := setup(t, open)
+		enqueue(t, f.s, f.a, "k1", 1, 0)
+		enqueue(t, f.s, f.a, "k2", 1, 0)
+		enqueue(t, f.s, f.b, "k1", 1, 0)
+		if _, ok := claimOne(t, f.s, time.Minute); !ok {
+			t.Fatal("nothing to claim")
+		}
+		cs, err := f.s.JobCounts(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := map[rag.JobStatus]int{}
+		for _, c := range cs {
+			if c.Kind != kind {
+				t.Fatalf("count for kind %q, want only %q", c.Kind, kind)
+			}
+			got[c.Status] += c.N
+		}
+		if len(got) != 2 || got[rag.JobQueued] != 2 || got[rag.JobRunning] != 1 {
+			t.Fatalf("counts = %v, want queued 2 and running 1 over both tenants", got)
+		}
+	})
+
 	t.Run("ListJobsFiltersAndStaysInTenant", func(t *testing.T) {
 		f := setup(t, open)
 		first := enqueue(t, f.s, f.a, "", 1, 0)

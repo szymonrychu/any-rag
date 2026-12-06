@@ -23,7 +23,7 @@ Keep the password out of the file: set `ANY_RAG_DATABASE__URL` to the full URL f
 | Endpoint | Meaning |
 |----------|---------|
 | `GET /healthz` | The process is up. Use it as the liveness probe. |
-| `GET /readyz` | 200 when the database answers a real query (migrations run at startup, before the listener opens) and the process is not shutting down; 503 otherwise. Use it as the readiness probe. |
+| `GET /readyz` | 200 when the store is reachable (the database answers a real query) and the process is not shutting down; 503 otherwise. Migrations run at startup before the listener opens, so a ready process has a migrated schema. Use it as the readiness probe. |
 | `GET /metrics` | Prometheus text format. |
 
 Like `/healthz`, `/metrics` needs no token, so keep it off public ingress paths. `server.metrics.enabled` (default true) turns it off; `server.metrics.listen` (for example `0.0.0.0:9090`) serves it on a separate address instead, and then it is not on the main listener. Labels never carry a tenant, user, collection or document.

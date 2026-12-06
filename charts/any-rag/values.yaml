@@ -64,6 +64,10 @@ persistence:
   storageClass: ""
   accessModes: [ReadWriteOnce]
 
+# Port the server listens on inside the pod; the container port, the --listen
+# flag and the prometheus.io/port annotation all use it.
+containerPort: 8080
+
 service:
   type: ClusterIP
   port: 8080

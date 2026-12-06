@@ -320,3 +320,33 @@ func TestServeExposesMetricsUnlessDisabled(t *testing.T) {
 		})
 	}
 }
+
+// With server.metrics.listen set, /metrics answers on that address only and
+// the main listener 404s it.
+func TestServeMetricsOnSeparateListener(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	maddr := l.Addr().String()
+	_ = l.Close()
+	base, _, _ := startServe(t, serveCfg+"server:\n  metrics: {listen: '"+maddr+"'}\n", "127.0.0.1:0")
+	get := func(url string) int {
+		resp, err := http.Get(url)
+		if err != nil {
+			return -1
+		}
+		_ = resp.Body.Close()
+		return resp.StatusCode
+	}
+	if code := get(base + "/metrics"); code != http.StatusNotFound {
+		t.Fatalf("main listener /metrics = %d, want 404", code)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for get("http://"+maddr+"/metrics") != http.StatusOK {
+		if time.Now().After(deadline) {
+			t.Fatal("/metrics never answered 200 on the metrics listener")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
