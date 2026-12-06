@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -22,6 +23,7 @@ import (
 // Input bounds of the tools.
 const (
 	MaxQuery     = 4096
+	MaxText      = 4000 // bytes of each hit text in a search result
 	MaxName      = 1024 // collection names, paths and ids
 	DefaultLimit = 10
 	// defaultContext is the neighbour count of a search that sets none.
@@ -58,14 +60,36 @@ func Fixed(p rag.Principal) PrincipalFunc {
 // Tool inputs and outputs. The SDK derives the JSON schemas from them.
 type (
 	searchIn struct {
-		Query       string   `json:"query" jsonschema:"the search text"`
+		Query       string   `json:"query,omitempty" jsonschema:"the search text; required unless queries is given"`
+		Queries     []string `json:"queries,omitempty" jsonschema:"extra phrasings of the question (synonyms, sub-questions); all are searched and fused with query; at most 8 non-blank queries in total"`
 		Collections []string `json:"collections,omitempty" jsonschema:"collections to search; all readable when empty"`
 		Limit       int      `json:"limit,omitempty" jsonschema:"maximum number of hits, 1 to 100 (default 10)"`
 		Mode        string   `json:"mode,omitempty" jsonschema:"hybrid (default), vector or lexical"`
 		Context     *int     `json:"context,omitempty" jsonschema:"neighbouring chunks to return on each side of a hit, 0 to 3 (default 1); each keeps its own line range"`
 	}
 	searchOut struct {
-		Hits []rag.SearchHit `json:"hits"`
+		Hits []searchHit `json:"hits"`
+	}
+	// searchHit is a hit without its snippet and internal fields, texts capped
+	// at MaxText bytes; the id feeds get_chunk when Truncated.
+	searchHit struct {
+		ID             string    `json:"id"`
+		Collection     string    `json:"collection"`
+		Path           string    `json:"path"`
+		HeadingPath    string    `json:"heading_path"`
+		StartLine      int       `json:"start_line"`
+		EndLine        int       `json:"end_line"`
+		Score          float64   `json:"score"`
+		Similarity     float64   `json:"similarity"`
+		LexicalMatched bool      `json:"lexical_matched"`
+		Text           string    `json:"text"`
+		Truncated      bool      `json:"truncated,omitempty"`
+		Context        []ctxText `json:"context,omitempty"`
+	}
+	ctxText struct {
+		StartLine int    `json:"start_line"`
+		EndLine   int    `json:"end_line"`
+		Text      string `json:"text"`
 	}
 	docIn struct {
 		Collection string `json:"collection" jsonschema:"collection name"`
@@ -180,21 +204,19 @@ func check(name, v string, maxLen int) error {
 	return nil
 }
 
-// checkQuery is check for a search query, which must also not be blank.
-func checkQuery(v string, maxLen int) error {
-	if strings.TrimSpace(v) == "" {
-		return invalid{"query is required"}
-	}
-	return check("query", v, maxLen)
-}
-
 func checkDoc(in docIn) error {
 	return errors.Join(check("collection", in.Collection, MaxName), check("path", in.Path, MaxName))
 }
 
 func (t tools) search(ctx context.Context, p rag.Principal, in searchIn) (searchOut, error) {
-	if err := checkQuery(in.Query, MaxQuery); err != nil {
-		return searchOut{}, err
+	all := slices.DeleteFunc(append([]string{in.Query}, in.Queries...), func(q string) bool { return strings.TrimSpace(q) == "" })
+	if len(all) == 0 {
+		return searchOut{}, invalid{"query is required"}
+	}
+	for _, q := range all {
+		if err := check("query", q, MaxQuery); err != nil {
+			return searchOut{}, err
+		}
 	}
 	for _, c := range in.Collections {
 		if err := check("collections", c, MaxName); err != nil {
@@ -218,8 +240,29 @@ func (t tools) search(ctx context.Context, p rag.Principal, in searchIn) (search
 	if in.Context != nil {
 		context = *in.Context
 	}
-	hits, err := t.svc.Search(ctx, p, rag.SearchRequest{Query: in.Query, Collections: in.Collections, Limit: in.Limit, Mode: mode, Context: context})
-	return searchOut{Hits: nonNil(hits)}, err
+	hits, err := t.svc.Search(ctx, p, rag.SearchRequest{Query: in.Query, Queries: in.Queries, Collections: in.Collections, Limit: in.Limit, Mode: mode, Context: context})
+	out := searchOut{Hits: []searchHit{}}
+	for _, h := range hits {
+		o := searchHit{ID: string(h.Chunk.ID), Collection: h.Collection, Path: h.Path, HeadingPath: h.Chunk.HeadingPath, StartLine: h.Chunk.StartLine, EndLine: h.Chunk.EndLine,
+			Score: h.Score, Similarity: h.Similarity, LexicalMatched: h.LexicalMatched, Text: capText(h.Chunk.Text), Truncated: len(h.Chunk.Text) > MaxText}
+		for _, c := range h.Context {
+			o.Context = append(o.Context, ctxText{c.StartLine, c.EndLine, capText(c.Text)})
+		}
+		out.Hits = append(out.Hits, o)
+	}
+	return out, err
+}
+
+// capText cuts s to MaxText bytes on a UTF-8 boundary.
+func capText(s string) string {
+	if len(s) <= MaxText {
+		return s
+	}
+	n := MaxText
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
 }
 
 func (t tools) getDocument(ctx context.Context, p rag.Principal, in docIn) (rag.Document, error) {

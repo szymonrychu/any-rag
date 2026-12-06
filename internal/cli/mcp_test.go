@@ -52,10 +52,9 @@ func mcpCall(t *testing.T, s *mcp.ClientSession, name string, args map[string]an
 
 type mcpHits struct {
 	Hits []struct {
-		Path  string `json:"path"`
-		Chunk struct {
-			ID string `json:"id"`
-		} `json:"chunk"`
+		ID   string `json:"id"`
+		Path string `json:"path"`
+		Text string `json:"text"`
 	} `json:"hits"`
 }
 
@@ -90,8 +89,11 @@ func mcpScenario(t *testing.T, s *mcp.ClientSession, col string) {
 	if e := mcpCall(t, s, "get_document", map[string]any{"collection": col, "path": "zoo/giraffe.md"}, &doc); e != "" || doc.Status != "ready" {
 		t.Fatalf("get_document = %+v %q", doc, e)
 	}
+	if !strings.Contains(hits.Hits[0].Text, "acacia") {
+		t.Fatalf("hit text = %q", hits.Hits[0].Text)
+	}
 	var chunk struct{ Text string }
-	if e := mcpCall(t, s, "get_chunk", map[string]any{"id": hits.Hits[0].Chunk.ID}, &chunk); e != "" || !strings.Contains(chunk.Text, "acacia") {
+	if e := mcpCall(t, s, "get_chunk", map[string]any{"id": hits.Hits[0].ID}, &chunk); e != "" || !strings.Contains(chunk.Text, "acacia") {
 		t.Fatalf("get_chunk = %+v %q", chunk, e)
 	}
 	var job struct{ Status string }

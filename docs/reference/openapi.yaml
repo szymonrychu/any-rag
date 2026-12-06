@@ -90,9 +90,9 @@ components:
       properties: {name: {type: string}, embedder: {type: string}, fts_language: {type: string}}
     SearchRequest:
       type: object
-      required: [query]
       properties:
-        query: {type: string}
+        query: {type: string, description: "The search text; required unless queries is given"}
+        queries: {type: array, items: {type: string}, maxItems: 8, description: "Extra phrasings of the question; every query is searched and all ranked lists fuse in one pass; at most 8 non-blank queries in total with query"}
         collections: {type: array, items: {type: string}}
         limit: {type: integer}
         mode: {enum: [hybrid, vector, lexical]}
@@ -152,9 +152,9 @@ components:
         lang: {type: string}
     SearchHit:
       type: object
-      required: [chunk, collection, path, score, snippet]
+      required: [chunk, collection, path, score, snippet, similarity, lexical_matched]
       additionalProperties: false
-      properties: {chunk: {$ref: "#/components/schemas/Chunk"}, collection: {type: string}, path: {type: string}, score: {type: number}, snippet: {type: string}, context: {type: array, items: {$ref: "#/components/schemas/ContextChunk"}}}
+      properties: {chunk: {$ref: "#/components/schemas/Chunk"}, collection: {type: string}, path: {type: string}, score: {type: number}, snippet: {type: string}, similarity: {type: number, description: "Best cosine similarity of the hit, 0 when no vector list held it"}, lexical_matched: {type: boolean}, context: {type: array, items: {$ref: "#/components/schemas/ContextChunk"}}}
     ContextChunk:
       type: object
       required: [ordinal, start_line, end_line, text]
