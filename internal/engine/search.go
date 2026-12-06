@@ -101,6 +101,7 @@ func (e *Engine) Search(ctx context.Context, p rag.Principal, req rag.SearchRequ
 		}
 	}
 	var lists [][]rag.ChunkID
+	graphSet := map[rag.ChunkID]bool{}
 	if methods[rag.SearchVector] {
 		lists = append(lists, vecLists...)
 	}
@@ -116,6 +117,9 @@ func (e *Engine) Search(ctx context.Context, p rag.Principal, req rag.SearchRequ
 		if err != nil {
 			return nil, err
 		}
+		for _, id := range g {
+			graphSet[id] = true
+		}
 		lists = append(lists, g)
 	}
 	snippetReq := req
@@ -129,6 +133,7 @@ func (e *Engine) Search(ctx context.Context, p rag.Principal, req rag.SearchRequ
 			out[i].Similarity = sim[out[i].Chunk.ID]
 		}
 		out[i].LexicalMatched = methods[rag.SearchLexical] && lexical[out[i].Chunk.ID]
+		out[i].GraphMatched = graphSet[out[i].Chunk.ID]
 	}
 	if err := e.attachLinks(ctx, p, out, names); err != nil {
 		return nil, err

@@ -8,7 +8,7 @@
 
 ### Added
 
-- Web UI: `/graph` map of the most linked documents (cytoscape.js 3.35.0 vendored under `internal/web/static`, drawn by `graph.js`, CSP unchanged), `/graph?q=...` subgraph of a search, a `via` line on each result (vector, lexical, or graph with relation and seed) and a show-as-graph link. A search with no method ticked searches all three and shows them ticked.
+- Web UI: `/graph` map of the most linked documents (cytoscape.js 3.35.0 vendored under `internal/web/static`, drawn by `graph.js`, CSP unchanged), `/graph?q=...` subgraph of a search, a `via` line on each result (vector, lexical, or graph with relation and seed; search hits carry `graph_matched` next to `similarity` and `lexical_matched`, so the label is never inferred) and a show-as-graph link. A search with no method ticked searches all three and shows them ticked.
 - rag.Service gains Link, Unlink, Links and Graph (engine and remote client); ingest files may carry links to existing documents, created with origin ingest.
 - Store: an `edges` table (migrations sqlite 00009, postgres 00008) and `store.Graph` (`Link`, `Unlink`, `Edges`, `GraphMap`) for typed document links in the fixed relation set `rag.Relation`; edges follow read access of both endpoints, are included in backups, and a link change appends a changes row for the source document.
 - Surfaces for links: HTTP `POST/DELETE /api/v1/links`, `GET /api/v1/collections/{c}/links/{path}`, `GET /api/v1/graph`, upload fields `link` and `relation`; MCP tools `link`, `unlink`, `links`, `graph` and `links` on `ingest`; CLI `link`, `unlink`, `links`, `graph` and `ingest --link --relation`.

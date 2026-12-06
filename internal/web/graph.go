@@ -29,9 +29,10 @@ func (v via) String() string {
 	return s
 }
 
-// viaOf derives the methods of hit i from its similarity, lexical flag and
-// links: vector, lexical, then graph when it links to another hit that was
-// itself found by vector or lexical search.
+// viaOf derives the methods of hit i from the engine flags: vector when it
+// has a similarity, lexical, graph. The graph relation and seed are the stored
+// link to another hit that was itself found by vector or lexical search, when
+// the result list holds one.
 func viaOf(hits []rag.SearchHit, i int) via {
 	h := hits[i]
 	var v via
@@ -41,6 +42,10 @@ func viaOf(hits []rag.SearchHit, i int) via {
 	if h.LexicalMatched {
 		v.Methods = append(v.Methods, "lexical")
 	}
+	if !h.GraphMatched {
+		return v
+	}
+	v.Methods = append(v.Methods, "graph")
 	self := h.Collection + "/" + h.Path
 	for _, l := range h.Links {
 		for _, other := range []rag.DocRef{l.From, l.To} {
@@ -50,7 +55,6 @@ func viaOf(hits []rag.SearchHit, i int) via {
 			}
 			for j, o := range hits {
 				if j != i && o.Collection+"/"+o.Path == id && (o.Similarity > 0 || o.LexicalMatched) {
-					v.Methods = append(v.Methods, "graph")
 					v.Relation, v.Seed = l.Relation, id
 					return v
 				}

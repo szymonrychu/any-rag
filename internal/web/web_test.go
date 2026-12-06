@@ -288,7 +288,7 @@ func (*graphService) Search(context.Context, rag.Principal, rag.SearchRequest) (
 	link := rag.Link{From: seed, To: nb, Relation: rag.RelationSeeAlso}
 	return []rag.SearchHit{
 		{Collection: "docs", Path: "seed.md", Score: 0.9, Similarity: 0.8, LexicalMatched: true, Snippet: "seed text", Chunk: rag.Chunk{ID: "c1"}, Links: []rag.Link{link}},
-		{Collection: "docs", Path: "near.md", Score: 0.4, Snippet: "neighbour text", Chunk: rag.Chunk{ID: "c2"}, Links: []rag.Link{link}},
+		{Collection: "docs", Path: "near.md", Score: 0.4, GraphMatched: true, Snippet: "neighbour text", Chunk: rag.Chunk{ID: "c2"}, Links: []rag.Link{link}},
 	}, nil
 }
 
@@ -332,8 +332,8 @@ func (*bothService) Search(context.Context, rag.Principal, rag.SearchRequest) ([
 	a, b := rag.DocRef{Collection: "c", Path: "a"}, rag.DocRef{Collection: "c", Path: "b"}
 	l := rag.Link{From: a, To: b, Relation: rag.RelationSeeAlso}
 	return []rag.SearchHit{
-		{Collection: "c", Path: "a", LexicalMatched: true, Snippet: "x", Chunk: rag.Chunk{ID: "c1"}, Links: []rag.Link{l}},
-		{Collection: "c", Path: "b", Similarity: 0.5, Snippet: "y", Chunk: rag.Chunk{ID: "c2"}, Links: []rag.Link{l}},
+		{Collection: "c", Path: "a", LexicalMatched: true, GraphMatched: true, Snippet: "x", Chunk: rag.Chunk{ID: "c1"}, Links: []rag.Link{l}},
+		{Collection: "c", Path: "b", Similarity: 0.5, GraphMatched: true, Snippet: "y", Chunk: rag.Chunk{ID: "c2"}, Links: []rag.Link{l}},
 	}, nil
 }
 
@@ -453,5 +453,24 @@ func TestUnauthenticatedUploadIsRejected(t *testing.T) {
 	base, c := start(t, svc, deny, 0)
 	if resp := upload(t, c, base, "any", "# x\n"); resp.StatusCode != http.StatusUnauthorized || len(svc.ingested) != 0 {
 		t.Fatalf("unauthenticated upload = %d, ingested %d, want 401 and none", resp.StatusCode, len(svc.ingested))
+	}
+}
+
+type unrequestedGraphService struct{ fakeService }
+
+func (*unrequestedGraphService) Search(context.Context, rag.Principal, rag.SearchRequest) ([]rag.SearchHit, error) {
+	a, b := rag.DocRef{Collection: "c", Path: "a"}, rag.DocRef{Collection: "c", Path: "b"}
+	l := rag.Link{From: a, To: b, Relation: rag.RelationSeeAlso}
+	return []rag.SearchHit{
+		{Collection: "c", Path: "a", Similarity: 0.9, Snippet: "x", Chunk: rag.Chunk{ID: "c1"}, Links: []rag.Link{l}},
+		{Collection: "c", Path: "b", Similarity: 0.5, Snippet: "y", Chunk: rag.Chunk{ID: "c2"}, Links: []rag.Link{l}},
+	}, nil
+}
+
+func TestViaHasNoGraphLabelWhenGraphWasNotRequested(t *testing.T) {
+	base, c := start(t, &unrequestedGraphService{}, local(), 0)
+	_, body := get(t, c, base+"/search?q=alpha")
+	if !strings.Contains(body, "via vector") || strings.Contains(body, "graph") && strings.Contains(body, "see_also from") {
+		t.Errorf("linked vector hits labelled graph: %s", body)
 	}
 }

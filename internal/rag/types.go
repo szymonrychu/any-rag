@@ -276,6 +276,8 @@ type SearchHit struct {
 	Similarity float64 `json:"similarity"`
 	// LexicalMatched tells that the full-text list held the hit.
 	LexicalMatched bool `json:"lexical_matched"`
+	// GraphMatched tells that the graph list (linked neighbours of the top hits) held the hit.
+	GraphMatched bool `json:"graph_matched"`
 	// Context holds the neighbouring chunks of the same document in ordinal
 	// order (before and after the hit), each with its own line range.
 	Context []ContextChunk `json:"context,omitempty"`
