@@ -6,7 +6,7 @@ With compose (SQLite on a volume by default; the config is [`deploy/any-rag.yaml
 
 ```sh
 docker compose up -d
-curl -s http://127.0.0.1:8080/readyz
+curl -sf --retry 30 --retry-delay 1 --retry-connrefused --retry-all-errors http://127.0.0.1:8080/readyz
 ```
 
 With the profile `postgres` the stack also runs a pgvector Postgres and any-rag uses it:
@@ -26,7 +26,7 @@ docker run -d --rm --name any-rag -p 127.0.0.1:8080:8080 \
   -v "$PWD/examples/mcp-http/any-rag.yaml:/etc/any-rag.yaml:ro" \
   ghcr.io/szymonrychu/any-rag:latest \
   serve --config /etc/any-rag.yaml --listen 0.0.0.0:8080 --insecure
-curl -sf --retry 30 --retry-delay 1 --retry-connrefused http://127.0.0.1:8080/readyz
+curl -sf --retry 30 --retry-delay 1 --retry-connrefused --retry-all-errors http://127.0.0.1:8080/readyz
 ```
 
 `docker stop any-rag` stops it.
