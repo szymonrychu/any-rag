@@ -247,14 +247,31 @@ func TestImportKeepsReadErrorsAndCancellationOutOfErrInvalid(t *testing.T) {
 	}
 }
 
-func TestCancelledExportLeavesNoSpoolFiles(t *testing.T) {
+// cancelOnSpool reports itself cancelled (Err only; Done never fires, so
+// database/sql keeps running) once the spool dir holds a file: the export is
+// then cancelled mid-way, after its first rows are written.
+type cancelOnSpool struct {
+	context.Context
+	dir string
+}
+
+func (c cancelOnSpool) Err() error {
+	if ents, _ := os.ReadDir(c.dir); len(ents) > 0 {
+		return context.Canceled
+	}
+	return nil
+}
+
+func TestExportCancelledMidwayLeavesNoSpoolFiles(t *testing.T) {
 	dir := t.TempDir()
 	var n atomic.Int64
 	e := openWith(t, stubConfig(databases(t)["sqlite"](t), "a"), &n, engine.WithSpoolDir(dir))
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
+	if _, err := e.Ingest(context.Background(), e.LocalPrincipal(), rag.IngestRequest{Collection: "docs", Files: corpus, Wait: true}); err != nil {
+		t.Fatal(err)
+	}
+	ctx := cancelOnSpool{Context: context.Background(), dir: dir}
 	if _, err := e.AdminExport(ctx, admin(e), io.Discard); !errors.Is(err, context.Canceled) {
-		t.Errorf("cancelled export = %v, want context.Canceled", err)
+		t.Errorf("export cancelled mid-way = %v, want context.Canceled", err)
 	}
 	if left, _ := os.ReadDir(dir); len(left) != 0 {
 		t.Errorf("spool files left behind: %v", left)

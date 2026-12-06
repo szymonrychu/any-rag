@@ -183,9 +183,6 @@ func SpaceDims(ctx context.Context, tx *sql.Tx) (map[rag.SpaceID]int, error) {
 // ExportTables streams every row of BackupTables through emit.
 func ExportTables(ctx context.Context, tx *sql.Tx, d BackupDialect, emit func(string, map[string]any) error) error {
 	for _, t := range BackupTables {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
 		exprs := make([]string, len(t.Columns))
 		for i, c := range t.Columns {
 			exprs[i] = d.Select(quote(c.Name), c.Kind)
@@ -210,9 +207,6 @@ func exportRows(ctx context.Context, rows *sql.Rows, t BackupTable, emit func(st
 		ptrs[i] = &vals[i]
 	}
 	for rows.Next() {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
 		if err := rows.Scan(ptrs...); err != nil {
 			return err
 		}
@@ -325,9 +319,6 @@ func ImportRows(ctx context.Context, tx *sql.Tx, d BackupDialect, next func() (s
 		}
 	}()
 	for {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
 		name, row, err := next()
 		if errors.Is(err, io.EOF) {
 			return nil

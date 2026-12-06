@@ -5,6 +5,8 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -249,5 +251,38 @@ func TestWriterStopsAndRemovesSpoolsWhenContextIsCancelled(t *testing.T) {
 	}
 	if left, _ := os.ReadDir(dir); len(left) != 0 {
 		t.Errorf("spool files left behind: %v", left)
+	}
+}
+
+// cancelAfter cancels once more than n bytes were written.
+type cancelAfter struct {
+	n      int
+	cancel context.CancelFunc
+	got    int
+}
+
+func (c *cancelAfter) Write(p []byte) (int, error) {
+	c.got += len(p)
+	if c.got > c.n {
+		c.cancel()
+	}
+	return len(p), nil
+}
+
+func TestCloseStopsACopyInProgressWhenContextIsCancelled(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	out := &cancelAfter{n: 1024, cancel: cancel}
+	w := backup.NewWriter(out, []string{"a"}, backup.WithSpoolDir(t.TempDir()), backup.WithContext(ctx))
+	blob := make([]byte, 1<<20)
+	if _, err := rand.Read(blob); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Row("a", backup.Row{"id": 1, "blob": hex.EncodeToString(blob)}); err != nil {
+		t.Fatal(err)
+	}
+	// One table, so the per-table check is passed before the copy starts:
+	// only the reader wrapped around the spool can stop it.
+	if err := w.Close(backup.Manifest{}); !errors.Is(err, context.Canceled) {
+		t.Errorf("Close with a context cancelled mid-copy = %v, want context.Canceled", err)
 	}
 }

@@ -58,10 +58,7 @@ func adminRun(cmd *cobra.Command, spoolDir string, f func(ctx context.Context, s
 	// files; stop then restores the default handling, so a second one kills us.
 	ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	go func() {
-		<-ctx.Done()
-		stop()
-	}()
+	stopOnDone(ctx, stop)
 	opts := []engine.Option{engine.WithoutReconcile()}
 	if deps, _ := cmd.Context().Value(depsKey{}).(*rootDeps); deps != nil {
 		opts = append(opts, deps.engineOpts...)
@@ -94,6 +91,14 @@ func adminRun(cmd *cobra.Command, spoolDir string, f func(ctx context.Context, s
 		_, err := fmt.Fprintf(w, "%d tables, %d rows (%s, schema %d, instance %s)\n", len(rep.Rows), total, rep.Dialect, rep.SchemaVersion, rep.InstanceID)
 		return err
 	})
+}
+
+// stopOnDone calls stop once ctx is done, restoring the default signal handling.
+func stopOnDone(ctx context.Context, stop func()) {
+	go func() {
+		<-ctx.Done()
+		stop()
+	}()
 }
 
 func errNotAdmin(err error) error {
