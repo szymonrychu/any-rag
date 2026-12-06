@@ -100,7 +100,9 @@ func (e *Engine) Search(ctx context.Context, p rag.Principal, req rag.SearchRequ
 			lists = append(lists, chunkIDs(hits, func(h store.LexicalHit) rag.ChunkID { return h.ChunkID }))
 		}
 	}
-	out, err := e.hits(ctx, p, req, limit, search.Fuse(0, lists...))
+	snippetReq := req
+	snippetReq.Query = queries[0]
+	out, err := e.hits(ctx, p, snippetReq, limit, search.Fuse(0, lists...))
 	if err != nil {
 		return nil, err
 	}
