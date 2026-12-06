@@ -19,7 +19,7 @@ const (
 	maxSearchQueries   = 8
 	minSearchPool      = 50 // each ranked list holds max(minSearchPool, 4*limit) candidates
 	maxSearchContext   = 3  // clamp of SearchRequest.Context
-	defaultPerDocument = 3  // when SearchRequest.MaxPerDocument is 0
+	defaultPerDocument = 10 // when SearchRequest.MaxPerDocument is 0
 )
 
 // Search ranks readable chunks (plan 2.8): a vector list per embedding space
@@ -100,7 +100,9 @@ func (e *Engine) Search(ctx context.Context, p rag.Principal, req rag.SearchRequ
 			lists = append(lists, chunkIDs(hits, func(h store.LexicalHit) rag.ChunkID { return h.ChunkID }))
 		}
 	}
-	out, err := e.hits(ctx, p, req, limit, search.Fuse(0, lists...))
+	snippetReq := req
+	snippetReq.Query = queries[0]
+	out, err := e.hits(ctx, p, snippetReq, limit, search.Fuse(0, lists...))
 	if err != nil {
 		return nil, err
 	}

@@ -1,0 +1,1948 @@
+{
+  "modes": {
+    "hybrid": [
+      {
+        "id": "q01",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 1,
+        "latency_ms": 376.49
+      },
+      {
+        "id": "q02",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 1,
+        "latency_ms": 91.412
+      },
+      {
+        "id": "q03",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 1,
+        "latency_ms": 90.301
+      },
+      {
+        "id": "q04",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 0.25,
+        "latency_ms": 88.659
+      },
+      {
+        "id": "q05",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 0,
+        "recall10": 0,
+        "recall20": 0,
+        "mrr10": 0,
+        "latency_ms": 93.573
+      },
+      {
+        "id": "q06",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 1,
+        "latency_ms": 99.364
+      },
+      {
+        "id": "q07",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 1,
+        "latency_ms": 94.234
+      },
+      {
+        "id": "q08",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 0.5,
+        "latency_ms": 89.382
+      },
+      {
+        "id": "q09",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 1,
+        "latency_ms": 88.401
+      },
+      {
+        "id": "q10",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 1,
+        "latency_ms": 97.688
+      },
+      {
+        "id": "q11",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 1,
+        "latency_ms": 94.985
+      },
+      {
+        "id": "q12",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 0.5,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 1,
+        "latency_ms": 89.873
+      },
+      {
+        "id": "q13",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 0.5,
+        "latency_ms": 92.301
+      },
+      {
+        "id": "q14",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 1,
+        "latency_ms": 102.532
+      },
+      {
+        "id": "q15",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 1,
+        "latency_ms": 93.118
+      },
+      {
+        "id": "q16",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 0.5,
+        "latency_ms": 93.611
+      },
+      {
+        "id": "q17",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 0,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 0.16666666666666666,
+        "latency_ms": 91.911
+      },
+      {
+        "id": "q18",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 0.5,
+        "recall10": 0.5,
+        "recall20": 1,
+        "mrr10": 0.5,
+        "latency_ms": 91.728
+      },
+      {
+        "id": "q19",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 0,
+        "recall10": 0,
+        "recall20": 0,
+        "mrr10": 0,
+        "latency_ms": 89.094
+      },
+      {
+        "id": "q20",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 0.5,
+        "latency_ms": 90.111
+      },
+      {
+        "id": "q21",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 1,
+        "latency_ms": 87.225
+      },
+      {
+        "id": "q22",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 0.5,
+        "latency_ms": 91.465
+      },
+      {
+        "id": "q23",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 0.2,
+        "latency_ms": 87.051
+      },
+      {
+        "id": "q24",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 1,
+        "latency_ms": 95.077
+      },
+      {
+        "id": "q25",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 1,
+        "latency_ms": 92.25
+      },
+      {
+        "id": "q26",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 1,
+        "latency_ms": 98.952
+      },
+      {
+        "id": "q27",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 0.5,
+        "latency_ms": 90.807
+      },
+      {
+        "id": "q28",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 1,
+        "latency_ms": 91.401
+      },
+      {
+        "id": "q29",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 0.25,
+        "latency_ms": 84.04
+      },
+      {
+        "id": "q30",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 0,
+        "recall10": 0,
+        "recall20": 0,
+        "mrr10": 0,
+        "latency_ms": 91.496
+      },
+      {
+        "id": "q31",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 1,
+        "latency_ms": 85.018
+      },
+      {
+        "id": "q32",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 1,
+        "latency_ms": 94.391
+      },
+      {
+        "id": "q33",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 1,
+        "latency_ms": 84.237
+      },
+      {
+        "id": "q34",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 0.5,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 0.25,
+        "latency_ms": 88.866
+      },
+      {
+        "id": "q35",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 1,
+        "latency_ms": 91.2
+      },
+      {
+        "id": "q36",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 0.25,
+        "latency_ms": 90.344
+      },
+      {
+        "id": "q37",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 0,
+        "recall10": 0,
+        "recall20": 1,
+        "mrr10": 0,
+        "latency_ms": 87.276
+      },
+      {
+        "id": "q38",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 0.2,
+        "latency_ms": 96.843
+      },
+      {
+        "id": "q39",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 0,
+        "recall10": 0,
+        "recall20": 0,
+        "mrr10": 0,
+        "latency_ms": 99.624
+      },
+      {
+        "id": "q40",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 0.2,
+        "latency_ms": 89.86
+      },
+      {
+        "id": "q41",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 0,
+        "recall10": 0,
+        "recall20": 1,
+        "mrr10": 0,
+        "latency_ms": 92.025
+      },
+      {
+        "id": "q42",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 0.2,
+        "latency_ms": 96.567
+      },
+      {
+        "id": "q43",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 0,
+        "recall10": 0,
+        "recall20": 0,
+        "mrr10": 0,
+        "latency_ms": 86.684
+      },
+      {
+        "id": "q44",
+        "type": "keyword",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 1,
+        "latency_ms": 80.038
+      },
+      {
+        "id": "q45",
+        "type": "keyword",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 1,
+        "latency_ms": 93.415
+      },
+      {
+        "id": "q46",
+        "type": "keyword",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 0.3333333333333333,
+        "latency_ms": 80.879
+      },
+      {
+        "id": "q47",
+        "type": "keyword",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 1,
+        "latency_ms": 72.618
+      },
+      {
+        "id": "q48",
+        "type": "keyword",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 1,
+        "latency_ms": 86.593
+      },
+      {
+        "id": "q49",
+        "type": "keyword",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 1,
+        "latency_ms": 86.602
+      },
+      {
+        "id": "q50",
+        "type": "keyword",
+        "returned": 20,
+        "recall5": 0,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 0.14285714285714285,
+        "latency_ms": 78.722
+      },
+      {
+        "id": "q51",
+        "type": "keyword",
+        "returned": 20,
+        "recall5": 0,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 0.125,
+        "latency_ms": 78.813
+      },
+      {
+        "id": "q52",
+        "type": "keyword",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 1,
+        "latency_ms": 88.786
+      },
+      {
+        "id": "q53",
+        "type": "keyword",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 0.5,
+        "latency_ms": 73.084
+      },
+      {
+        "id": "q54",
+        "type": "multi",
+        "returned": 20,
+        "recall5": 0.5,
+        "recall10": 0.5,
+        "recall20": 0.5,
+        "mrr10": 0.5,
+        "latency_ms": 94.452
+      },
+      {
+        "id": "q55",
+        "type": "multi",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 1,
+        "latency_ms": 107.707
+      },
+      {
+        "id": "q56",
+        "type": "multi",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 0.25,
+        "latency_ms": 96.761
+      },
+      {
+        "id": "q57",
+        "type": "multi",
+        "returned": 20,
+        "recall5": 0.5,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 0.25,
+        "latency_ms": 104.108
+      },
+      {
+        "id": "q58",
+        "type": "multi",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 1,
+        "latency_ms": 95.022
+      },
+      {
+        "id": "q59",
+        "type": "nl",
+        "no_answer": true,
+        "returned": 20,
+        "recall5": 0,
+        "recall10": 0,
+        "recall20": 0,
+        "mrr10": 0,
+        "latency_ms": 103.479
+      },
+      {
+        "id": "q60",
+        "type": "nl",
+        "no_answer": true,
+        "returned": 20,
+        "recall5": 0,
+        "recall10": 0,
+        "recall20": 0,
+        "mrr10": 0,
+        "latency_ms": 81.843
+      },
+      {
+        "id": "q61",
+        "type": "nl",
+        "no_answer": true,
+        "returned": 20,
+        "recall5": 0,
+        "recall10": 0,
+        "recall20": 0,
+        "mrr10": 0,
+        "latency_ms": 94.875
+      },
+      {
+        "id": "q62",
+        "type": "nl",
+        "no_answer": true,
+        "returned": 20,
+        "recall5": 0,
+        "recall10": 0,
+        "recall20": 0,
+        "mrr10": 0,
+        "latency_ms": 89.504
+      },
+      {
+        "id": "q63",
+        "type": "keyword",
+        "no_answer": true,
+        "returned": 20,
+        "recall5": 0,
+        "recall10": 0,
+        "recall20": 0,
+        "mrr10": 0,
+        "latency_ms": 80.317
+      },
+      {
+        "id": "q64",
+        "type": "nl",
+        "no_answer": true,
+        "returned": 20,
+        "recall5": 0,
+        "recall10": 0,
+        "recall20": 0,
+        "mrr10": 0,
+        "latency_ms": 82.728
+      }
+    ],
+    "lexical": [
+      {
+        "id": "q01",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 0,
+        "recall10": 0,
+        "recall20": 1,
+        "mrr10": 0,
+        "latency_ms": 7.103
+      },
+      {
+        "id": "q02",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 1,
+        "latency_ms": 4.351
+      },
+      {
+        "id": "q03",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 0.5,
+        "latency_ms": 5.033
+      },
+      {
+        "id": "q04",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 1,
+        "latency_ms": 4.065
+      },
+      {
+        "id": "q05",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 0,
+        "recall10": 0,
+        "recall20": 0,
+        "mrr10": 0,
+        "latency_ms": 5.914
+      },
+      {
+        "id": "q06",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 0,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 0.16666666666666666,
+        "latency_ms": 5.347
+      },
+      {
+        "id": "q07",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 1,
+        "latency_ms": 8.131
+      },
+      {
+        "id": "q08",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 0.5,
+        "latency_ms": 8.749
+      },
+      {
+        "id": "q09",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 0.5,
+        "latency_ms": 5.073
+      },
+      {
+        "id": "q10",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 0.25,
+        "latency_ms": 6.074
+      },
+      {
+        "id": "q11",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 0,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 0.16666666666666666,
+        "latency_ms": 6.222
+      },
+      {
+        "id": "q12",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 1,
+        "latency_ms": 4.338
+      },
+      {
+        "id": "q13",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 1,
+        "latency_ms": 5.688
+      },
+      {
+        "id": "q14",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 0.5,
+        "latency_ms": 6.47
+      },
+      {
+        "id": "q15",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 1,
+        "latency_ms": 7.67
+      },
+      {
+        "id": "q16",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 0.25,
+        "latency_ms": 7.154
+      },
+      {
+        "id": "q17",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 0,
+        "recall10": 0,
+        "recall20": 1,
+        "mrr10": 0,
+        "latency_ms": 5.908
+      },
+      {
+        "id": "q18",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 0,
+        "recall10": 0,
+        "recall20": 0,
+        "mrr10": 0,
+        "latency_ms": 5.608
+      },
+      {
+        "id": "q19",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 0,
+        "recall10": 0,
+        "recall20": 0,
+        "mrr10": 0,
+        "latency_ms": 5.514
+      },
+      {
+        "id": "q20",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 0.3333333333333333,
+        "latency_ms": 6.898
+      },
+      {
+        "id": "q21",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 1,
+        "latency_ms": 5.292
+      },
+      {
+        "id": "q22",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 0,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 0.16666666666666666,
+        "latency_ms": 8.099
+      },
+      {
+        "id": "q23",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 0,
+        "recall10": 0,
+        "recall20": 0,
+        "mrr10": 0,
+        "latency_ms": 4.74
+      },
+      {
+        "id": "q24",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 1,
+        "latency_ms": 6.713
+      },
+      {
+        "id": "q25",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 1,
+        "latency_ms": 5.222
+      },
+      {
+        "id": "q26",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 1,
+        "latency_ms": 5.006
+      },
+      {
+        "id": "q27",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 1,
+        "latency_ms": 7.568
+      },
+      {
+        "id": "q28",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 1,
+        "latency_ms": 3.548
+      },
+      {
+        "id": "q29",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 0,
+        "recall10": 0,
+        "recall20": 1,
+        "mrr10": 0,
+        "latency_ms": 4.072
+      },
+      {
+        "id": "q30",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 0,
+        "recall10": 0,
+        "recall20": 0,
+        "mrr10": 0,
+        "latency_ms": 4.356
+      },
+      {
+        "id": "q31",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 1,
+        "latency_ms": 4.315
+      },
+      {
+        "id": "q32",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 1,
+        "latency_ms": 6.086
+      },
+      {
+        "id": "q33",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 1,
+        "latency_ms": 6.176
+      },
+      {
+        "id": "q34",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 0,
+        "recall10": 0.5,
+        "recall20": 0.5,
+        "mrr10": 0.1111111111111111,
+        "latency_ms": 6.28
+      },
+      {
+        "id": "q35",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 1,
+        "latency_ms": 7.153
+      },
+      {
+        "id": "q36",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 0,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 0.14285714285714285,
+        "latency_ms": 7.238
+      },
+      {
+        "id": "q37",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 0,
+        "recall10": 0,
+        "recall20": 0,
+        "mrr10": 0,
+        "latency_ms": 4.255
+      },
+      {
+        "id": "q38",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 1,
+        "latency_ms": 7.006
+      },
+      {
+        "id": "q39",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 0,
+        "recall10": 0,
+        "recall20": 0,
+        "mrr10": 0,
+        "latency_ms": 5.87
+      },
+      {
+        "id": "q40",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 0,
+        "recall10": 0,
+        "recall20": 1,
+        "mrr10": 0,
+        "latency_ms": 4.83
+      },
+      {
+        "id": "q41",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 0,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 0.1111111111111111,
+        "latency_ms": 4.591
+      },
+      {
+        "id": "q42",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 0,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 0.16666666666666666,
+        "latency_ms": 6.227
+      },
+      {
+        "id": "q43",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 0,
+        "recall10": 0,
+        "recall20": 0,
+        "mrr10": 0,
+        "latency_ms": 4.046
+      },
+      {
+        "id": "q44",
+        "type": "keyword",
+        "returned": 4,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 1,
+        "latency_ms": 1.762
+      },
+      {
+        "id": "q45",
+        "type": "keyword",
+        "returned": 6,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 1,
+        "latency_ms": 1.295
+      },
+      {
+        "id": "q46",
+        "type": "keyword",
+        "returned": 12,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 1,
+        "latency_ms": 1.577
+      },
+      {
+        "id": "q47",
+        "type": "keyword",
+        "returned": 9,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 1,
+        "latency_ms": 2.29
+      },
+      {
+        "id": "q48",
+        "type": "keyword",
+        "returned": 2,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 1,
+        "latency_ms": 1.95
+      },
+      {
+        "id": "q49",
+        "type": "keyword",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 1,
+        "latency_ms": 3.083
+      },
+      {
+        "id": "q50",
+        "type": "keyword",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 0.25,
+        "latency_ms": 2.032
+      },
+      {
+        "id": "q51",
+        "type": "keyword",
+        "returned": 15,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 1,
+        "latency_ms": 3.781
+      },
+      {
+        "id": "q52",
+        "type": "keyword",
+        "returned": 6,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 1,
+        "latency_ms": 2.867
+      },
+      {
+        "id": "q53",
+        "type": "keyword",
+        "returned": 2,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 0.5,
+        "latency_ms": 1.72
+      },
+      {
+        "id": "q54",
+        "type": "multi",
+        "returned": 20,
+        "recall5": 0,
+        "recall10": 0,
+        "recall20": 0.5,
+        "mrr10": 0,
+        "latency_ms": 6.515
+      },
+      {
+        "id": "q55",
+        "type": "multi",
+        "returned": 20,
+        "recall5": 0,
+        "recall10": 0,
+        "recall20": 0.5,
+        "mrr10": 0,
+        "latency_ms": 6.172
+      },
+      {
+        "id": "q56",
+        "type": "multi",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 0.3333333333333333,
+        "latency_ms": 5.398
+      },
+      {
+        "id": "q57",
+        "type": "multi",
+        "returned": 20,
+        "recall5": 0.5,
+        "recall10": 0.5,
+        "recall20": 0.5,
+        "mrr10": 1,
+        "latency_ms": 5.895
+      },
+      {
+        "id": "q58",
+        "type": "multi",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 1,
+        "latency_ms": 5.814
+      },
+      {
+        "id": "q59",
+        "type": "nl",
+        "no_answer": true,
+        "returned": 20,
+        "recall5": 0,
+        "recall10": 0,
+        "recall20": 0,
+        "mrr10": 0,
+        "latency_ms": 4.443
+      },
+      {
+        "id": "q60",
+        "type": "nl",
+        "no_answer": true,
+        "returned": 20,
+        "recall5": 0,
+        "recall10": 0,
+        "recall20": 0,
+        "mrr10": 0,
+        "latency_ms": 2.233
+      },
+      {
+        "id": "q61",
+        "type": "nl",
+        "no_answer": true,
+        "returned": 20,
+        "recall5": 0,
+        "recall10": 0,
+        "recall20": 0,
+        "mrr10": 0,
+        "latency_ms": 2.103
+      },
+      {
+        "id": "q62",
+        "type": "nl",
+        "no_answer": true,
+        "returned": 20,
+        "recall5": 0,
+        "recall10": 0,
+        "recall20": 0,
+        "mrr10": 0,
+        "latency_ms": 4.945
+      },
+      {
+        "id": "q63",
+        "type": "keyword",
+        "no_answer": true,
+        "returned": 0,
+        "recall5": 0,
+        "recall10": 0,
+        "recall20": 0,
+        "mrr10": 0,
+        "latency_ms": 0.927
+      },
+      {
+        "id": "q64",
+        "type": "nl",
+        "no_answer": true,
+        "returned": 20,
+        "recall5": 0,
+        "recall10": 0,
+        "recall20": 0,
+        "mrr10": 0,
+        "latency_ms": 4.084
+      }
+    ],
+    "vector": [
+      {
+        "id": "q01",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 1,
+        "latency_ms": 89.704
+      },
+      {
+        "id": "q02",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 1,
+        "latency_ms": 85.786
+      },
+      {
+        "id": "q03",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 0.25,
+        "latency_ms": 87.188
+      },
+      {
+        "id": "q04",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 0,
+        "recall10": 0,
+        "recall20": 1,
+        "mrr10": 0,
+        "latency_ms": 89.318
+      },
+      {
+        "id": "q05",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 0,
+        "recall10": 0,
+        "recall20": 1,
+        "mrr10": 0,
+        "latency_ms": 87.303
+      },
+      {
+        "id": "q06",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 1,
+        "latency_ms": 83.084
+      },
+      {
+        "id": "q07",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 0.5,
+        "latency_ms": 82.997
+      },
+      {
+        "id": "q08",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 0,
+        "recall10": 0,
+        "recall20": 1,
+        "mrr10": 0,
+        "latency_ms": 88.939
+      },
+      {
+        "id": "q09",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 1,
+        "latency_ms": 85.133
+      },
+      {
+        "id": "q10",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 0.2,
+        "latency_ms": 96.348
+      },
+      {
+        "id": "q11",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 0.5,
+        "latency_ms": 98.618
+      },
+      {
+        "id": "q12",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 0.5,
+        "recall10": 0.5,
+        "recall20": 0.5,
+        "mrr10": 1,
+        "latency_ms": 79.697
+      },
+      {
+        "id": "q13",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 0.5,
+        "latency_ms": 91.998
+      },
+      {
+        "id": "q14",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 0.5,
+        "latency_ms": 91.596
+      },
+      {
+        "id": "q15",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 1,
+        "latency_ms": 85.046
+      },
+      {
+        "id": "q16",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 0.5,
+        "latency_ms": 89.61
+      },
+      {
+        "id": "q17",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 0.2,
+        "latency_ms": 98.776
+      },
+      {
+        "id": "q18",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 0.5,
+        "recall10": 0.5,
+        "recall20": 1,
+        "mrr10": 1,
+        "latency_ms": 87.87
+      },
+      {
+        "id": "q19",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 0,
+        "recall10": 0,
+        "recall20": 0,
+        "mrr10": 0,
+        "latency_ms": 85.441
+      },
+      {
+        "id": "q20",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 0.5,
+        "latency_ms": 83.915
+      },
+      {
+        "id": "q21",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 0.25,
+        "latency_ms": 80.648
+      },
+      {
+        "id": "q22",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 0.5,
+        "latency_ms": 87.933
+      },
+      {
+        "id": "q23",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 0.2,
+        "latency_ms": 82.379
+      },
+      {
+        "id": "q24",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 1,
+        "latency_ms": 90.676
+      },
+      {
+        "id": "q25",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 1,
+        "latency_ms": 83.703
+      },
+      {
+        "id": "q26",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 0.5,
+        "latency_ms": 90.123
+      },
+      {
+        "id": "q27",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 0.5,
+        "latency_ms": 86.809
+      },
+      {
+        "id": "q28",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 1,
+        "latency_ms": 96.097
+      },
+      {
+        "id": "q29",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 0,
+        "recall10": 0,
+        "recall20": 1,
+        "mrr10": 0,
+        "latency_ms": 105.388
+      },
+      {
+        "id": "q30",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 1,
+        "latency_ms": 103.077
+      },
+      {
+        "id": "q31",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 0.5,
+        "latency_ms": 100.064
+      },
+      {
+        "id": "q32",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 1,
+        "latency_ms": 101.292
+      },
+      {
+        "id": "q33",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 1,
+        "latency_ms": 94.289
+      },
+      {
+        "id": "q34",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 0.5,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 0.25,
+        "latency_ms": 97.086
+      },
+      {
+        "id": "q35",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 0.5,
+        "latency_ms": 97.888
+      },
+      {
+        "id": "q36",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 0.2,
+        "latency_ms": 108.275
+      },
+      {
+        "id": "q37",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 0.3333333333333333,
+        "latency_ms": 101.858
+      },
+      {
+        "id": "q38",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 0,
+        "recall10": 0,
+        "recall20": 0,
+        "mrr10": 0,
+        "latency_ms": 100.927
+      },
+      {
+        "id": "q39",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 0,
+        "recall10": 0,
+        "recall20": 1,
+        "mrr10": 0,
+        "latency_ms": 131.764
+      },
+      {
+        "id": "q40",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 0.25,
+        "latency_ms": 107.14
+      },
+      {
+        "id": "q41",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 0,
+        "recall10": 0,
+        "recall20": 0,
+        "mrr10": 0,
+        "latency_ms": 102.561
+      },
+      {
+        "id": "q42",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 0,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 0.14285714285714285,
+        "latency_ms": 96.971
+      },
+      {
+        "id": "q43",
+        "type": "nl",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 0.3333333333333333,
+        "latency_ms": 87.737
+      },
+      {
+        "id": "q44",
+        "type": "keyword",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 1,
+        "latency_ms": 77.495
+      },
+      {
+        "id": "q45",
+        "type": "keyword",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 0.5,
+        "latency_ms": 84.453
+      },
+      {
+        "id": "q46",
+        "type": "keyword",
+        "returned": 20,
+        "recall5": 0,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 0.14285714285714285,
+        "latency_ms": 73.689
+      },
+      {
+        "id": "q47",
+        "type": "keyword",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 0.5,
+        "latency_ms": 76.518
+      },
+      {
+        "id": "q48",
+        "type": "keyword",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 1,
+        "latency_ms": 88.017
+      },
+      {
+        "id": "q49",
+        "type": "keyword",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 0.5,
+        "latency_ms": 76.558
+      },
+      {
+        "id": "q50",
+        "type": "keyword",
+        "returned": 20,
+        "recall5": 0,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 0.1,
+        "latency_ms": 74.689
+      },
+      {
+        "id": "q51",
+        "type": "keyword",
+        "returned": 20,
+        "recall5": 0,
+        "recall10": 0,
+        "recall20": 0,
+        "mrr10": 0,
+        "latency_ms": 74.786
+      },
+      {
+        "id": "q52",
+        "type": "keyword",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 1,
+        "latency_ms": 84.129
+      },
+      {
+        "id": "q53",
+        "type": "keyword",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 1,
+        "latency_ms": 80.661
+      },
+      {
+        "id": "q54",
+        "type": "multi",
+        "returned": 20,
+        "recall5": 0.5,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 1,
+        "latency_ms": 104.517
+      },
+      {
+        "id": "q55",
+        "type": "multi",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 1,
+        "latency_ms": 102.322
+      },
+      {
+        "id": "q56",
+        "type": "multi",
+        "returned": 20,
+        "recall5": 0.5,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 0.2,
+        "latency_ms": 100.179
+      },
+      {
+        "id": "q57",
+        "type": "multi",
+        "returned": 20,
+        "recall5": 0.5,
+        "recall10": 0.5,
+        "recall20": 1,
+        "mrr10": 0.3333333333333333,
+        "latency_ms": 92.174
+      },
+      {
+        "id": "q58",
+        "type": "multi",
+        "returned": 20,
+        "recall5": 1,
+        "recall10": 1,
+        "recall20": 1,
+        "mrr10": 0.2,
+        "latency_ms": 104.996
+      },
+      {
+        "id": "q59",
+        "type": "nl",
+        "no_answer": true,
+        "returned": 20,
+        "recall5": 0,
+        "recall10": 0,
+        "recall20": 0,
+        "mrr10": 0,
+        "latency_ms": 105.825
+      },
+      {
+        "id": "q60",
+        "type": "nl",
+        "no_answer": true,
+        "returned": 20,
+        "recall5": 0,
+        "recall10": 0,
+        "recall20": 0,
+        "mrr10": 0,
+        "latency_ms": 82.123
+      },
+      {
+        "id": "q61",
+        "type": "nl",
+        "no_answer": true,
+        "returned": 20,
+        "recall5": 0,
+        "recall10": 0,
+        "recall20": 0,
+        "mrr10": 0,
+        "latency_ms": 84.351
+      },
+      {
+        "id": "q62",
+        "type": "nl",
+        "no_answer": true,
+        "returned": 20,
+        "recall5": 0,
+        "recall10": 0,
+        "recall20": 0,
+        "mrr10": 0,
+        "latency_ms": 77.314
+      },
+      {
+        "id": "q63",
+        "type": "keyword",
+        "no_answer": true,
+        "returned": 20,
+        "recall5": 0,
+        "recall10": 0,
+        "recall20": 0,
+        "mrr10": 0,
+        "latency_ms": 84.655
+      },
+      {
+        "id": "q64",
+        "type": "nl",
+        "no_answer": true,
+        "returned": 20,
+        "recall5": 0,
+        "recall10": 0,
+        "recall20": 0,
+        "mrr10": 0,
+        "latency_ms": 80.674
+      }
+    ]
+  }
+}

@@ -509,7 +509,7 @@ func TestSearchCapsHitsPerDocumentFromAWidePool(t *testing.T) {
 	for i := range 12 {
 		files = append(files, rag.IngestFile{Path: fmt.Sprintf("d%02d.md", i), Content: fmt.Appendf(nil, "# D%d\n\nquartz unique%d\n", i, i)})
 	}
-	got := searchPaths(t, files, rag.SearchRequest{Query: "quartz"})
+	got := searchPaths(t, files, rag.SearchRequest{Query: "quartz", MaxPerDocument: 3})
 	perDoc := map[string]int{}
 	for _, p := range got {
 		perDoc[p]++
