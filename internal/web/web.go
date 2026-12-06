@@ -31,7 +31,7 @@ var templateFS embed.FS
 var staticFS embed.FS
 
 // csp forbids everything but same-origin scripts, styles and forms: the vendored
-// htmx is served from /static and no page carries an inline script or style.
+// htmx, cytoscape and graph.js are served from /static and no page carries an inline script or style.
 const csp = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
 
 const (
@@ -93,6 +93,8 @@ func New(o Options) http.Handler {
 	page("GET /collections/{c}", (*handler).collection)
 	page("POST /collections/{c}/upload", (*handler).upload)
 	page("GET /search", (*handler).search)
+	page("GET /graph", (*handler).graphPage)
+	page("GET /graph/data", (*handler).graphJSON)
 	page("GET /documents/{c}/{path...}", (*handler).document)
 	page("GET /jobs", (*handler).jobs)
 	page("GET /jobs/{id}", (*handler).job)
@@ -365,22 +367,16 @@ func (h *handler) upload(p rag.Principal, w http.ResponseWriter, r *http.Request
 
 func (h *handler) search(p rag.Principal, w http.ResponseWriter, r *http.Request) error {
 	q := r.URL.Query()
-	methods := []rag.SearchMethod{rag.SearchVector, rag.SearchLexical, rag.SearchGraph}
-	if q.Has("q") {
-		methods = nil
-		for _, m := range q["method"] {
-			if !rag.SearchMethod(m).Valid() {
-				return badRequest{"unknown method"}
-			}
-			methods = append(methods, rag.SearchMethod(m))
-		}
+	methods, err := methodsOf(q)
+	if err != nil {
+		return err
 	}
 	on := map[rag.SearchMethod]bool{}
 	for _, m := range methods {
 		on[m] = true
 	}
 	data := map[string]any{
-		"Title": "Search", "Subject": p.Subject, "Query": q.Get("q"), "Collection": q.Get("collection"), "Methods": []rag.SearchMethod{rag.SearchVector, rag.SearchLexical, rag.SearchGraph}, "On": on,
+		"Title": "Search", "Subject": p.Subject, "Query": q.Get("q"), "Collection": q.Get("collection"), "Methods": allMethods, "On": on,
 	}
 	cols, err := h.o.Service.ListCollections(r.Context(), p)
 	if err != nil {
@@ -400,12 +396,17 @@ func (h *handler) search(p rag.Principal, w http.ResponseWriter, r *http.Request
 			Collection, Path, Heading, URL string
 			Score                          float64
 			Snippet                        []Seg
+			Via                            via
 		}
 		views := make([]hit, 0, len(hits))
-		for _, x := range hits {
-			views = append(views, hit{x.Collection, x.Path, x.Chunk.HeadingPath, docURL(x.Collection, x.Path, string(x.Chunk.ID), query), x.Score, highlight(x.Snippet, query)})
+		for i, x := range hits {
+			views = append(views, hit{x.Collection, x.Path, x.Chunk.HeadingPath, docURL(x.Collection, x.Path, string(x.Chunk.ID), query), x.Score, highlight(x.Snippet, query), viaOf(hits, i)})
 		}
-		data["Searched"], data["Hits"] = true, views
+		gv := url.Values{"q": {query}, "method": methodStrings(methods)}
+		if c := q.Get("collection"); c != "" {
+			gv.Set("collection", c)
+		}
+		data["Searched"], data["Hits"], data["GraphURL"] = true, views, "/graph?"+gv.Encode()
 	}
 	if isHTMX(r) {
 		h.render(w, r, http.StatusOK, "results", data)

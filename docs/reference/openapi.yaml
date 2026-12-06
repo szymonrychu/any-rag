@@ -171,9 +171,9 @@ components:
         lang: {type: string}
     SearchHit:
       type: object
-      required: [chunk, collection, path, score, snippet, similarity, lexical_matched]
+      required: [chunk, collection, path, score, snippet, similarity, lexical_matched, graph_matched]
       additionalProperties: false
-      properties: {chunk: {$ref: "#/components/schemas/Chunk"}, collection: {type: string}, path: {type: string}, score: {type: number}, snippet: {type: string}, similarity: {type: number, description: "Best cosine similarity of the hit, 0 when no vector list held it"}, lexical_matched: {type: boolean}, context: {type: array, items: {$ref: "#/components/schemas/ContextChunk"}}, links: {type: array, items: {$ref: "#/components/schemas/Link"}}}
+      properties: {chunk: {$ref: "#/components/schemas/Chunk"}, collection: {type: string}, path: {type: string}, score: {type: number}, snippet: {type: string}, similarity: {type: number, description: "Best cosine similarity of the hit, 0 when no vector list held it"}, lexical_matched: {type: boolean}, graph_matched: {type: boolean, description: "True when the graph list (linked neighbours of the top hits) held the hit"}, context: {type: array, items: {$ref: "#/components/schemas/ContextChunk"}}, links: {type: array, items: {$ref: "#/components/schemas/Link"}}}
     ContextChunk:
       type: object
       required: [ordinal, start_line, end_line, text]

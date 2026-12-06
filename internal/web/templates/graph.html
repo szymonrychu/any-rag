@@ -1,0 +1,7 @@
+{{template "head" .}}
+<h1>Graph{{if .Query}} for "{{.Query}}"{{end}}</h1>
+<div id="graph" data-src="{{.Src}}" aria-label="document graph"></div>
+<p class="muted">Solid edges are manual links, dashed edges come from ingest. Click a node to open the document.</p>
+<script src="/static/cytoscape.min.js"></script>
+<script src="/static/graph.js"></script>
+{{template "foot" .}}

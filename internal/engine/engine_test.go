@@ -711,13 +711,14 @@ func TestGraphMethodSurfacesLinkedNeighbour(t *testing.T) {
 		neighbour   rag.DocRef
 		wantHit     bool // neighbour is a hit
 		wantLinked  bool // neighbour is in some hit's links
+		wantGraph   bool // neighbour hit has GraphMatched
 	}{
-		{"all", nil, nil, a, b, b, true, true},
-		{"graph only", graph, nil, a, b, b, true, true},
-		{"reverse edge", graph, nil, b, a, b, true, true},
-		{"lexical only", []rag.SearchMethod{rag.SearchLexical}, nil, a, b, b, false, true},
-		{"unreadable neighbour", nil, nil, a, secret, secret, false, false},
-		{"outside the requested collections", nil, []string{"docs"}, a, other, other, false, false},
+		{"all", nil, nil, a, b, b, true, true, true},
+		{"graph only", graph, nil, a, b, b, true, true, true},
+		{"reverse edge", graph, nil, b, a, b, true, true, true},
+		{"lexical only", []rag.SearchMethod{rag.SearchLexical}, nil, a, b, b, false, true, false},
+		{"unreadable neighbour", nil, nil, a, secret, secret, false, false, false},
+		{"outside the requested collections", nil, []string{"docs"}, a, other, other, false, false, false},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -751,6 +752,9 @@ func TestGraphMethodSurfacesLinkedNeighbour(t *testing.T) {
 			var got *rag.SearchHit
 			linked := false
 			for i, h := range hits {
+				if c.methods != nil && !slices.Contains(c.methods, rag.SearchGraph) && h.GraphMatched {
+					t.Fatalf("hit %+v has GraphMatched without a graph request", h)
+				}
 				if (rag.DocRef{Collection: h.Collection, Path: h.Path}) == c.neighbour {
 					got = &hits[i]
 				}
@@ -763,6 +767,9 @@ func TestGraphMethodSurfacesLinkedNeighbour(t *testing.T) {
 			}
 			if linked != c.wantLinked {
 				t.Fatalf("hits = %+v, neighbour %v in links: %v, want %v", hits, c.neighbour, linked, c.wantLinked)
+			}
+			if got != nil && got.GraphMatched != c.wantGraph {
+				t.Fatalf("neighbour hit = %+v, GraphMatched = %v, want %v", got, got.GraphMatched, c.wantGraph)
 			}
 			if got != nil && (len(got.Links) != 1 || got.Similarity != 0 && len(c.methods) == 1) {
 				t.Fatalf("neighbour hit = %+v, want its one link and no similarity for graph only", got)

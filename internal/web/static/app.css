@@ -17,3 +17,4 @@ mark, .hit-chunk { background: var(--mark); color: inherit; }
 .chunk { border-left: 4px solid var(--accent); padding: 0.25rem 0.75rem; margin: 1rem 0; }
 .err { color: #cf222e; }
 header form{display:inline;margin-left:.5rem}
+#graph { height: 70vh; border: 1px solid var(--line); }

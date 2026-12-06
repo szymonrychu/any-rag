@@ -82,6 +82,7 @@ type (
 		Score          float64   `json:"score"`
 		Similarity     float64   `json:"similarity"`
 		LexicalMatched bool      `json:"lexical_matched"`
+		GraphMatched   bool      `json:"graph_matched"`
 		Text           string    `json:"text"`
 		Truncated      bool      `json:"truncated,omitempty"`
 		Context        []ctxText `json:"context,omitempty"`
@@ -275,7 +276,7 @@ func (t tools) search(ctx context.Context, p rag.Principal, in searchIn) (search
 	out := searchOut{Hits: []searchHit{}}
 	for _, h := range hits {
 		o := searchHit{ID: string(h.Chunk.ID), Collection: h.Collection, Path: h.Path, HeadingPath: h.Chunk.HeadingPath, StartLine: h.Chunk.StartLine, EndLine: h.Chunk.EndLine,
-			Score: h.Score, Similarity: h.Similarity, LexicalMatched: h.LexicalMatched, Text: capText(h.Chunk.Text), Truncated: len(h.Chunk.Text) > MaxText}
+			Score: h.Score, Similarity: h.Similarity, LexicalMatched: h.LexicalMatched, GraphMatched: h.GraphMatched, Text: capText(h.Chunk.Text), Truncated: len(h.Chunk.Text) > MaxText}
 		self := rag.DocRef{Collection: h.Collection, Path: h.Path}
 		for _, l := range h.Links {
 			other := l.To

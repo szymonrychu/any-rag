@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"io"
 	"mime/multipart"
 	"net/http"
@@ -255,17 +256,153 @@ func TestJobPageKeepsPollingOnlyWhileActive(t *testing.T) {
 	}
 }
 
-func TestVendoredHtmxMatchesRecordedChecksum(t *testing.T) {
-	ver, err := os.ReadFile("static/htmx.VERSION")
-	if err != nil {
+func TestVendoredScriptsMatchRecordedChecksum(t *testing.T) {
+	base, c := start(t, &fakeService{}, local(), 0)
+	for _, name := range []string{"htmx", "cytoscape"} {
+		ver, err := os.ReadFile("static/" + name + ".VERSION")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, js := get(t, c, base+"/static/"+name+".min.js")
+		sum := sha256.Sum256([]byte(js))
+		if !strings.Contains(string(ver), hex.EncodeToString(sum[:])) {
+			t.Errorf("served %s checksum %x is not the one in %s.VERSION", name, sum, name)
+		}
+	}
+}
+
+// graphService answers the graph and a search whose second hit is a graph
+// neighbour of the first.
+type graphService struct{ fakeService }
+
+func (*graphService) Graph(_ context.Context, _ rag.Principal, req rag.GraphRequest) (rag.Graph, error) {
+	a, b := rag.DocRef{Collection: "docs", Path: "hub.md"}, rag.DocRef{Collection: "docs", Path: "leaf.md"}
+	return rag.Graph{
+		Nodes: []rag.GraphNode{{Collection: "docs", Path: "hub.md", Degree: 3}, {Collection: "docs", Path: "leaf.md", Degree: 1}},
+		Edges: []rag.Link{{From: a, To: b, Relation: rag.RelationBuildsOn, Origin: "ingest"}},
+	}, nil
+}
+
+func (*graphService) Search(context.Context, rag.Principal, rag.SearchRequest) ([]rag.SearchHit, error) {
+	seed, nb := rag.DocRef{Collection: "docs", Path: "seed.md"}, rag.DocRef{Collection: "docs", Path: "near.md"}
+	link := rag.Link{From: seed, To: nb, Relation: rag.RelationSeeAlso}
+	return []rag.SearchHit{
+		{Collection: "docs", Path: "seed.md", Score: 0.9, Similarity: 0.8, LexicalMatched: true, Snippet: "seed text", Chunk: rag.Chunk{ID: "c1"}, Links: []rag.Link{link}},
+		{Collection: "docs", Path: "near.md", Score: 0.4, GraphMatched: true, Snippet: "neighbour text", Chunk: rag.Chunk{ID: "c2"}, Links: []rag.Link{link}},
+	}, nil
+}
+
+func TestGraphDataMapNamesTopNodeAndRelation(t *testing.T) {
+	base, c := start(t, &graphService{}, local(), 0)
+	resp, body := get(t, c, base+"/graph/data")
+	if resp.StatusCode != http.StatusOK || !strings.Contains(resp.Header.Get("Content-Type"), "application/json") {
+		t.Fatalf("graph data = %d %s", resp.StatusCode, resp.Header.Get("Content-Type"))
+	}
+	var g struct {
+		Nodes []struct{ ID, URL string }
+		Edges []struct {
+			Label  string
+			Dashed bool
+		}
+	}
+	if err := json.Unmarshal([]byte(body), &g); err != nil {
 		t.Fatal(err)
 	}
-	base, c := start(t, &fakeService{}, local(), 0)
-	_, js := get(t, c, base+"/static/htmx.min.js")
-	sum := sha256.Sum256([]byte(js))
-	if !strings.Contains(string(ver), hex.EncodeToString(sum[:])) {
-		t.Fatalf("served htmx checksum %x is not the one in htmx.VERSION", sum)
+	if len(g.Nodes) != 2 || g.Nodes[0].ID != "docs/hub.md" || g.Nodes[0].URL != "/documents/docs/hub.md" {
+		t.Errorf("nodes = %+v", g.Nodes)
 	}
+	if len(g.Edges) != 1 || g.Edges[0].Label != "builds_on" || !g.Edges[0].Dashed {
+		t.Errorf("edges = %+v", g.Edges)
+	}
+}
+
+func TestGraphDataForAQueryLabelsMethodsAndRelations(t *testing.T) {
+	base, c := start(t, &graphService{}, local(), 0)
+	_, body := get(t, c, base+"/graph/data?q=alpha")
+	for _, want := range []string{`"label":"vector, lexical"`, `"label":"graph"`, `"label":"see_also"`, `"id":"query"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("query graph lacks %s: %s", want, body)
+		}
+	}
+}
+
+type bothService struct{ fakeService }
+
+func (*bothService) Search(context.Context, rag.Principal, rag.SearchRequest) ([]rag.SearchHit, error) {
+	a, b := rag.DocRef{Collection: "c", Path: "a"}, rag.DocRef{Collection: "c", Path: "b"}
+	l := rag.Link{From: a, To: b, Relation: rag.RelationSeeAlso}
+	return []rag.SearchHit{
+		{Collection: "c", Path: "a", LexicalMatched: true, GraphMatched: true, Snippet: "x", Chunk: rag.Chunk{ID: "c1"}, Links: []rag.Link{l}},
+		{Collection: "c", Path: "b", Similarity: 0.5, GraphMatched: true, Snippet: "y", Chunk: rag.Chunk{ID: "c2"}, Links: []rag.Link{l}},
+	}, nil
+}
+
+func TestViaListsEveryMethodThatSurfacedTheHit(t *testing.T) {
+	base, c := start(t, &bothService{}, local(), 0)
+	_, body := get(t, c, base+"/search?q=alpha")
+	_, data := get(t, c, base+"/graph/data?q=alpha")
+	for _, want := range []string{"via vector, graph: see_also from c/a", "via lexical, graph: see_also from c/b"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("results lack %q: %s", want, body)
+		}
+	}
+	for _, want := range []string{`"label":"vector, graph"`, `"label":"lexical, graph"`} {
+		if !strings.Contains(data, want) {
+			t.Errorf("graph data lacks %s: %s", want, data)
+		}
+	}
+}
+
+func TestGraphDataHidesDocumentsFromAPrincipalWithoutReadGroup(t *testing.T) {
+	byHeader := func(r *http.Request) (rag.Principal, error) {
+		p := rag.Principal{Subject: "u"}
+		if g := r.Header.Get("X-Test-Group"); g != "" {
+			p.Groups = []string{g}
+		}
+		return p, nil
+	}
+	base, c := start(t, &aclService{}, byHeader, 0)
+	_, body := get(t, c, base+"/graph/data?q=alpha", "X-Test-Group", "strangers")
+	var g struct {
+		Nodes []struct{ ID string }
+		Edges []struct{ ID string }
+	}
+	if err := json.Unmarshal([]byte(body), &g); err != nil {
+		t.Fatal(err)
+	}
+	if len(g.Nodes) != 1 || g.Nodes[0].ID != "query" || len(g.Edges) != 0 {
+		t.Errorf("stranger graph = %s, want only the query node", body)
+	}
+}
+
+func TestResultsShowViaLineAndGraphLink(t *testing.T) {
+	base, c := start(t, &graphService{}, local(), 0)
+	_, body := get(t, c, base+"/search?q=alpha")
+	for _, want := range []string{"via vector, lexical", "via graph: see_also from docs/seed.md", "show as graph", "q=alpha"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("results lack %q: %s", want, body)
+		}
+	}
+}
+
+func TestSearchWithNoMethodTickedFallsBackToAllVisibly(t *testing.T) {
+	var got []rag.SearchMethod
+	svc := &methodSpy{got: &got}
+	base, c := start(t, svc, local(), 0)
+	_, body := get(t, c, base+"/search?q=alpha")
+	if len(got) != 3 || strings.Count(body, " checked>") != 3 {
+		t.Errorf("methods = %v, checked boxes = %d; want all three", got, strings.Count(body, " checked>"))
+	}
+}
+
+type methodSpy struct {
+	fakeService
+	got *[]rag.SearchMethod
+}
+
+func (m *methodSpy) Search(_ context.Context, _ rag.Principal, req rag.SearchRequest) ([]rag.SearchHit, error) {
+	*m.got = req.Methods
+	return nil, nil
 }
 
 // aclService honours the principal: only members of group "readers" may read.
@@ -316,5 +453,24 @@ func TestUnauthenticatedUploadIsRejected(t *testing.T) {
 	base, c := start(t, svc, deny, 0)
 	if resp := upload(t, c, base, "any", "# x\n"); resp.StatusCode != http.StatusUnauthorized || len(svc.ingested) != 0 {
 		t.Fatalf("unauthenticated upload = %d, ingested %d, want 401 and none", resp.StatusCode, len(svc.ingested))
+	}
+}
+
+type unrequestedGraphService struct{ fakeService }
+
+func (*unrequestedGraphService) Search(context.Context, rag.Principal, rag.SearchRequest) ([]rag.SearchHit, error) {
+	a, b := rag.DocRef{Collection: "c", Path: "a"}, rag.DocRef{Collection: "c", Path: "b"}
+	l := rag.Link{From: a, To: b, Relation: rag.RelationSeeAlso}
+	return []rag.SearchHit{
+		{Collection: "c", Path: "a", Similarity: 0.9, Snippet: "x", Chunk: rag.Chunk{ID: "c1"}, Links: []rag.Link{l}},
+		{Collection: "c", Path: "b", Similarity: 0.5, Snippet: "y", Chunk: rag.Chunk{ID: "c2"}, Links: []rag.Link{l}},
+	}, nil
+}
+
+func TestViaHasNoGraphLabelWhenGraphWasNotRequested(t *testing.T) {
+	base, c := start(t, &unrequestedGraphService{}, local(), 0)
+	_, body := get(t, c, base+"/search?q=alpha")
+	if !strings.Contains(body, "via vector") || strings.Contains(body, "graph") && strings.Contains(body, "see_also from") {
+		t.Errorf("linked vector hits labelled graph: %s", body)
 	}
 }

@@ -11,7 +11,7 @@
 <body>
 <header>
 <span class="brand">any-rag</span>
-<nav><a href="/collections">Collections</a> <a href="/search">Search</a> <a href="/jobs">Jobs</a></nav>
+<nav><a href="/collections">Collections</a> <a href="/search">Search</a> <a href="/graph">Graph</a> <a href="/jobs">Jobs</a></nav>
 <span class="muted">{{.Subject}}</span>
 {{if and .Logout .Subject}}<form method="post" action="/auth/logout"><input type="hidden" name="csrf" value="{{.CSRF}}"><button type="submit">Log out</button></form>{{end}}
 </header>
