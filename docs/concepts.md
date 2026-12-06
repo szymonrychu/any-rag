@@ -13,3 +13,7 @@
 **Tenant.** The isolation boundary taken from the token (or `tenancy.default_tenant` locally). Every table row and query is tenant-scoped.
 
 **Search.** `methods` pick the ranked lists to fuse: `vector`, `lexical` and `graph` (the linked neighbours of the top hits); all three by default.
+
+**Link and relation.** A document can link to another document of any collection its principal can read, with one relation from a fixed set: `relates_to` (the default), `builds_on`, `derived_from`, `contradicts`, `supersedes`, `see_also`. A link has an origin, `manual` (the link, CLI, MCP and API surfaces) or `ingest` (links carried by an ingest file). Links are idempotent, visible only when both endpoints are readable, kept in backups and synced with their document ([sync guide](guides/sync.md)).
+
+**Graph and map.** The `graph` search method adds the one-hop linked neighbours of the top hits as one more ranked list, and a hit says whether the graph found it (`graph_matched`). `any-rag graph` and `GET /api/v1/graph` return the map of the most linked documents, or the subgraph of a query; the web UI draws both ([web UI](running/web-ui.md)).
