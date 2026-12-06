@@ -128,3 +128,7 @@ Non-obvious decisions, newest last. Each entry: date, decision, why.
 
 - `tag.yml` runs on `workflow_run` of ci (success, push, main), tags the newest `## vX.Y.Z` CHANGELOG section on the run's head_sha if the tag does not exist, then runs `gh workflow run release.yml --ref vX.Y.Z`. A GITHUB_TOKEN tag push triggers no workflow, but workflow_dispatch is allowed.
 - Chosen over workflow_call because release.yml keeps using GITHUB_REF_NAME and GITHUB_SHA unchanged (a called workflow would see main, not the tag). release.yml gained `workflow_dispatch` and refuses a non-tag ref; the "tag on main" check stays. No PAT needed.
+
+## 2026-12-06 openai embed windows (S-254)
+
+- openai embedders default `max_tokens` to 8000; the token estimate is bytes/3 and `doc_prefix` is subtracted from the window budget so prefixed texts still fit. `max_tokens` is not in `Space.Key`, so changing it forces no re-embed.

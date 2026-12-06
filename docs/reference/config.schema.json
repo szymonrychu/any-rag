@@ -236,7 +236,7 @@
         },
         "max_tokens": {
           "type": "integer",
-          "description": "Maximum input tokens per text."
+          "description": "Maximum input tokens per text (openai default 8000)."
         },
         "extra_body": {
           "type": "object",

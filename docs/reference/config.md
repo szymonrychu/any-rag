@@ -14,7 +14,7 @@ Load order: defaults, YAML file (`--config`, `ANY_RAG_CONFIG`, `./any-rag.yaml`,
 | `embedders.<name>.dimensions` | `ANY_RAG_EMBEDDERS__<NAME>__DIMENSIONS` | int |  | Embedding vector size. |
 | `embedders.<name>.api_key` | `ANY_RAG_EMBEDDERS__<NAME>__API_KEY` | string |  | API key for the embedding API; reference an ENV variable with ${VAR}. |
 | `embedders.<name>.batch_size` | `ANY_RAG_EMBEDDERS__<NAME>__BATCH_SIZE` | int |  | Texts sent per embedding request. |
-| `embedders.<name>.max_tokens` | `ANY_RAG_EMBEDDERS__<NAME>__MAX_TOKENS` | int |  | Maximum input tokens per text. |
+| `embedders.<name>.max_tokens` | `ANY_RAG_EMBEDDERS__<NAME>__MAX_TOKENS` | int |  | Maximum input tokens per text (openai default 8000). |
 | `embedders.<name>.extra_body` | `ANY_RAG_EMBEDDERS__<NAME>__EXTRA_BODY` | map |  | Extra JSON fields merged into every embedding request body. |
 | `embedders.<name>.concurrency` | `ANY_RAG_EMBEDDERS__<NAME>__CONCURRENCY` | int |  | Batches in flight at once; 0 uses the built-in value. |
 | `embedders.<name>.doc_prefix` | `ANY_RAG_EMBEDDERS__<NAME>__DOC_PREFIX` | string |  | Text prepended to every document before embedding; part of the embedding-space identity. |

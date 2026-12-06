@@ -25,7 +25,7 @@ import (
 
 const (
 	defaultBatchSize   = 64
-	defaultMaxTokens   = 8000 // per-text input limit when the config sets none; not part of the space key
+	defaultMaxTokens   = 8000 // per-text input limit when the config sets none
 	defaultConcurrency = 4
 	maxAttempts        = 5
 	baseBackoff        = 500 * time.Millisecond

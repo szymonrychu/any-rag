@@ -44,7 +44,7 @@ type Embedder struct {
 	Dimensions  int            `koanf:"dimensions" yaml:"dimensions"`     // Embedding vector size.
 	APIKey      string         `koanf:"api_key" yaml:"api_key"`           // API key for the embedding API; reference an ENV variable with ${VAR}.
 	BatchSize   int            `koanf:"batch_size" yaml:"batch_size"`     // Texts sent per embedding request.
-	MaxTokens   int            `koanf:"max_tokens" yaml:"max_tokens"`     // Maximum input tokens per text.
+	MaxTokens   int            `koanf:"max_tokens" yaml:"max_tokens"`     // Maximum input tokens per text (openai default 8000).
 	ExtraBody   map[string]any `koanf:"extra_body" yaml:"extra_body"`     // Extra JSON fields merged into every embedding request body.
 	Concurrency int            `koanf:"concurrency" yaml:"concurrency"`   // Batches in flight at once; 0 uses the built-in value.
 	DocPrefix   string         `koanf:"doc_prefix" yaml:"doc_prefix"`     // Text prepended to every document before embedding; part of the embedding-space identity.
