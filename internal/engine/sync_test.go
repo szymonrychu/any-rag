@@ -664,3 +664,41 @@ func TestSyncLinksDryRunCountsLikeTheRealRun(t *testing.T) {
 		})
 	}
 }
+
+// TestSyncRelayKeepsTheSenderTime: A unlinks a -> b, C relinks it later and B
+// receives A's state only after that; B must store A's time, not its own, so
+// C's newer link wins everywhere once all have synced.
+func TestSyncRelayKeepsTheSenderTime(t *testing.T) {
+	ctx := context.Background()
+	a, ap := linkPeer(t, map[rag.DocRef]string{linkA: docA, linkB: docB})
+	mustLink(t, a, ap, linkB)
+	b, bp := linkPeer(t, nil)
+	c, cp := linkPeer(t, nil)
+	applyAs(t, b, a, bp, rag.ApplyOptions{})
+	applyAs(t, c, a, cp, rag.ApplyOptions{})
+	tick := func() { time.Sleep(5 * time.Millisecond) }
+	tick()
+	if _, err := a.Unlink(ctx, ap, linkA, linkB, ""); err != nil {
+		t.Fatal(err)
+	}
+	applyAs(t, c, a, cp, rag.ApplyOptions{})
+	tick()
+	mustLink(t, c, cp, linkB)
+	tick()
+	applyAs(t, b, a, bp, rag.ApplyOptions{}) // late delivery of A's unlink
+	tick()
+	for _, hop := range []struct {
+		dst, src *engine.Engine
+		p        rag.Principal
+	}{{b, c, bp}, {c, b, cp}, {a, b, ap}, {a, c, ap}, {b, a, bp}, {c, a, cp}} {
+		applyAs(t, hop.dst, hop.src, hop.p, rag.ApplyOptions{})
+	}
+	for name, peer := range map[string]struct {
+		e *engine.Engine
+		p rag.Principal
+	}{"a": {a, ap}, "b": {b, bp}, "c": {c, cp}} {
+		if got := outLinks(t, peer.e, peer.p); !slices.Equal(got, []string{"relates_to docs/b.md manual"}) {
+			t.Errorf("links on %s = %q; want C's newer link", name, got)
+		}
+	}
+}

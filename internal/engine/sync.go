@@ -443,20 +443,21 @@ type edgeKey struct {
 }
 
 // applyLinks applies the edges carried by the links records of the linkable
-// documents (the newest entry per edge wins), as the applying principal: a
-// live edge is linked keeping its origin, an unlinked one is unlinked, only
-// when the entry is newer than the edge here (last writer wins; ties and an
-// older entry keep the local state). An edge is left alone, uncounted, when an
+// documents, as the applying principal, with the sender's state and time: the
+// store writes an entry only when it is newer than the edge here (last writer
+// wins, deleted wins a tie; see store.Graph.ApplyEdge), so the order of the
+// entries does not matter. An edge is left alone, uncounted, when an
 // endpoint's document record in this stream was refused (conflict or
 // forbidden), and unless both endpoints are live and readable here and p may
 // write the source: the record of its other endpoint, in a later page or
 // collection, carries the same edge. Applied counts the edges changed, Skipped
 // the invalid entries, including one not touching its record's own document.
-// Without write it only counts, treating the linkable documents as present.
+// Without write nothing is written, and an edge to a document the stream
+// creates counts as changed.
 func (e *Engine) applyLinks(ctx context.Context, p rag.Principal, rep *rag.ApplyReport, collection string,
 	linkable, refused map[string]bool, recs map[string][]sync.LinkRef, write bool) error {
 	isRefused := func(ref rag.DocRef) bool { return ref.Collection == collection && refused[ref.Path] }
-	want := map[edgeKey]sync.LinkRef{}
+	want := map[edgeKey][]sync.LinkRef{}
 	var order []edgeKey
 	for _, path := range slices.Sorted(maps.Keys(recs)) {
 		if !linkable[path] {
@@ -473,13 +474,10 @@ func (e *Engine) applyLinks(ctx context.Context, p rag.Principal, rep *rag.Apply
 			if isRefused(k.from) || isRefused(k.to) {
 				continue
 			}
-			prev, dup := want[k]
-			if !dup {
+			if want[k] == nil {
 				order = append(order, k)
 			}
-			if !dup || l.UpdatedAt.After(prev.UpdatedAt) {
-				want[k] = l
-			}
+			want[k] = append(want[k], l)
 		}
 	}
 	// present: the document is live and readable here (on a dry run, also
@@ -494,8 +492,6 @@ func (e *Engine) applyLinks(ctx context.Context, p rag.Principal, rep *rag.Apply
 		}
 		return rag.Document{}, !write && ref.Collection == collection && linkable[ref.Path], nil
 	}
-	local := map[edgeKey]store.Edge{} // the edges here, unlinked ones included, of each source read so far
-	loaded := map[rag.DocRef]bool{}   // sources whose edges are in local
 	for _, k := range order {
 		from, ok, err := present(k.from)
 		if err != nil {
@@ -509,40 +505,30 @@ func (e *Engine) applyLinks(ctx context.Context, p rag.Principal, rep *rag.Apply
 		} else if err != nil {
 			return err
 		}
-		if _, ok, err := present(k.to); err != nil {
+		to, ok, err := present(k.to)
+		if err != nil {
 			return err
 		} else if !ok {
 			continue
 		}
-		if !loaded[k.from] && from.ID != "" {
-			edges, err := e.st.SyncEdges(ctx, p, from.ID)
-			if err != nil {
-				return err
+		changed := from.ID == "" || to.ID == "" // a dry run of documents the stream creates
+		for _, l := range want[k] {
+			if changed && !write {
+				break
 			}
-			for _, ed := range edges {
-				local[edgeKey{ed.From, ed.To, ed.Relation}] = ed
-			}
-		}
-		loaded[k.from] = true
-		l := want[k]
-		cur, have := local[k]
-		if have && !l.UpdatedAt.After(cur.UpdatedAt) || (have && !cur.Deleted) == !l.Deleted {
-			continue
-		}
-		if write {
-			if l.Deleted {
-				_, err = e.Unlink(ctx, p, k.from, k.to, k.rel)
-			} else {
-				err = e.link(ctx, p, rag.Link{From: k.from, To: k.to, Relation: k.rel, Origin: l.Origin})
-			}
+			ed := store.Edge{From: k.from, To: k.to, Relation: k.rel, Origin: l.Origin, UpdatedAt: l.UpdatedAt, Deleted: l.Deleted}
+			c, err := e.st.ApplyEdge(ctx, p, ed, !write)
 			switch {
 			case errors.Is(err, rag.ErrForbidden) || isNotFound(err): // changed since the checks above
 				continue
 			case err != nil:
 				return err
 			}
+			changed = changed || c
 		}
-		rep.Applied++
+		if changed {
+			rep.Applied++
+		}
 	}
 	return nil
 }

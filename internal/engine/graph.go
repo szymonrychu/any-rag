@@ -16,16 +16,10 @@ const (
 
 // Link adds a link from a document the principal may write.
 func (e *Engine) Link(ctx context.Context, p rag.Principal, l rag.Link) error {
-	l.Origin = store.OriginManual
-	return e.link(ctx, p, l)
-}
-
-// link is Link keeping l.Origin (sync applies the sender's origin).
-func (e *Engine) link(ctx context.Context, p rag.Principal, l rag.Link) error {
 	if _, err := e.rules.AuthorizeWrite(p, l.From); err != nil {
 		return err
 	}
-	_, err := e.st.Link(ctx, p, store.Edge{From: l.From, To: l.To, Relation: l.Relation, Origin: l.Origin})
+	_, err := e.st.Link(ctx, p, store.Edge{From: l.From, To: l.To, Relation: l.Relation, Origin: store.OriginManual})
 	return err
 }
 

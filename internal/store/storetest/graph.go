@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/szymonrychu/any-rag/internal/rag"
 	"github.com/szymonrychu/any-rag/internal/store"
@@ -215,5 +216,49 @@ func runGraph(t *testing.T, open Opener) {
 		check("unlink twice", 3)
 		mustLink(t, f, f.editor, link(a, b, ""))
 		check("relink", 4)
+	})
+
+	t.Run("ApplyEdgeKeepsTheSenderTimeAndDeletedWinsATie", func(t *testing.T) {
+		f := setupGraph(t)
+		t1 := time.Date(2026, 12, 6, 10, 0, 0, 123_000_000, time.UTC)
+		live := func() []store.Edge {
+			es, err := f.s.SyncEdges(ctx, f.editor, f.id(a))
+			if err != nil {
+				t.Fatal(err)
+			}
+			return es
+		}
+		for _, step := range []struct {
+			name    string
+			at      time.Time
+			deleted bool
+			dry     bool
+			changed bool
+			gone    bool // the edge here is unlinked after the step
+		}{
+			{"absent edge added with the sender time", t1, false, false, true, false},
+			{"older unlink ignored", t1.Add(-time.Second), true, false, false, false},
+			{"same millisecond live ignored", t1.Add(400 * time.Microsecond), false, false, false, false},
+			{"tie unlink wins", t1, true, false, true, true},
+			{"tie link loses", t1, false, false, false, true},
+			{"newer link on a dry run writes nothing", t1.Add(time.Second), false, true, true, true},
+			{"newer link revives", t1.Add(time.Second), false, false, true, false},
+		} {
+			e := store.Edge{From: a, To: b, Relation: rag.RelationRelatesTo, Origin: store.OriginIngest, UpdatedAt: step.at, Deleted: step.deleted}
+			changed, err := f.s.ApplyEdge(ctx, f.editor, e, step.dry)
+			if err != nil || changed != step.changed {
+				t.Fatalf("%s: changed = %v, %v; want %v", step.name, changed, err, step.changed)
+			}
+			es := live()
+			if len(es) != 1 || es[0].Deleted != step.gone {
+				t.Fatalf("%s: edges = %+v; want one, deleted %v", step.name, es, step.gone)
+			}
+		}
+		if es := live(); !es[0].UpdatedAt.Equal(t1.Add(time.Second)) || es[0].Origin != store.OriginIngest {
+			t.Errorf("edge = %+v; want the sender time and origin", es[0])
+		}
+		if _, err := f.s.ApplyEdge(ctx, f.viewer, store.Edge{From: c, To: d, Relation: rag.RelationRelatesTo, Origin: store.OriginManual, UpdatedAt: t1}, false); !errors.Is(err, rag.ErrForbidden) {
+			t.Errorf("apply without write on from = %v; want forbidden", err)
+		}
 	})
 }

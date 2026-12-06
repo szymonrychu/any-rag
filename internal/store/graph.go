@@ -58,6 +58,13 @@ type Graph interface {
 	// every relation) with the same access rules and returns how many; a
 	// change appends one changes row for each endpoint.
 	Unlink(ctx context.Context, p rag.Principal, from, to rag.DocRef, relation rag.Relation) (int, error)
+	// ApplyEdge writes an edge received in sync with the sender's state and
+	// time (e.Deleted, e.UpdatedAt at millisecond precision), keeping e's
+	// origin, only when that time is newer than the edge here or equal with
+	// e deleted and the edge here live (deleted wins a tie); an absent edge is
+	// added, also as a tombstone. Access rules and the feed rows are Link's;
+	// a dry run reports the change without writing it.
+	ApplyEdge(ctx context.Context, p rag.Principal, e Edge, dryRun bool) (bool, error)
 	// Edges returns the live readable edges touching any of ids, both directions.
 	Edges(ctx context.Context, p rag.Principal, ids []rag.DocumentID) ([]Edge, error)
 	// SyncEdges is Edges of one document including unlinked edges (Deleted).
@@ -70,7 +77,9 @@ type Graph interface {
 }
 
 // GraphDialect holds what differs between the dialects for Graph. Statements
-// use "?" placeholders and the {groups} and {now} tokens (see JobsDialect).
+// use "?" placeholders and the {groups} and {now} tokens (see JobsDialect),
+// {ts} for a TimeLayout text argument stored as a timestamp, and {edge_ms}
+// for edges.updated_at at millisecond precision.
 type GraphDialect struct {
 	Rewrite func(string) string
 	// AddChange appends a row to the changes feed inside tx.
@@ -106,6 +115,17 @@ const (
 	edgeUpsert = `INSERT INTO edges (tenant_id, from_doc, to_doc, relation, origin, created_by, updated_at) VALUES (?, ?, ?, ?, ?, ?, {now})
 		ON CONFLICT (tenant_id, from_doc, to_doc, relation) DO UPDATE SET deleted_at = NULL, origin = excluded.origin,
 		created_by = excluded.created_by, created_at = excluded.created_at, updated_at = excluded.updated_at WHERE edges.deleted_at IS NOT NULL`
+	// edgeApply writes a synced edge with its sender's time when it wins (see
+	// Graph.ApplyEdge); arguments: tenant, from, to, relation, origin,
+	// creator, time, time, time when deleted (else nil).
+	edgeApply = `INSERT INTO edges (tenant_id, from_doc, to_doc, relation, origin, created_by, created_at, updated_at, deleted_at)
+		VALUES (?, ?, ?, ?, ?, ?, {ts}, {ts}, {ts})
+		ON CONFLICT (tenant_id, from_doc, to_doc, relation) DO UPDATE SET origin = excluded.origin,
+		created_by = CASE WHEN edges.deleted_at IS NOT NULL THEN excluded.created_by ELSE edges.created_by END,
+		created_at = CASE WHEN edges.deleted_at IS NOT NULL THEN excluded.created_at ELSE edges.created_at END,
+		deleted_at = excluded.deleted_at, updated_at = excluded.updated_at
+		WHERE {edge_ms} < excluded.updated_at
+		OR {edge_ms} = excluded.updated_at AND excluded.deleted_at IS NOT NULL AND edges.deleted_at IS NULL`
 	edgeSelect = `SELECT e.from_doc, e.to_doc, fc.name, f.path, tc.name, t.path, e.relation, e.origin, e.created_by, e.created_at, e.updated_at, e.deleted_at IS NOT NULL
 		FROM edges e
 		JOIN documents f ON f.tenant_id = e.tenant_id AND f.id = e.from_doc
@@ -151,6 +171,9 @@ func (g *GraphSQL) findWritable(ctx context.Context, tx *sql.Tx, p rag.Principal
 	return r, err
 }
 
+// errDryRun makes tx roll back a dry run's writes and succeed.
+var errDryRun = errors.New("dry run")
+
 func (g *GraphSQL) tx(ctx context.Context, fn func(*sql.Tx) error) error {
 	tx, err := g.rw.BeginTx(ctx, nil)
 	if err != nil {
@@ -158,6 +181,9 @@ func (g *GraphSQL) tx(ctx context.Context, fn func(*sql.Tx) error) error {
 	}
 	if err := fn(tx); err != nil {
 		_ = tx.Rollback()
+		if errors.Is(err, errDryRun) {
+			return nil
+		}
 		return err
 	}
 	return tx.Commit()
@@ -176,7 +202,28 @@ func (g *GraphSQL) touch(ctx context.Context, tx *sql.Tx, p rag.Principal, docs 
 }
 
 // Link implements Graph.
-func (g *GraphSQL) Link(ctx context.Context, p rag.Principal, e Edge) (changed bool, err error) {
+func (g *GraphSQL) Link(ctx context.Context, p rag.Principal, e Edge) (bool, error) {
+	return g.write(ctx, p, e, false, func(tx *sql.Tx, e Edge, from, to graphDocRow) (sql.Result, error) {
+		return tx.ExecContext(ctx, g.d.Rewrite(edgeUpsert), p.TenantID, from.id, to.id, e.Relation, e.Origin, p.Subject)
+	})
+}
+
+// ApplyEdge implements Graph.
+func (g *GraphSQL) ApplyEdge(ctx context.Context, p rag.Principal, e Edge, dryRun bool) (bool, error) {
+	at := e.UpdatedAt.UTC().Truncate(time.Millisecond).Format(TimeLayout)
+	var deleted any
+	if e.Deleted {
+		deleted = at
+	}
+	return g.write(ctx, p, e, dryRun, func(tx *sql.Tx, e Edge, from, to graphDocRow) (sql.Result, error) {
+		return tx.ExecContext(ctx, g.d.Rewrite(edgeApply), p.TenantID, from.id, to.id, e.Relation, e.Origin, p.Subject, at, at, deleted)
+	})
+}
+
+// write validates e (filling Link's defaults), checks its endpoints as Link documents, runs exec and, when a
+// row changed, appends the feed rows; a dry run rolls back.
+func (g *GraphSQL) write(ctx context.Context, p rag.Principal, e Edge, dryRun bool,
+	exec func(tx *sql.Tx, e Edge, from, to graphDocRow) (sql.Result, error)) (changed bool, err error) {
 	if e.Origin == "" {
 		e.Origin = OriginManual
 	}
@@ -198,7 +245,7 @@ func (g *GraphSQL) Link(ctx context.Context, p rag.Principal, e Edge) (changed b
 		if from.id == to.id {
 			return fmt.Errorf("link %s/%s to itself: %w", e.From.Collection, e.From.Path, rag.ErrInvalid)
 		}
-		res, err := tx.ExecContext(ctx, g.d.Rewrite(edgeUpsert), p.TenantID, from.id, to.id, e.Relation, e.Origin, p.Subject)
+		res, err := exec(tx, e, from, to)
 		if err != nil {
 			return err
 		}
@@ -206,6 +253,9 @@ func (g *GraphSQL) Link(ctx context.Context, p rag.Principal, e Edge) (changed b
 			return err
 		}
 		changed = true
+		if dryRun {
+			return errDryRun
+		}
 		return g.touch(ctx, tx, p, from, to)
 	})
 	return changed, err
