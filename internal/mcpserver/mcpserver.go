@@ -24,6 +24,8 @@ const (
 	MaxQuery     = 4096
 	MaxName      = 1024 // collection names, paths and ids
 	DefaultLimit = 10
+	// defaultContext is the neighbour count of a search that sets none.
+	defaultContext = 1
 	// DefaultMaxContent bounds one ingested document when Options.MaxContent
 	// is zero; it equals the API's default upload bound.
 	DefaultMaxContent = 64 << 20
@@ -60,6 +62,7 @@ type (
 		Collections []string `json:"collections,omitempty" jsonschema:"collections to search; all readable when empty"`
 		Limit       int      `json:"limit,omitempty" jsonschema:"maximum number of hits, 1 to 100 (default 10)"`
 		Mode        string   `json:"mode,omitempty" jsonschema:"hybrid (default), vector or lexical"`
+		Context     *int     `json:"context,omitempty" jsonschema:"neighbouring chunks to return on each side of a hit, 0 to 3 (default 1); each keeps its own line range"`
 	}
 	searchOut struct {
 		Hits []rag.SearchHit `json:"hits"`
@@ -211,7 +214,11 @@ func (t tools) search(ctx context.Context, p rag.Principal, in searchIn) (search
 	if !mode.Valid() {
 		return searchOut{}, invalid{"mode must be hybrid, vector or lexical"}
 	}
-	hits, err := t.svc.Search(ctx, p, rag.SearchRequest{Query: in.Query, Collections: in.Collections, Limit: in.Limit, Mode: mode})
+	context := defaultContext
+	if in.Context != nil {
+		context = *in.Context
+	}
+	hits, err := t.svc.Search(ctx, p, rag.SearchRequest{Query: in.Query, Collections: in.Collections, Limit: in.Limit, Mode: mode, Context: context})
 	return searchOut{Hits: nonNil(hits)}, err
 }
 

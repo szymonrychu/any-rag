@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Search accepts `context` (0 to 3, `--context` on the CLI): each hit lists the neighbouring chunks of its document with their own line ranges. The MCP `search` tool defaults to 1, HTTP and CLI to 0. Hits are loaded with one `GetChunks` query instead of one query per hit.
+
 - Embedding windows: openai embedders default `max_tokens` to 8000, the token estimate is one per three bytes, and `doc_prefix` is subtracted from the window budget, so large tables no longer exceed the provider limit. `max_tokens` is not in the space key, so nothing is re-embedded by this change alone.
 ### Fixed
 

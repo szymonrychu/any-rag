@@ -349,6 +349,11 @@ func (s *Store) ListChunks(ctx context.Context, p rag.Principal, ref rag.DocRef)
 	if err != nil {
 		return nil, err
 	}
+	return scanChunks(rows)
+}
+
+// scanChunks reads and closes the rows of chunkColumns.
+func scanChunks(rows *sql.Rows) ([]rag.Chunk, error) {
 	defer func() { _ = rows.Close() }()
 	var out []rag.Chunk
 	for rows.Next() {
@@ -359,6 +364,45 @@ func (s *Store) ListChunks(ctx context.Context, p rag.Principal, ref rag.DocRef)
 		out = append(out, c)
 	}
 	return out, rows.Err()
+}
+
+// GetChunks returns the readable ones of the tenant's chunks by id.
+func (s *Store) GetChunks(ctx context.Context, p rag.Principal, ids []rag.ChunkID) (map[rag.ChunkID]rag.Chunk, error) {
+	js, err := json.Marshal(ids)
+	if err != nil {
+		return nil, err
+	}
+	args, err := withACL(p, p.TenantID, string(js))
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.db.QueryContext(ctx, "SELECT "+chunkColumns+` FROM chunks WHERE tenant_id = $1 AND id IN (SELECT jsonb_array_elements_text($2::jsonb))
+		AND EXISTS (SELECT 1 FROM documents d WHERE d.tenant_id = chunks.tenant_id AND d.id = chunks.document_id AND `+readACL(3)+")",
+		args...)
+	if err != nil {
+		return nil, err
+	}
+	chunks, err := scanChunks(rows)
+	out := make(map[rag.ChunkID]rag.Chunk, len(chunks))
+	for _, c := range chunks {
+		out[c.ID] = c
+	}
+	return out, err
+}
+
+// ChunksAround returns the readable chunks of the document within n ordinals of ordinal, itself excluded.
+func (s *Store) ChunksAround(ctx context.Context, p rag.Principal, doc rag.DocumentID, ordinal, n int) ([]rag.Chunk, error) {
+	args, err := withACL(p, p.TenantID, doc, ordinal-n, ordinal+n, ordinal)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.db.QueryContext(ctx, "SELECT "+chunkColumns+` FROM chunks WHERE tenant_id = $1 AND document_id = $2
+		AND ordinal BETWEEN $3 AND $4 AND ordinal <> $5
+		AND EXISTS (SELECT 1 FROM documents d WHERE d.tenant_id = chunks.tenant_id AND d.id = chunks.document_id AND `+readACL(6)+") ORDER BY ordinal", args...)
+	if err != nil {
+		return nil, err
+	}
+	return scanChunks(rows)
 }
 
 // Changes returns the collection's feed entries after the cursor.

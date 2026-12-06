@@ -97,6 +97,7 @@ components:
         limit: {type: integer}
         mode: {enum: [hybrid, vector, lexical]}
         max_per_document: {type: integer, description: "Max hits per document, 0 = default 3"}
+        context: {type: integer, description: "Neighbouring chunks of each hit returned in its context field, 0 to 3, default 0"}
       additionalProperties: false
     Status:
       type: object
@@ -153,7 +154,12 @@ components:
       type: object
       required: [chunk, collection, path, score, snippet]
       additionalProperties: false
-      properties: {chunk: {$ref: "#/components/schemas/Chunk"}, collection: {type: string}, path: {type: string}, score: {type: number}, snippet: {type: string}}
+      properties: {chunk: {$ref: "#/components/schemas/Chunk"}, collection: {type: string}, path: {type: string}, score: {type: number}, snippet: {type: string}, context: {type: array, items: {$ref: "#/components/schemas/ContextChunk"}}}
+    ContextChunk:
+      type: object
+      required: [ordinal, start_line, end_line, text]
+      additionalProperties: false
+      properties: {ordinal: {type: integer}, start_line: {type: integer}, end_line: {type: integer}, text: {type: string}}
     IngestResult:
       type: object
       required: [job_ids]

@@ -17,6 +17,7 @@ const (
 	defaultSearchLimit = 10 // when SearchRequest.Limit is 0
 	maxSearchLimit     = 100
 	minSearchPool      = 50 // each ranked list holds max(minSearchPool, 4*limit) candidates
+	maxSearchContext   = 3  // clamp of SearchRequest.Context
 	defaultPerDocument = 3  // when SearchRequest.MaxPerDocument is 0
 )
 
@@ -115,16 +116,21 @@ func (e *Engine) hits(ctx context.Context, p rag.Principal, req rag.SearchReques
 	out := make([]rag.SearchHit, 0, limit)
 	docs := make([]rag.DocumentID, 0, limit)
 	seenHash, perDocCount := map[string]bool{}, map[rag.DocumentID]int{}
+	ids := make([]rag.ChunkID, len(fused))
+	for i, f := range fused {
+		ids[i] = f.ChunkID
+	}
+	chunks, err := e.st.GetChunks(ctx, p, ids)
+	if err != nil {
+		return nil, err
+	}
 	for _, f := range fused {
 		if len(out) == limit {
 			break
 		}
-		c, err := e.st.GetChunk(ctx, p, f.ChunkID)
-		if isNotFound(err) {
+		c, ok := chunks[f.ChunkID]
+		if !ok {
 			continue // replaced by a newer version since the ranking
-		}
-		if err != nil {
-			return nil, err
 		}
 		if seenHash[c.ChunkHash] || perDocCount[c.DocumentID] >= perDoc {
 			continue
@@ -141,6 +147,15 @@ func (e *Engine) hits(ctx context.Context, p rag.Principal, req rag.SearchReques
 	for i := range out {
 		ref := refs[out[i].Chunk.DocumentID]
 		out[i].Collection, out[i].Path = ref.Collection, ref.Path
+		if n := min(max(req.Context, 0), maxSearchContext); n > 0 {
+			around, err := e.st.ChunksAround(ctx, p, out[i].Chunk.DocumentID, out[i].Chunk.Ordinal, n)
+			if err != nil {
+				return nil, err
+			}
+			for _, c := range around {
+				out[i].Context = append(out[i].Context, rag.ContextChunk{Ordinal: c.Ordinal, StartLine: c.StartLine, EndLine: c.EndLine, Text: c.Text})
+			}
+		}
 	}
 	return out, nil
 }

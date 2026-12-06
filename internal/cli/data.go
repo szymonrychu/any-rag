@@ -130,7 +130,8 @@ func newSearchCmd() *cobra.Command {
 			if strings.TrimSpace(strings.Join(args, " ")) == "" {
 				return usagef("the search query is empty")
 			}
-			req := rag.SearchRequest{Query: strings.Join(args, " "), Collections: cols, Limit: k, Mode: rag.SearchMode(mode)}
+			n, _ := cmd.Flags().GetInt("context")
+			req := rag.SearchRequest{Query: strings.Join(args, " "), Collections: cols, Limit: k, Mode: rag.SearchMode(mode), Context: n}
 			return serve(cmd, func(ctx context.Context, svc rag.Service, p rag.Principal) (result, error) {
 				hits, err := svc.Search(ctx, p, req)
 				if err != nil {
@@ -151,6 +152,7 @@ func newSearchCmd() *cobra.Command {
 	cmd.Flags().StringSlice("collection", nil, "collection to search (repeatable; default all readable)")
 	cmd.Flags().Int("k", 10, "maximum hits")
 	cmd.Flags().String("mode", string(rag.SearchHybrid), "hybrid, vector or lexical")
+	cmd.Flags().Int("context", 0, "neighbouring chunks on each side of a hit, 0 to 3 (JSON output only)")
 	return cmd
 }
 

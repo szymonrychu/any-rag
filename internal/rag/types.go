@@ -221,6 +221,8 @@ type SearchRequest struct {
 	Mode        SearchMode `json:"mode,omitempty"`
 	// MaxPerDocument caps the hits of one document (0 means 3).
 	MaxPerDocument int `json:"max_per_document,omitempty"`
+	// Context adds the chunks within this many ordinals of each hit (0 to 3, clamped).
+	Context int `json:"context,omitempty"`
 }
 
 // SearchHit is one ranked result with its citation.
@@ -230,6 +232,17 @@ type SearchHit struct {
 	Path       string  `json:"path"`
 	Score      float64 `json:"score"`
 	Snippet    string  `json:"snippet"`
+	// Context holds the neighbouring chunks of the same document in ordinal
+	// order (before and after the hit), each with its own line range.
+	Context []ContextChunk `json:"context,omitempty"`
+}
+
+// ContextChunk is a neighbour of a hit; its lines cite it exactly.
+type ContextChunk struct {
+	Ordinal   int    `json:"ordinal"`
+	StartLine int    `json:"start_line"`
+	EndLine   int    `json:"end_line"`
+	Text      string `json:"text"`
 }
 
 // JobID identifies a queue job.
