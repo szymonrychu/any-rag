@@ -1,0 +1,29 @@
+## any-rag link
+
+Link the first document to the second, which must exist
+
+```
+any-rag link <collection>/<path> <collection>/<path> [flags]
+```
+
+### Options
+
+```
+  -h, --help              help for link
+  -o, --output string     output format: text or json (default "text")
+      --relation string   relation: relates_to (default), builds_on, derived_from, contradicts, supersedes or see_also
+```
+
+### Options inherited from parent commands
+
+```
+      --config string         path to the config file (default: $ANY_RAG_CONFIG, ./any-rag.yaml, user config dir)
+      --database-url string   database URL
+      --log-format string     log format: text or json
+      --log-level string      log level: debug, info, warn, error
+```
+
+### SEE ALSO
+
+* [any-rag](any-rag.md)	 - RAG service, CLI and MCP server in a single binary
+

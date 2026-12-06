@@ -124,6 +124,7 @@ func e2eScenario(t *testing.T, remote bool) {
 	}
 	run("", "ingest", docs, "--collection", "notes")
 	run("", "ingest", filepath.Join(docs, "*.md"), "--collection", "notes")
+	linkScenario(t, run)
 	run("# Stdin\n\nPelicans fish near the harbour.\n", "ingest", "-", "--collection", "notes", "--path", "inbox/pelican.md")
 
 	var hits []struct {
@@ -288,4 +289,26 @@ func startRemote(t *testing.T, bin, serverCfg, dir string) string {
 		t.Fatal(err)
 	}
 	return path
+}
+
+// linkScenario covers link, links, graph, unlink and ingest --link on the
+// notes collection (alpha.md and sub/beta.md are ingested).
+func linkScenario(t *testing.T, run func(stdin string, args ...string) string) {
+	t.Helper()
+	run("", "link", "notes/alpha.md", "notes/sub/beta.md", "--relation", "builds_on")
+	run("# Delta\n\nA document linked at ingest.\n", "ingest", "-", "--collection", "notes", "--path", "delta.md", "--link", "notes/alpha.md", "--relation", "see_also")
+	var ls []struct{ Relation, Origin string }
+	if err := json.Unmarshal([]byte(run("", "links", "notes/alpha.md", "-o", "json")), &ls); err != nil || len(ls) != 2 {
+		t.Fatalf("links of alpha = %+v, %v; want the manual and the ingest link", ls, err)
+	}
+	var g struct{ Nodes, Edges []json.RawMessage }
+	if err := json.Unmarshal([]byte(run("", "graph", "--collection", "notes", "-o", "json")), &g); err != nil || len(g.Nodes) != 3 || len(g.Edges) != 2 {
+		t.Fatalf("graph = %+v, %v; want 3 nodes and 2 edges", g, err)
+	}
+	if out := run("", "unlink", "notes/alpha.md", "notes/sub/beta.md"); !strings.Contains(out, "removed 1") {
+		t.Fatalf("unlink = %q", out)
+	}
+	if out := run("", "links", "notes/alpha.md"); strings.Contains(out, "beta.md") || !strings.Contains(out, "delta.md") {
+		t.Fatalf("links after unlink = %q", out)
+	}
 }

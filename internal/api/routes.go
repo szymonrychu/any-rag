@@ -56,6 +56,10 @@ func (s *Server) routes() []route {
 		api("POST /api/v1/collections/{c}/documents", (*Server).upload),
 		api("GET /api/v1/collections/{c}/documents/{path...}", (*Server).getDocument),
 		api("DELETE /api/v1/collections/{c}/documents/{path...}", (*Server).deleteDocument),
+		api("GET /api/v1/collections/{c}/links/{path...}", (*Server).links),
+		api("POST /api/v1/links", (*Server).link),
+		api("DELETE /api/v1/links", (*Server).unlink),
+		api("GET /api/v1/graph", (*Server).graph),
 		api("GET /api/v1/chunks/{id}", (*Server).getChunk),
 		api("POST /api/v1/search", (*Server).search),
 		api("GET /api/v1/jobs", (*Server).listJobs),
@@ -216,6 +220,10 @@ func (s *Server) upload(p rag.Principal, w http.ResponseWriter, r *http.Request)
 			_, disp, _ := mime.ParseMediaType(part.Header.Get("Content-Disposition"))
 			name := disp["filename"]
 			if name == "" {
+				// A link or relation field belongs to the file part before it.
+				if err := addLinkField(&req, part.FormName(), part); err != nil {
+					return err
+				}
 				continue
 			}
 			content, err := io.ReadAll(part)
@@ -238,12 +246,123 @@ func (s *Server) upload(p rag.Principal, w http.ResponseWriter, r *http.Request)
 	if len(req.Files) == 0 {
 		return badRequest{"no files in the request"}
 	}
+	q := r.URL.Query()
+	for i := range req.Files {
+		for _, target := range q["link"] {
+			to, err := parseRef("link", target)
+			if err != nil {
+				return err
+			}
+			req.Files[i].Links = append(req.Files[i].Links, rag.Link{To: to, Relation: rag.Relation(q.Get("relation"))})
+		}
+	}
 	res, err := s.o.Service.Ingest(r.Context(), p, req)
 	if err != nil {
 		return err
 	}
 	res.JobIDs = nonNil(res.JobIDs)
 	writeJSON(w, http.StatusAccepted, res)
+	return nil
+}
+
+// addLinkField handles a non-file multipart field of the last file: "link"
+// starts a link to <collection>/<path>, "relation" sets the relation of the
+// link before it.
+func addLinkField(req *rag.IngestRequest, name string, part io.Reader) error {
+	if name != "link" && name != "relation" {
+		return nil
+	}
+	if len(req.Files) == 0 {
+		return badRequest{name + " field must follow a file part"}
+	}
+	b, err := io.ReadAll(io.LimitReader(part, 4096))
+	if err != nil {
+		return err
+	}
+	f := &req.Files[len(req.Files)-1]
+	if name == "link" {
+		to, err := parseRef("link", string(b))
+		if err != nil {
+			return err
+		}
+		f.Links = append(f.Links, rag.Link{To: to})
+		return nil
+	}
+	if len(f.Links) == 0 {
+		return badRequest{"relation field must follow a link field"}
+	}
+	f.Links[len(f.Links)-1].Relation = rag.Relation(b)
+	return nil
+}
+
+// parseRef splits "<collection>/<path>" at the first slash.
+func parseRef(name, s string) (rag.DocRef, error) {
+	c, p, ok := strings.Cut(s, "/")
+	if !ok || c == "" || p == "" {
+		return rag.DocRef{}, badRequest{name + " must be <collection>/<path>"}
+	}
+	return rag.DocRef{Collection: c, Path: p}, nil
+}
+
+func (s *Server) link(p rag.Principal, w http.ResponseWriter, r *http.Request) error {
+	var l rag.Link
+	if err := decode(r, &l); err != nil {
+		return err
+	}
+	if l.Relation != "" && !l.Relation.Valid() {
+		return badRequest{fmt.Sprintf("unknown relation %q", l.Relation)}
+	}
+	if err := s.o.Service.Link(r.Context(), p, l); err != nil {
+		return err
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+func (s *Server) unlink(p rag.Principal, w http.ResponseWriter, r *http.Request) error {
+	q := r.URL.Query()
+	from, err := parseRef("from", q.Get("from"))
+	if err != nil {
+		return err
+	}
+	to, err := parseRef("to", q.Get("to"))
+	if err != nil {
+		return err
+	}
+	rel := rag.Relation(q.Get("relation"))
+	if rel != "" && !rel.Valid() {
+		return badRequest{fmt.Sprintf("unknown relation %q", rel)}
+	}
+	n, err := s.o.Service.Unlink(r.Context(), p, from, to, rel)
+	if err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, map[string]int{"removed": n})
+	return nil
+}
+
+func (s *Server) links(p rag.Principal, w http.ResponseWriter, r *http.Request) error {
+	ls, err := s.o.Service.Links(r.Context(), p, ref(r))
+	if err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, nonNil(ls))
+	return nil
+}
+
+func (s *Server) graph(p rag.Principal, w http.ResponseWriter, r *http.Request) error {
+	q := r.URL.Query()
+	req := rag.GraphRequest{Collections: q["collection"]}
+	var err error
+	if req.Limit, err = intParam(q, "limit", 1); err != nil {
+		return err
+	}
+	g, err := s.o.Service.Graph(r.Context(), p, req)
+	if err != nil {
+		return err
+	}
+	g.Nodes, g.Edges = nonNil(g.Nodes), nonNil(g.Edges)
+	writeJSON(w, http.StatusOK, g)
 	return nil
 }
 

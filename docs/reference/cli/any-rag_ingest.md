@@ -22,8 +22,10 @@ any-rag ingest <path|glob|-> ... [flags]
 ```
       --collection string   target collection (required)
   -h, --help                help for ingest
+      --link stringArray    link every ingested document to this existing <collection>/<path> (repeatable)
   -o, --output string       output format: text or json (default "text")
       --path string         document path used for stdin (-) (default "stdin.md")
+      --relation string     relation of the --link links: relates_to (default), builds_on, derived_from, contradicts, supersedes or see_also
       --wait                wait until the documents are embedded (--wait=false only queues them) (default true)
 ```
 

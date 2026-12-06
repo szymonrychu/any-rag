@@ -150,3 +150,9 @@ Non-obvious decisions, newest last. Each entry: date, decision, why.
 - The engine clamps the Graph limit (below 1: 50, above: 200) because the store treats a limit below 1 as unbounded. Link and Unlink authorize the write on `from` with `rules.AuthorizeWrite` and then the store checks again.
 - Ingest links are validated (relation, target readable as the caller) before the file is written, so a missing target fails that file with ErrNotFound and writes nothing (a target ingested in the same batch is not yet written, so it fails with ErrNotFound: link it in a second call); edges are added after the file, also for unchanged content (idempotent). Files before a failing one stay written, as for any ingest error.
 - The client sends ingest links as repeated `link=c/p` and `relation` multipart fields after each file part; the Unlink answer is read as `{"removed": n}` (route lands in step 3).
+
+## 2026-12-06 link surfaces (S-250 step 3)
+
+- Upload link fields: multipart `link` starts a link on the file part before it and `relation` sets the relation of the link before it (the order the client writes); query `link` (repeatable) and `relation` apply to every file of the request. `c/p` splits at the first slash. DELETE /links answers `{"removed": n}`.
+- MCP tool inputs cannot carry a real enum (the go-sdk jsonschema tag is a description), so the relation set is listed in the description and validated in the tool; an unknown relation is a tool error before the service is called.
+- CLI `ingest --link` applies to every ingested file; `--relation` is shared by link, unlink and ingest.

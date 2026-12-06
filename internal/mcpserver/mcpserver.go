@@ -102,10 +102,31 @@ type (
 		Collections []rag.Collection `json:"collections"`
 	}
 	ingestIn struct {
-		Collection string `json:"collection" jsonschema:"collection name"`
-		Path       string `json:"path" jsonschema:"document path inside the collection"`
-		Content    string `json:"content" jsonschema:"the markdown text"`
-		Wait       bool   `json:"wait,omitempty" jsonschema:"wait until the document is embedded"`
+		Collection string   `json:"collection" jsonschema:"collection name"`
+		Path       string   `json:"path" jsonschema:"document path inside the collection"`
+		Content    string   `json:"content" jsonschema:"the markdown text"`
+		Wait       bool     `json:"wait,omitempty" jsonschema:"wait until the document is embedded"`
+		Links      []linkTo `json:"links,omitempty" jsonschema:"links from this document to existing documents, created with it"`
+	}
+	linkTo struct {
+		Collection string `json:"collection" jsonschema:"collection of the target document"`
+		Path       string `json:"path" jsonschema:"path of the target document"`
+		Relation   string `json:"relation,omitempty" jsonschema:"one of relates_to (default), builds_on, derived_from, contradicts, supersedes, see_also"`
+	}
+	linkIn struct {
+		From     docIn  `json:"from" jsonschema:"the document that links (needs a write group)"`
+		To       docIn  `json:"to" jsonschema:"the existing document linked to"`
+		Relation string `json:"relation,omitempty" jsonschema:"one of relates_to (default), builds_on, derived_from, contradicts, supersedes, see_also; for unlink empty removes every relation"`
+	}
+	linksOut struct {
+		Links []rag.Link `json:"links"`
+	}
+	removedOut struct {
+		Removed int `json:"removed"`
+	}
+	graphIn struct {
+		Collections []string `json:"collections,omitempty" jsonschema:"collections to include; all readable when empty"`
+		Limit       int      `json:"limit,omitempty" jsonschema:"maximum number of documents, 1 to 200 (default 50)"`
 	}
 	deletedOut struct {
 		Deleted bool `json:"deleted"`
@@ -127,6 +148,10 @@ func New(svc rag.Service, principal PrincipalFunc, log *slog.Logger, opts Option
 	mcp.AddTool(s, &mcp.Tool{Name: "list_collections", Description: "List the collections of the caller's tenant.", Annotations: ro}, run(t, t.listCollections))
 	mcp.AddTool(s, &mcp.Tool{Name: "ingest", Description: "Store or update one markdown document (needs a write group)."}, run(t, t.ingest))
 	mcp.AddTool(s, &mcp.Tool{Name: "delete_document", Description: "Delete one document (needs a write group)."}, run(t, t.deleteDocument))
+	mcp.AddTool(s, &mcp.Tool{Name: "link", Description: "Link one document to another existing one with a typed relation (needs a write group on the source)."}, run(t, t.link))
+	mcp.AddTool(s, &mcp.Tool{Name: "unlink", Description: "Remove the links from one document to another (needs a write group on the source)."}, run(t, t.unlink))
+	mcp.AddTool(s, &mcp.Tool{Name: "links", Description: "List the readable links of a document, both directions.", Annotations: ro}, run(t, t.links))
+	mcp.AddTool(s, &mcp.Tool{Name: "graph", Description: "Show the most linked readable documents and the links among them.", Annotations: ro}, run(t, t.graph))
 	mcp.AddTool(s, &mcp.Tool{Name: "job_status", Description: "Get the status of an ingestion job by id.", Annotations: ro}, run(t, t.jobStatus))
 	return s
 }
@@ -288,8 +313,19 @@ func (t tools) ingest(ctx context.Context, p rag.Principal, in ingestIn) (rag.In
 	if err := errors.Join(checkDoc(docIn{in.Collection, in.Path}), check("content", in.Content, int(t.maxContent))); err != nil {
 		return rag.IngestResult{}, err
 	}
+	var links []rag.Link
+	for _, l := range in.Links {
+		rel, err := relation(l.Relation)
+		if err != nil {
+			return rag.IngestResult{}, err
+		}
+		if err := checkDoc(docIn{l.Collection, l.Path}); err != nil {
+			return rag.IngestResult{}, err
+		}
+		links = append(links, rag.Link{To: rag.DocRef{Collection: l.Collection, Path: l.Path}, Relation: rel})
+	}
 	res, err := t.svc.Ingest(ctx, p, rag.IngestRequest{Collection: in.Collection, Wait: in.Wait,
-		Files: []rag.IngestFile{{Path: in.Path, Content: []byte(in.Content)}}})
+		Files: []rag.IngestFile{{Path: in.Path, Content: []byte(in.Content), Links: links}}})
 	res.JobIDs = nonNil(res.JobIDs)
 	return res, err
 }
@@ -307,6 +343,64 @@ func (t tools) jobStatus(ctx context.Context, p rag.Principal, in idIn) (rag.Job
 		return rag.Job{}, err
 	}
 	return t.svc.Job(ctx, p, rag.JobID(in.ID))
+}
+
+// relation validates an optional relation name.
+func relation(s string) (rag.Relation, error) {
+	r := rag.Relation(s)
+	if r != "" && !r.Valid() {
+		return "", invalid{"relation must be relates_to, builds_on, derived_from, contradicts, supersedes or see_also"}
+	}
+	return r, nil
+}
+
+// linkArgs validates the two documents and the relation of link and unlink.
+func linkArgs(in linkIn) (from, to rag.DocRef, rel rag.Relation, err error) {
+	if err = errors.Join(checkDoc(in.From), checkDoc(in.To)); err != nil {
+		return
+	}
+	rel, err = relation(in.Relation)
+	return rag.DocRef(in.From), rag.DocRef(in.To), rel, err
+}
+
+func (t tools) link(ctx context.Context, p rag.Principal, in linkIn) (rag.Link, error) {
+	from, to, rel, err := linkArgs(in)
+	if err != nil {
+		return rag.Link{}, err
+	}
+	l := rag.Link{From: from, To: to, Relation: rel}
+	if l.Relation == "" {
+		l.Relation = rag.RelationRelatesTo
+	}
+	return l, t.svc.Link(ctx, p, l)
+}
+
+func (t tools) unlink(ctx context.Context, p rag.Principal, in linkIn) (removedOut, error) {
+	from, to, rel, err := linkArgs(in)
+	if err != nil {
+		return removedOut{}, err
+	}
+	n, err := t.svc.Unlink(ctx, p, from, to, rel)
+	return removedOut{Removed: n}, err
+}
+
+func (t tools) links(ctx context.Context, p rag.Principal, in docIn) (linksOut, error) {
+	if err := checkDoc(in); err != nil {
+		return linksOut{}, err
+	}
+	ls, err := t.svc.Links(ctx, p, rag.DocRef(in))
+	return linksOut{Links: nonNil(ls)}, err
+}
+
+func (t tools) graph(ctx context.Context, p rag.Principal, in graphIn) (rag.Graph, error) {
+	for _, c := range in.Collections {
+		if err := check("collections", c, MaxName); err != nil {
+			return rag.Graph{}, err
+		}
+	}
+	g, err := t.svc.Graph(ctx, p, rag.GraphRequest{Collections: in.Collections, Limit: in.Limit})
+	g.Nodes, g.Edges = nonNil(g.Nodes), nonNil(g.Edges)
+	return g, err
 }
 
 func nonNil[T any](s []T) []T {

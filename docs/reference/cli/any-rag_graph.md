@@ -1,0 +1,30 @@
+## any-rag graph
+
+Show the most linked documents and the links among them
+
+```
+any-rag graph [flags]
+```
+
+### Options
+
+```
+      --collection strings   collection to include (repeatable; default all readable)
+  -h, --help                 help for graph
+      --limit int            maximum documents, at most 200 (default 50)
+  -o, --output string        output format: text or json (default "text")
+```
+
+### Options inherited from parent commands
+
+```
+      --config string         path to the config file (default: $ANY_RAG_CONFIG, ./any-rag.yaml, user config dir)
+      --database-url string   database URL
+      --log-format string     log format: text or json
+      --log-level string      log level: debug, info, warn, error
+```
+
+### SEE ALSO
+
+* [any-rag](any-rag.md)	 - RAG service, CLI and MCP server in a single binary
+
