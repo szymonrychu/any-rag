@@ -26,13 +26,14 @@ func (s *Store) SetCollectionSpace(ctx context.Context, p rag.Principal, name st
 }
 
 // MissingEmbeddings lists chunk hashes of the collection without an embedding in its space.
-func (s *Store) MissingEmbeddings(ctx context.Context, p rag.Principal, collection string, limit int) ([]rag.Chunk, error) {
+func (s *Store) MissingEmbeddings(ctx context.Context, p rag.Principal, collection, after string, limit int) ([]rag.Chunk, error) {
 	rows, err := s.ro.QueryContext(ctx, `SELECT c.chunk_hash, MIN(c.heading_path), MIN(c.text) FROM chunks c
 		JOIN documents d ON d.tenant_id = c.tenant_id AND d.id = c.document_id
 		JOIN collections col ON col.tenant_id = d.tenant_id AND col.id = d.collection_id
 		WHERE c.tenant_id = ? AND col.name = ? AND d.deleted_at IS NULL
+		AND c.chunk_hash > ?
 		AND NOT EXISTS (SELECT 1 FROM embeddings e WHERE e.tenant_id = c.tenant_id AND e.space_id = col.space_id AND e.chunk_hash = c.chunk_hash)
-		GROUP BY c.chunk_hash ORDER BY c.chunk_hash LIMIT ?`, p.TenantID, collection, limit)
+		GROUP BY c.chunk_hash ORDER BY c.chunk_hash LIMIT ?`, p.TenantID, collection, after, limit)
 	if err != nil {
 		return nil, err
 	}

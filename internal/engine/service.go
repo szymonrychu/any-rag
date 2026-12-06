@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 
 	"github.com/google/uuid"
 	"github.com/szymonrychu/any-rag/internal/embed"
@@ -187,11 +188,17 @@ func (e *Engine) embedHandler(ctx context.Context, j queue.Claimed) error {
 	if !has {
 		return queue.Permanent(fmt.Errorf("collection %q: no configured embedder for space %d", col.Name, col.SpaceID))
 	}
-	for settled := 0; ; {
+	// after is the keyset cursor of the pass over the missing hashes. A pass
+	// that reaches the end rescans from the start for versions written
+	// meanwhile. A batch failing permanently is logged and skipped, and its
+	// error returned once the other batches are embedded.
+	var after string
+	var failed error
+	for settled, rescan := 0, false; ; {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		missing, err := e.st.MissingEmbeddings(ctx, sys, col.Name, embedBatch)
+		missing, err := e.st.MissingEmbeddings(ctx, sys, col.Name, after, embedBatch)
 		if err != nil {
 			return err
 		}
@@ -202,18 +209,25 @@ func (e *Engine) embedHandler(ctx context.Context, j queue.Claimed) error {
 			if err := e.st.PutEmbeddings(ctx, sys, col.SpaceID, nil); err != nil {
 				return err
 			}
-			if missing, err = e.st.MissingEmbeddings(ctx, sys, col.Name, embedBatch); err != nil {
-				return err
+			if after == "" || failed != nil {
+				return failed
 			}
-			if len(missing) == 0 {
-				return nil
-			}
+			after, rescan = "", true
+			continue
+		}
+		if rescan {
 			if settled++; settled > maxSettleRounds {
 				return fmt.Errorf("collection %q: still changing after %d rounds", col.Name, maxSettleRounds)
 			}
+			rescan = false
 		}
+		after = missing[len(missing)-1].ChunkHash
 		if err := e.embed(ctx, sys, emb, col.SpaceID, missing); err != nil {
-			return err
+			if !queue.IsPermanent(err) {
+				return err
+			}
+			slog.Warn("embed batch skipped", "collection", col.Name, "error", err)
+			failed = err
 		}
 	}
 }

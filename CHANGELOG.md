@@ -6,6 +6,7 @@
 ### Fixed
 
 - Search ranks a wider candidate pool (max(50, 4 x limit) per list), drops repeated chunks (same chunk hash), keeps at most 3 hits per document (`max_per_document` in the API request) and clamps `limit` to 100 in the engine.
+- Bulk embedding pages missing chunk hashes with a keyset cursor, marks ready only the documents of the batch it stored, and skips a batch that fails permanently instead of abandoning the others.
 
 ## v0.2.0 - 2026-12-06
 
