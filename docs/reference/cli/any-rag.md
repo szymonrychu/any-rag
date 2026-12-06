@@ -14,6 +14,7 @@ RAG service, CLI and MCP server in a single binary
 
 ### SEE ALSO
 
+* [any-rag admin](any-rag_admin.md)	 - Administer the local database (full backup export and import)
 * [any-rag collections](any-rag_collections.md)	 - List, create and delete collections
 * [any-rag config](any-rag_config.md)	 - Inspect the effective configuration
 * [any-rag delete](any-rag_delete.md)	 - Delete a document
