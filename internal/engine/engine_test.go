@@ -608,3 +608,21 @@ func TestSearchContextNeighbours(t *testing.T) {
 		}
 	}
 }
+
+func TestSearchQueriesFuseHitsOfEveryQuery(t *testing.T) {
+	files := []rag.IngestFile{{Path: "a.md", Content: []byte("# A\n\nalpha apples\n")}, {Path: "b.md", Content: []byte("# B\n\nbeta bananas\n")}}
+	got := searchPaths(t, files, rag.SearchRequest{Query: "apples", Queries: []string{"bananas"}, Mode: rag.SearchLexical})
+	if len(got) != 2 {
+		t.Fatalf("paths = %v, want both documents", got)
+	}
+}
+
+func TestSearchHitsReportSimilarityAndLexicalMatch(t *testing.T) {
+	files := []rag.IngestFile{{Path: "a.md", Content: []byte("# A\n\nalpha apples\n")}}
+	for mode, want := range map[rag.SearchMode][2]bool{rag.SearchHybrid: {true, true}, rag.SearchLexical: {false, true}, rag.SearchVector: {true, false}} {
+		hits := searchHits(t, files, rag.SearchRequest{Query: "apples", Mode: mode})
+		if len(hits) != 1 || (hits[0].Similarity != 0) != want[0] || hits[0].LexicalMatched != want[1] {
+			t.Fatalf("%s: hits = %+v, want similarity set %v and lexical_matched %v", mode, hits, want[0], want[1])
+		}
+	}
+}

@@ -52,10 +52,8 @@ func mcpCall(t *testing.T, s *mcp.ClientSession, name string, args map[string]an
 
 type mcpHits struct {
 	Hits []struct {
-		Path  string `json:"path"`
-		Chunk struct {
-			ID string `json:"id"`
-		} `json:"chunk"`
+		Path string `json:"path"`
+		Text string `json:"text"`
 	} `json:"hits"`
 }
 
@@ -90,9 +88,11 @@ func mcpScenario(t *testing.T, s *mcp.ClientSession, col string) {
 	if e := mcpCall(t, s, "get_document", map[string]any{"collection": col, "path": "zoo/giraffe.md"}, &doc); e != "" || doc.Status != "ready" {
 		t.Fatalf("get_document = %+v %q", doc, e)
 	}
-	var chunk struct{ Text string }
-	if e := mcpCall(t, s, "get_chunk", map[string]any{"id": hits.Hits[0].Chunk.ID}, &chunk); e != "" || !strings.Contains(chunk.Text, "acacia") {
-		t.Fatalf("get_chunk = %+v %q", chunk, e)
+	if !strings.Contains(hits.Hits[0].Text, "acacia") {
+		t.Fatalf("hit text = %q", hits.Hits[0].Text)
+	}
+	if e := mcpCall(t, s, "get_chunk", map[string]any{"id": "nope"}, nil); e != "not found" {
+		t.Fatalf("get_chunk of an unknown id = %q, want not found", e)
 	}
 	var job struct{ Status string }
 	if e := mcpCall(t, s, "job_status", map[string]any{"id": ing.JobIDs[0]}, &job); e != "" || job.Status != "done" {

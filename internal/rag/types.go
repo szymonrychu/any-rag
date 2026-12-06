@@ -215,7 +215,10 @@ func (m SearchMode) Valid() bool {
 
 // SearchRequest is a query against one or more collections.
 type SearchRequest struct {
-	Query       string     `json:"query"`
+	Query string `json:"query"`
+	// Queries are extra phrasings of the question; every query runs the same
+	// retrieval and all ranked lists fuse in one pass.
+	Queries     []string   `json:"queries,omitempty"`
 	Collections []string   `json:"collections,omitempty"`
 	Limit       int        `json:"limit,omitempty"`
 	Mode        SearchMode `json:"mode,omitempty"`
@@ -232,6 +235,10 @@ type SearchHit struct {
 	Path       string  `json:"path"`
 	Score      float64 `json:"score"`
 	Snippet    string  `json:"snippet"`
+	// Similarity is the best cosine similarity of the hit (0 when no vector list held it).
+	Similarity float64 `json:"similarity"`
+	// LexicalMatched tells that the full-text list held the hit.
+	LexicalMatched bool `json:"lexical_matched"`
 	// Context holds the neighbouring chunks of the same document in ordinal
 	// order (before and after the hit), each with its own line range.
 	Context []ContextChunk `json:"context,omitempty"`
