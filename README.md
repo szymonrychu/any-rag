@@ -12,7 +12,7 @@ Build from source with Go (the module needs no cgo):
 
     go install github.com/szymonrychu/any-rag/cmd/any-rag@latest
 
-Release zips and the container image `ghcr.io/szymonrychu/any-rag` come with the first release.
+Release zips and the container image `ghcr.io/szymonrychu/any-rag` come with the first release; see [install from a release zip](docs/running/install.md).
 
 ## Quickstart
 
@@ -23,11 +23,11 @@ Local CLI, from a checkout (the first run downloads the 90 MB embedding model):
     any-rag ingest notes --collection notes
     any-rag search "how are hits cited" --collection notes
 
-Full walk-throughs: [local CLI](docs/quickstart/local-cli.md), [service and container](docs/quickstart/service.md), [MCP over stdio](docs/quickstart/mcp-stdio.md), [MCP over HTTP](docs/quickstart/mcp-http.md), [remote client](docs/quickstart/remote-client.md).
+Full walk-throughs: [local CLI](docs/quickstart/local-cli.md), [service and container](docs/quickstart/service.md), [MCP over stdio](docs/quickstart/mcp-stdio.md), [MCP over HTTP](docs/quickstart/mcp-http.md), [remote client](docs/quickstart/remote-client.md). One page per run mode (local CLI, compose, Kubernetes chart, MCP stdio and HTTP, remote client, web UI): [docs/running](docs/running/README.md).
 
 ## Examples
 
-Each directory has its own validated config: [local-cli](examples/local-cli), [mcp-stdio](examples/mcp-stdio), [mcp-http](examples/mcp-http), [remote-client](examples/remote-client), [oidc](examples/oidc), [sync](examples/sync).
+Each directory has its own validated config: [local-cli](examples/local-cli), [mcp-stdio](examples/mcp-stdio), [mcp-http](examples/mcp-http), [remote-client](examples/remote-client), [oidc](examples/oidc), [sync](examples/sync), [service](examples/service), [kubernetes](examples/kubernetes), [web-ui](examples/web-ui).
 
 ## Documentation
 

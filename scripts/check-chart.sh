@@ -12,7 +12,7 @@ base="--set insecure=true"
 n=$(git ls-files | grep -Ec '(^|/)Chart\.yaml$' || true)
 [ "$n" = 1 ] || { echo "want exactly one chart, found $n" >&2; exit 1; }
 
-for args in "" "-f $pg"; do
+for args in "" "-f $pg" "-f examples/kubernetes/values.yaml"; do
   # shellcheck disable=SC2086
   helm lint --strict $chart $args
   # shellcheck disable=SC2086

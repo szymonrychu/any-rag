@@ -1,0 +1,25 @@
+# Web UI on the local machine: `any-rag ui` serves it over this local database
+# (or over the remote when remote.url is set) as one fixed principal, so it
+# stays on loopback. For a shared UI run `serve` with the ui role behind OIDC.
+database:
+  driver: sqlite
+  url: file:./ui.db
+
+embedders:
+  minilm:
+    kind: local
+    model: sentence-transformers/all-MiniLM-L6-v2
+
+collections:
+  - name: notes
+    embedder: minilm
+
+access:
+  rules:
+    - collection: "*"
+      path: "**"
+      read: [users]
+      write: [users]
+
+server:
+  listen: 127.0.0.1:7880

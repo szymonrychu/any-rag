@@ -1,0 +1,47 @@
+# Kubernetes via charts/any-rag: OIDC in front, external Postgres, secrets by reference.
+# Create the two Secrets yourself (the chart never holds values):
+#   kubectl create secret generic any-rag-db --from-literal=url="<postgres url with credentials>"
+#   kubectl create secret generic any-rag-ui --from-literal=session-key="<32 or more random characters>"
+# Pin image.tag for a checkout install; the OCI chart defaults it to its own version.
+image:
+  tag: 0.1.0
+insecure: false
+config:
+  embedders:
+    minilm:
+      kind: local
+      model: sentence-transformers/all-MiniLM-L6-v2
+  collections:
+    - name: docs
+      embedder: minilm
+  access:
+    rules:
+      - collection: docs
+        path: "**"
+        read: [users]
+        write: [users]
+  server:
+    public_url: https://any-rag.example.com
+  auth:
+    oidc:
+      issuer: https://idp.example.com/realms/example
+      audience: any-rag
+      client_id: any-rag
+database:
+  driver: postgres
+secretEnv:
+  databaseUrl:
+    secretName: any-rag-db
+  uiSessionKey:
+    secretName: any-rag-ui
+ingress:
+  enabled: true
+  className: nginx
+  hosts:
+    - host: any-rag.example.com
+      paths:
+        - path: /
+          pathType: Prefix
+  tls:
+    - secretName: any-rag-tls
+      hosts: [any-rag.example.com]
