@@ -1,0 +1,64 @@
+{"id": "q01", "query": "How does the system know a file was already ingested and skip it?", "type": "nl", "gold": [{"path": "docs/concepts.md", "start_line": 3, "end_line": 3}]}
+{"id": "q02", "query": "Into what units are documents divided before they are embedded?", "type": "nl", "gold": [{"path": "docs/concepts.md", "start_line": 5, "end_line": 5}]}
+{"id": "q03", "query": "Why are vectors from two different models never mixed in one search?", "type": "nl", "gold": [{"path": "docs/concepts.md", "start_line": 9, "end_line": 9}]}
+{"id": "q04", "query": "When does a freshly ingested document become searchable?", "type": "nl", "gold": [{"path": "docs/concepts.md", "start_line": 11, "end_line": 11}]}
+{"id": "q05", "query": "What keeps one customer's data separate from another's?", "type": "nl", "gold": [{"path": "docs/concepts.md", "start_line": 13, "end_line": 13}]}
+{"id": "q06", "query": "Which search styles are available and which one is the default?", "type": "nl", "gold": [{"path": "docs/concepts.md", "start_line": 15, "end_line": 15}]}
+{"id": "q07", "query": "How do I check that the downloaded release archive is not corrupted?", "type": "nl", "gold": [{"path": "docs/running/install.md", "start_line": 13, "end_line": 17}]}
+{"id": "q08", "query": "Does the binary need any runtime or compiler support to run?", "type": "nl", "gold": [{"path": "docs/running/install.md", "start_line": 27, "end_line": 27}]}
+{"id": "q09", "query": "Why does the pod crash right after a default chart install?", "type": "nl", "gold": [{"path": "docs/running/kubernetes.md", "start_line": 5, "end_line": 5}]}
+{"id": "q10", "query": "How can I reach the deployed service from my laptop without an ingress?", "type": "nl", "gold": [{"path": "docs/running/kubernetes.md", "start_line": 21, "end_line": 21}]}
+{"id": "q11", "query": "What do I run to authenticate against a remote instance from a script without logging in?", "type": "nl", "gold": [{"path": "docs/running/remote-client.md", "start_line": 13, "end_line": 13}]}
+{"id": "q12", "query": "Is the compose database protected by a password?", "type": "nl", "gold": [{"path": "docs/quickstart/service.md", "start_line": 20, "end_line": 20}, {"path": "docs/running/service-compose.md", "start_line": 20, "end_line": 20}]}
+{"id": "q13", "query": "Which identity provider settings must exist before the server can validate tokens?", "type": "nl", "gold": [{"path": "docs/guides/oidc-and-access.md", "start_line": 7, "end_line": 12}]}
+{"id": "q14", "query": "How do I make the groups come from a nested field in the access token?", "type": "nl", "gold": [{"path": "docs/guides/oidc-and-access.md", "start_line": 20, "end_line": 22}]}
+{"id": "q15", "query": "What happens when a token has a malformed tenant value?", "type": "nl", "gold": [{"path": "docs/guides/oidc-and-access.md", "start_line": 28, "end_line": 28}]}
+{"id": "q16", "query": "What happens to my push when someone changed the same document on the other side?", "type": "nl", "gold": [{"path": "docs/guides/sync.md", "start_line": 11, "end_line": 11}]}
+{"id": "q17", "query": "What should I do when a pull fails because my cursor is too old?", "type": "nl", "gold": [{"path": "docs/guides/sync.md", "start_line": 17, "end_line": 17}]}
+{"id": "q18", "query": "How long are deletion records kept so peers can learn about removals?", "type": "nl", "gold": [{"path": "docs/guides/sync.md", "start_line": 17, "end_line": 17}, {"path": "docs/reference/config.md", "start_line": 54, "end_line": 54}]}
+{"id": "q19", "query": "How do I move a whole collection to another machine without a network?", "type": "nl", "gold": [{"path": "docs/guides/sync.md", "start_line": 23, "end_line": 23}]}
+{"id": "q20", "query": "How do I run the embedding model without any external API?", "type": "nl", "gold": [{"path": "docs/guides/embedders.md", "start_line": 7, "end_line": 16}]}
+{"id": "q21", "query": "Where is the local model stored once it has been downloaded?", "type": "nl", "gold": [{"path": "docs/guides/embedders.md", "start_line": 16, "end_line": 16}]}
+{"id": "q22", "query": "Why must I always state the vector size for a hosted embedding provider?", "type": "nl", "gold": [{"path": "docs/guides/embedders.md", "start_line": 32, "end_line": 32}]}
+{"id": "q23", "query": "What triggers a full re-embed of a collection?", "type": "nl", "gold": [{"path": "docs/guides/embedders.md", "start_line": 36, "end_line": 36}]}
+{"id": "q24", "query": "Can one deployment use a cheap model for some collections and a paid one for others?", "type": "nl", "gold": [{"path": "docs/guides/embedders.md", "start_line": 40, "end_line": 40}]}
+{"id": "q25", "query": "Which database extension is required for shared deployments?", "type": "nl", "gold": [{"path": "docs/guides/operations.md", "start_line": 5, "end_line": 5}]}
+{"id": "q26", "query": "How do I keep the database password out of the config file?", "type": "nl", "gold": [{"path": "docs/guides/operations.md", "start_line": 13, "end_line": 13}]}
+{"id": "q27", "query": "What does a worker do and when is a job considered dead?", "type": "nl", "gold": [{"path": "docs/guides/operations.md", "start_line": 17, "end_line": 17}]}
+{"id": "q28", "query": "Which endpoint should I use as the liveness probe?", "type": "nl", "gold": [{"path": "docs/guides/operations.md", "start_line": 23, "end_line": 25}]}
+{"id": "q29", "query": "How can I alert on stuck background work?", "type": "nl", "gold": [{"path": "docs/guides/operations.md", "start_line": 35, "end_line": 35}]}
+{"id": "q30", "query": "How do I back up a SQLite-backed instance safely?", "type": "nl", "gold": [{"path": "docs/guides/operations.md", "start_line": 47, "end_line": 50}]}
+{"id": "q31", "query": "What must I do after a backup may have leaked?", "type": "nl", "gold": [{"path": "docs/guides/operations.md", "start_line": 59, "end_line": 59}]}
+{"id": "q32", "query": "Why can I not take a backup by exec-ing into the running pod?", "type": "nl", "gold": [{"path": "docs/guides/admin-backup.md", "start_line": 59, "end_line": 59}]}
+{"id": "q33", "query": "What must be stopped before exporting or importing a full database copy?", "type": "nl", "gold": [{"path": "docs/guides/admin-backup.md", "start_line": 52, "end_line": 52}]}
+{"id": "q34", "query": "Which privileges does the operator need for the whole-database backup commands?", "type": "nl", "gold": [{"path": "docs/guides/admin-backup.md", "start_line": 3, "end_line": 3}, {"path": "docs/guides/admin-backup.md", "start_line": 7, "end_line": 7}]}
+{"id": "q35", "query": "Is it possible to restore an archive created by a newer version of the program?", "type": "nl", "gold": [{"path": "docs/guides/admin-backup.md", "start_line": 53, "end_line": 53}]}
+{"id": "q36", "query": "What is the default maximum number of attempts before a job is given up?", "type": "nl", "gold": [{"path": "docs/reference/config.md", "start_line": 53, "end_line": 53}]}
+{"id": "q37", "query": "Which setting changes the address the server listens on?", "type": "nl", "gold": [{"path": "docs/reference/config.md", "start_line": 45, "end_line": 45}]}
+{"id": "q38", "query": "How does the text-only search skip the semantic side from the command line?", "type": "nl", "gold": [{"path": "docs/quickstart/local-cli.md", "start_line": 22, "end_line": 22}]}
+{"id": "q39", "query": "How large is the embedding model that gets fetched on first use?", "type": "nl", "gold": [{"path": "docs/quickstart/local-cli.md", "start_line": 3, "end_line": 3}]}
+{"id": "q40", "query": "Which operations can an MCP client call over standard input?", "type": "nl", "gold": [{"path": "docs/quickstart/mcp-stdio.md", "start_line": 3, "end_line": 3}]}
+{"id": "q41", "query": "Where does the server expose its tool protocol over the network?", "type": "nl", "gold": [{"path": "docs/running/mcp-http.md", "start_line": 3, "end_line": 3}]}
+{"id": "q42", "query": "Can the browser interface run on my own machine against the local database?", "type": "nl", "gold": [{"path": "docs/running/web-ui.md", "start_line": 5, "end_line": 5}]}
+{"id": "q43", "query": "How are search results attributed to their source?", "type": "nl", "gold": [{"path": "examples/local-cli/notes/hello.md", "start_line": 7, "end_line": 7}]}
+{"id": "q44", "query": "tombstone retention", "type": "keyword", "gold": [{"path": "docs/guides/sync.md", "start_line": 17, "end_line": 17}, {"path": "docs/reference/config.md", "start_line": 54, "end_line": 54}]}
+{"id": "q45", "query": "pgvector", "type": "keyword", "gold": [{"path": "docs/guides/operations.md", "start_line": 5, "end_line": 5}]}
+{"id": "q46", "query": "queue lease", "type": "keyword", "gold": [{"path": "docs/reference/config.md", "start_line": 52, "end_line": 52}, {"path": "docs/guides/operations.md", "start_line": 17, "end_line": 17}]}
+{"id": "q47", "query": "session_key rotate", "type": "keyword", "gold": [{"path": "docs/guides/operations.md", "start_line": 59, "end_line": 59}]}
+{"id": "q48", "query": "groups_prefix groups_map", "type": "keyword", "gold": [{"path": "docs/guides/oidc-and-access.md", "start_line": 23, "end_line": 24}]}
+{"id": "q49", "query": "kubectl scale replicas 0", "type": "keyword", "gold": [{"path": "docs/guides/admin-backup.md", "start_line": 63, "end_line": 68}]}
+{"id": "q50", "query": "--replace import", "type": "keyword", "gold": [{"path": "docs/guides/admin-backup.md", "start_line": 51, "end_line": 51}]}
+{"id": "q51", "query": "port-forward readyz", "type": "keyword", "gold": [{"path": "docs/running/kubernetes.md", "start_line": 21, "end_line": 21}]}
+{"id": "q52", "query": "sha256sum checksums.txt", "type": "keyword", "gold": [{"path": "docs/running/install.md", "start_line": 13, "end_line": 17}]}
+{"id": "q53", "query": "query_prefix doc_prefix", "type": "keyword", "gold": [{"path": "docs/reference/config.md", "start_line": 20, "end_line": 21}]}
+{"id": "q54", "query": "Compare how the local model and an API-based embedder are configured", "type": "multi", "gold": [{"path": "docs/guides/embedders.md", "start_line": 7, "end_line": 14}, {"path": "docs/guides/embedders.md", "start_line": 20, "end_line": 30}]}
+{"id": "q55", "query": "What do the readiness check and the dead-job metric tell an operator about health?", "type": "multi", "gold": [{"path": "docs/guides/operations.md", "start_line": 26, "end_line": 26}, {"path": "docs/guides/operations.md", "start_line": 35, "end_line": 35}]}
+{"id": "q56", "query": "How do sync conflicts and tombstones interact with a full pull?", "type": "multi", "gold": [{"path": "docs/guides/sync.md", "start_line": 11, "end_line": 11}, {"path": "docs/guides/sync.md", "start_line": 19, "end_line": 19}]}
+{"id": "q57", "query": "Which secrets need protecting in a backup and how are they kept out of files?", "type": "multi", "gold": [{"path": "docs/guides/operations.md", "start_line": 13, "end_line": 13}, {"path": "docs/guides/operations.md", "start_line": 56, "end_line": 57}]}
+{"id": "q58", "query": "What changes between running the interface locally and in a shared deployment?", "type": "multi", "gold": [{"path": "docs/running/web-ui.md", "start_line": 5, "end_line": 6}]}
+{"id": "q59", "query": "How do I configure the Redis cache for query results?", "type": "nl", "gold": []}
+{"id": "q60", "query": "Which GPU models can accelerate embedding?", "type": "nl", "gold": []}
+{"id": "q61", "query": "How do I enable Kerberos single sign-on?", "type": "nl", "gold": []}
+{"id": "q62", "query": "What is the pricing of the hosted offering?", "type": "nl", "gold": []}
+{"id": "q63", "query": "reranker cross-encoder", "type": "keyword", "gold": []}
+{"id": "q64", "query": "How do I translate documents into French during ingest?", "type": "nl", "gold": []}

@@ -71,3 +71,29 @@ run = "scripts/check-hygiene.sh"
 [tasks."check:examples"]
 description = "Check every config example passes config validate (helm renders the Kubernetes values example)"
 run = "go build -o dist/any-rag-check ./cmd/any-rag && scripts/check-examples.sh dist/any-rag-check"
+
+[tasks.eval]
+description = "Index docs/ and examples/ into a temp SQLite collection (local MiniLM) and score testdata/eval/docs.jsonl; extra args go to any-rag eval (for example --compare docs/eval/baseline.json)"
+run = '''
+set -eu
+root=$PWD
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+mkdir "$tmp/corpus"
+cp -r docs examples "$tmp/corpus/"
+cat >"$tmp/any-rag.yaml" <<YAML
+database: {driver: sqlite, url: "file:$tmp/eval.db"}
+embedders:
+  minilm: {kind: local, model: sentence-transformers/all-MiniLM-L6-v2}
+collections:
+  - {name: eval, embedder: minilm}
+access:
+  rules:
+    - {collection: "*", path: "**", read: [users], write: [users]}
+YAML
+go build -o "$tmp/any-rag" ./cmd/any-rag
+cd "$tmp"
+./any-rag models pull
+./any-rag ingest corpus --collection eval
+./any-rag eval -f "$root/testdata/eval/docs.jsonl" --collection eval --out "$root/docs/eval/baseline.json" "$@"
+'''
