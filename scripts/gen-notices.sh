@@ -6,8 +6,18 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 out=${1:-THIRD_PARTY_NOTICES}
 rm -rf "$out"
-# segmentio/asm is MIT-0 with a license file go-licenses cannot detect (see mise licenses).
-go-licenses save ./cmd/... --ignore github.com/segmentio/asm --save_path="$out"
+# Dependencies differ per platform, so collect every GOOS the goreleaser config builds
+# (linux, darwin, windows) and merge them; go-licenses save needs a fresh dir per run.
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+mkdir -p "$out"
+for goos in linux darwin windows; do
+  # segmentio/asm is MIT-0 with a license file go-licenses cannot detect (see mise licenses).
+  GOOS=$goos go-licenses save ./cmd/... --ignore github.com/segmentio/asm --save_path="$tmp/$goos"
+  cp -Rn "$tmp/$goos/." "$out/"
+done
+# At least one Go module license must exist before htmx is added.
+test -n "$(find "$out" -type f -name 'LICENSE*' | head -n 1)" || { echo "no Go module licenses generated" >&2; exit 1; }
 mkdir -p "$out/htmx"
 cp internal/web/static/htmx.LICENSE "$out/htmx/LICENSE"
 cat >"$out/README.txt" <<'TXT'
@@ -16,4 +26,3 @@ Third-party notices for any-rag.
 Each directory holds the license texts of a Go module linked into the binary.
 htmx/ is the vendored htmx script served by the web UI.
 TXT
-test -n "$(find "$out" -type f -name 'LICENSE*' | head -n 1)" || { echo "no license files generated" >&2; exit 1; }
