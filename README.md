@@ -12,7 +12,7 @@ Build from source with Go (the module needs no cgo):
 
     go install github.com/szymonrychu/any-rag/cmd/any-rag@latest
 
-Release zips and the container image `ghcr.io/szymonrychu/any-rag` come with the first release; see [install from a release zip](docs/running/install.md).
+Release zips and the container image `ghcr.io/szymonrychu/any-rag` are published with each release on GitHub Releases; see [install from a release zip](docs/running/install.md).
 
 ## Quickstart
 

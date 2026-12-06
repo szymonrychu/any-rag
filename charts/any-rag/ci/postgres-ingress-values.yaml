@@ -1,7 +1,7 @@
 # Postgres and Ingress: CI renders this to prove the second shape.
 replicaCount: 2
 image:
-  tag: 0.1.0
+  tag: 0.2.0
 insecure: false
 config:
   server:
