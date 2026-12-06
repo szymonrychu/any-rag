@@ -16,6 +16,7 @@ import (
 const (
 	defaultSearchLimit = 10 // when SearchRequest.Limit is 0
 	maxSearchLimit     = 100
+	maxSearchQueries   = 8
 	minSearchPool      = 50 // each ranked list holds max(minSearchPool, 4*limit) candidates
 	maxSearchContext   = 3  // clamp of SearchRequest.Context
 	defaultPerDocument = 3  // when SearchRequest.MaxPerDocument is 0
@@ -38,6 +39,9 @@ func (e *Engine) Search(ctx context.Context, p rag.Principal, req rag.SearchRequ
 	}
 	if len(queries) == 0 {
 		return nil, fmt.Errorf("search query is empty: %w", rag.ErrInvalid)
+	}
+	if len(queries) > maxSearchQueries {
+		return nil, fmt.Errorf("too many queries: %d, at most %d allowed: %w", len(queries), maxSearchQueries, rag.ErrInvalid)
 	}
 	mode := req.Mode
 	if mode == "" {

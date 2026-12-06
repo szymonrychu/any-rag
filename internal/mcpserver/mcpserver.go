@@ -61,7 +61,7 @@ func Fixed(p rag.Principal) PrincipalFunc {
 type (
 	searchIn struct {
 		Query       string   `json:"query,omitempty" jsonschema:"the search text; required unless queries is given"`
-		Queries     []string `json:"queries,omitempty" jsonschema:"extra phrasings of the question (synonyms, sub-questions); all are searched and fused with query"`
+		Queries     []string `json:"queries,omitempty" jsonschema:"extra phrasings of the question (synonyms, sub-questions); all are searched and fused with query; at most 8 non-blank queries in total"`
 		Collections []string `json:"collections,omitempty" jsonschema:"collections to search; all readable when empty"`
 		Limit       int      `json:"limit,omitempty" jsonschema:"maximum number of hits, 1 to 100 (default 10)"`
 		Mode        string   `json:"mode,omitempty" jsonschema:"hybrid (default), vector or lexical"`

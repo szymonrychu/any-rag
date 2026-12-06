@@ -92,7 +92,7 @@ components:
       type: object
       properties:
         query: {type: string, description: "The search text; required unless queries is given"}
-        queries: {type: array, items: {type: string}, description: "Extra phrasings of the question; every query is searched and all ranked lists fuse in one pass"}
+        queries: {type: array, items: {type: string}, maxItems: 8, description: "Extra phrasings of the question; every query is searched and all ranked lists fuse in one pass; at most 8 non-blank queries in total with query"}
         collections: {type: array, items: {type: string}}
         limit: {type: integer}
         mode: {enum: [hybrid, vector, lexical]}
