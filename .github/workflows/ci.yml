@@ -198,6 +198,10 @@ jobs:
           image=ghcr.io/szymonrychu/any-rag:${version}-amd64
           docker image inspect "$image" >/dev/null
           mise run smoke:image "$image"
+      - name: Compose up, readiness, and the postgres profile
+        run: |
+          version=$(jq -r .version dist/metadata.json)
+          mise run check:compose "ghcr.io/szymonrychu/any-rag:${version}-amd64"
       # The release config relies on goreleaser dropping empty tags/images
       # entries: no floating tags and no Docker Hub namespace must still succeed
       # and must not render the dropped references.

@@ -1,0 +1,59 @@
+# any-rag service. `docker compose up -d` runs it on SQLite in a volume;
+# the profile `postgres` adds a pgvector Postgres:
+#
+#   ANY_RAG_DATABASE__DRIVER=postgres \
+#   ANY_RAG_DATABASE__URL='postgres://postgres@postgres:5432/anyrag?sslmode=disable' \
+#   docker compose --profile postgres up -d
+#
+# ANY_RAG_IMAGE picks another image (a local build, a pinned version). The default
+# tag `latest` is published by the release (goreleaser TAG_LATEST, the highest
+# semver tag); pin ANY_RAG_IMAGE to an X.Y.Z tag for reproducible runs.
+services:
+  # The named volume is created root-owned and the image runs as non-root
+  # (uid 65532), so one short job hands it over before any-rag starts.
+  data-init:
+    image: busybox:1.37
+    command: ["chown", "65532:65532", "/data"]
+    volumes:
+      - data:/data
+
+  any-rag:
+    image: ${ANY_RAG_IMAGE:-ghcr.io/szymonrychu/any-rag:latest}
+    # --insecure is acceptable only because the port is published on loopback.
+    command: ["serve", "--config", "/etc/any-rag.yaml", "--listen", "0.0.0.0:8080", "--insecure"]
+    environment:
+      ANY_RAG_DATABASE__DRIVER: ${ANY_RAG_DATABASE__DRIVER:-sqlite}
+      ANY_RAG_DATABASE__URL: ${ANY_RAG_DATABASE__URL:-file:/data/any-rag.db}
+    ports:
+      - "127.0.0.1:${ANY_RAG_PORT:-8080}:8080"
+    volumes:
+      - ./deploy/any-rag.yaml:/etc/any-rag.yaml:ro
+      - data:/data
+    depends_on:
+      data-init:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+        required: false
+    restart: unless-stopped
+
+  # LOCAL/DEV ONLY, NOT FOR PRODUCTION: trust auth (no password), no published
+  # port, so only containers of this project reach it.
+  postgres:
+    profiles: [postgres]
+    image: pgvector/pgvector:pg17@sha256:b513c48566e4777cd3370451400000c78eda6a08131d68f4c31d4a76f27bd8fd
+    environment:
+      POSTGRES_HOST_AUTH_METHOD: trust
+      POSTGRES_DB: anyrag
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres", "-d", "anyrag"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+volumes:
+  data:
+  pgdata:
