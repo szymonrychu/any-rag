@@ -126,8 +126,6 @@ type Backup interface {
 	// it first checks inside that transaction that the store is empty and
 	// returns rag.ErrExists otherwise, so check and wipe are atomic.
 	ImportBackup(ctx context.Context, replace bool, next func() (string, map[string]any, error)) error
-	// IsEmpty reports whether no tenant holds a collection or a document.
-	IsEmpty(ctx context.Context) (bool, error)
 }
 
 // BackupDialect is what differs between the stores.
@@ -194,14 +192,14 @@ func ExportTables(ctx context.Context, tx *sql.Tx, d BackupDialect, emit func(st
 		if err != nil {
 			return fmt.Errorf("export %s: %w", t.Name, err)
 		}
-		if err := exportRows(rows, t, emit); err != nil {
+		if err := exportRows(ctx, rows, t, emit); err != nil {
 			return fmt.Errorf("export %s: %w", t.Name, err)
 		}
 	}
 	return nil
 }
 
-func exportRows(rows *sql.Rows, t BackupTable, emit func(string, map[string]any) error) (err error) {
+func exportRows(ctx context.Context, rows *sql.Rows, t BackupTable, emit func(string, map[string]any) error) (err error) {
 	defer func() { err = errors.Join(err, rows.Close()) }()
 	vals := make([]any, len(t.Columns))
 	ptrs := make([]any, len(t.Columns))

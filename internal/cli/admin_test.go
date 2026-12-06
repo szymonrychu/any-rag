@@ -255,3 +255,34 @@ func TestAdminNonAdminCreatesNoFile(t *testing.T) {
 		t.Fatalf("non-admin import of a missing file: %v, want the admin refusal first", err)
 	}
 }
+
+func TestAdminNonAdminDoesNotCreateTheDatabase(t *testing.T) {
+	db := filepath.Join(t.TempDir(), "never.db")
+	cfg := adminCfgAt(t, filepath.ToSlash(db), embedStub(t), "[eng]", "")
+	for _, args := range [][]string{{"admin", "export", "--out", filepath.Join(t.TempDir(), "x.tar.gz")}, {"admin", "import", filepath.Join(t.TempDir(), "missing.tar.gz")}} {
+		if _, err := run(t, cfg, args...); err == nil || !strings.Contains(err.Error(), "not an admin") {
+			t.Fatalf("%v: %v, want the admin refusal", args[:2], err)
+		}
+	}
+	if left, _ := filepath.Glob(db + "*"); len(left) != 0 {
+		t.Fatalf("a refused admin run created database files: %v", left)
+	}
+}
+
+func TestAdminExportFailureRemovesTheTempFile(t *testing.T) {
+	_, cfg, _, _ := seeded(t)
+	dir := t.TempDir()
+	out := filepath.Join(dir, "out")
+	// A non-empty directory at --out makes the final rename fail after the
+	// archive was fully written to its temp file.
+	if err := os.MkdirAll(filepath.Join(out, "keep"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := run(t, cfg, "admin", "export", "--out", out); err == nil {
+		t.Fatal("export over a non-empty directory succeeded")
+	}
+	ents, _ := os.ReadDir(dir)
+	if len(ents) != 1 || ents[0].Name() != "out" {
+		t.Fatalf("export left %v beside --out, want only the original", ents)
+	}
+}

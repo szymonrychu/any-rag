@@ -44,9 +44,19 @@ func adminRun(cmd *cobra.Command, spoolDir string, f func(ctx context.Context, s
 	if cfg.Remote.URL != "" {
 		return &ConfigError{Err: errors.New("admin commands are local only: unset remote.url (they read and write the local database directly)")}
 	}
-	// SIGINT and SIGTERM cancel the context, so the engine and the writers
-	// return and their deferred cleanup removes the temp and spool files.
-	ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
+	// The gate comes before the store is opened, so a refused run never
+	// migrates, registers spaces or creates a database file.
+	p, err := engine.ResolveLocalPrincipal(cfg)
+	if err != nil {
+		return err
+	}
+	if !p.Admin {
+		return errNotAdmin(rag.ErrForbidden)
+	}
+	// The first SIGINT or SIGTERM cancels the context, so the engine and the
+	// writers return and their deferred cleanup removes the temp and spool
+	// files; stop then restores the default handling, so a second one kills us.
+	ctx, stop := signalContext(cmd.Context())
 	defer stop()
 	opts := []engine.Option{engine.WithoutReconcile()}
 	if deps, _ := cmd.Context().Value(depsKey{}).(*rootDeps); deps != nil {
@@ -60,16 +70,10 @@ func adminRun(cmd *cobra.Command, spoolDir string, f func(ctx context.Context, s
 		return err
 	}
 	defer func() { err = errors.Join(err, e.Close()) }()
-	p := e.LocalPrincipal()
-	var rep rag.BackupReport
-	if p.Admin { // the gate comes before any file is created or opened
-		rep, err = f(ctx, e, p)
-	} else {
-		err = rag.ErrForbidden
-	}
+	rep, err := f(ctx, e, p)
 	switch {
 	case errors.Is(err, rag.ErrForbidden):
-		return fmt.Errorf("the local principal is not an admin: put one of its groups (local.principal.groups) in access.admins: %w", err)
+		return errNotAdmin(err)
 	case errors.Is(err, rag.ErrExists):
 		return fmt.Errorf("the database already holds collections or documents: import into an empty database, or pass --replace to wipe it and restore: %w", err)
 	case err != nil:
@@ -86,6 +90,22 @@ func adminRun(cmd *cobra.Command, spoolDir string, f func(ctx context.Context, s
 		_, err := fmt.Fprintf(w, "%d tables, %d rows (%s, schema %d, instance %s)\n", len(rep.Rows), total, rep.Dialect, rep.SchemaVersion, rep.InstanceID)
 		return err
 	})
+}
+
+// signalContext returns a context cancelled by the first SIGINT or SIGTERM.
+// Cancellation also releases the signal handler, restoring the default
+// handling so a second signal kills the process.
+func signalContext(parent context.Context) (context.Context, context.CancelFunc) {
+	ctx, stop := signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM)
+	go func() {
+		<-ctx.Done()
+		stop()
+	}()
+	return ctx, stop
+}
+
+func errNotAdmin(err error) error {
+	return fmt.Errorf("the local principal is not an admin: put one of its groups (local.principal.groups) in access.admins: %w", err)
 }
 
 func newAdminExportCmd() *cobra.Command {

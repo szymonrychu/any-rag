@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"time"
 
 	"github.com/szymonrychu/any-rag/internal/backup"
@@ -27,7 +28,7 @@ func (e *Engine) AdminExport(ctx context.Context, p rag.Principal, w io.Writer) 
 	if err := requireAdmin(p); err != nil {
 		return rag.BackupReport{}, err
 	}
-	bw := backup.NewWriter(w, store.BackupTableNames(), backup.WithSpoolDir(e.spoolDir))
+	bw := backup.NewWriter(w, store.BackupTableNames(), backup.WithSpoolDir(e.spoolDir), backup.WithContext(ctx))
 	meta, err := e.st.ExportBackup(ctx, bw.Row)
 	if err != nil {
 		return rag.BackupReport{}, errors.Join(err, bw.Abort())
@@ -46,27 +47,52 @@ func (e *Engine) AdminImport(ctx context.Context, p rag.Principal, r io.Reader, 
 	if err := requireAdmin(p); err != nil {
 		return rag.BackupReport{}, err
 	}
-	rd, err := backup.NewReader(r, backup.DefaultLimits)
+	rd, err := backup.NewReader(ctx, r, backup.DefaultLimits)
 	if err != nil {
-		return rag.BackupReport{}, fmt.Errorf("%w: %w", rag.ErrInvalid, err)
+		return rag.BackupReport{}, invalidFormat(err)
 	}
 	defer func() { _ = rd.Close() }()
 	m := rd.Manifest
 	if err := checkSchema(m); err != nil {
 		return rag.BackupReport{}, err
 	}
-	// A malformed or oversized archive is invalid input; store errors stay as they are.
+	if err := checkTables(m); err != nil {
+		return rag.BackupReport{}, err
+	}
+	// A malformed or oversized archive is invalid input; read errors, cancellation and store errors stay as they are.
 	next := func() (string, map[string]any, error) {
 		t, row, err := rd.Next()
-		if err != nil && !errors.Is(err, io.EOF) {
-			err = fmt.Errorf("%w: %w", rag.ErrInvalid, err)
-		}
-		return t, row, err
+		return t, row, invalidFormat(err)
 	}
 	if err := e.st.ImportBackup(ctx, replace, next); err != nil {
 		return rag.BackupReport{}, err
 	}
 	return report(m, m.Tables), nil
+}
+
+// invalidFormat maps an archive format error to rag.ErrInvalid and leaves any other error alone.
+func invalidFormat(err error) error {
+	if errors.Is(err, backup.ErrFormat) {
+		return fmt.Errorf("%w: %w", rag.ErrInvalid, err)
+	}
+	return err
+}
+
+// checkTables requires the manifest to list exactly the store's backup tables,
+// before anything is wiped: a missing table would restore a store without its
+// chunks or embeddings.
+func checkTables(m backup.Manifest) error {
+	want := store.BackupTableNames()
+	got := make([]string, len(m.Tables))
+	for i, t := range m.Tables {
+		got[i] = t.Name
+	}
+	slices.Sort(got)
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		return fmt.Errorf("backup tables %v differ from this binary's %v: %w", got, want, rag.ErrInvalid)
+	}
+	return nil
 }
 
 // checkSchema accepts only the schema version this binary migrates the

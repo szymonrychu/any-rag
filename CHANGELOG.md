@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- `admin import` refuses an archive whose table list differs from the store's backup tables before anything is wiped, and a line holding more than one JSON value or trailing text; `admin export` and `admin import` stop on the first Ctrl-C (a second one kills the process) and remove their temp and spool files; a non-admin run is refused before the database is opened or created; I/O errors and cancellation are no longer reported as an invalid archive.
 - Search hits now carry a snippet (an excerpt around the best query match) in the CLI, API, MCP and remote client.
 - `search` with a blank or whitespace-only query is a usage error (exit 2) in the CLI, a 400 in the API and a tool error in MCP.
 - `get` prints `status: deleted` and `deleted_at` for a deleted document, and the web document page marks it deleted.

@@ -4,6 +4,9 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -72,7 +75,7 @@ func TestArchiveRoundTripStreamsRowsInTableOrder(t *testing.T) {
 	if err := w.Close(backup.Manifest{Dialect: "postgres", SchemaVersion: 6, InstanceID: "i1"}); err != nil {
 		t.Fatal(err)
 	}
-	rd, err := backup.NewReader(&buf, backup.DefaultLimits)
+	rd, err := backup.NewReader(context.Background(), &buf, backup.DefaultLimits)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,21 +98,23 @@ func TestMalformedOrOversizedArchivesAreRejected(t *testing.T) {
 		archive io.Reader
 		lim     backup.Limits
 	}{
-		"not gzip":           {strings.NewReader("plain"), backup.DefaultLimits},
-		"manifest not first": {archive(t, entry{"a.ndjson", "{}\n"}, manifest(one...)), backup.DefaultLimits},
-		"unknown format":     {archive(t, entry{backup.ManifestName, `{"format":99}`}), backup.DefaultLimits},
-		"manifest too big":   {archive(t, entry{backup.ManifestName, `{"format":1,"dialect":"` + strings.Repeat("x", 600) + `"}`}), small},
-		"wrong table entry":  {archive(t, manifest(one...), entry{"b.ndjson", "{}\n"}), backup.DefaultLimits},
-		"row count mismatch": {archive(t, manifest(one...), entry{"a.ndjson", "{}\n{}\n"}), backup.DefaultLimits},
-		"missing table":      {archive(t, manifest(one...)), backup.DefaultLimits},
-		"trailing entry":     {archive(t, manifest(one...), entry{"a.ndjson", "{}\n"}, entry{"x.ndjson", ""}), backup.DefaultLimits},
-		"row not an object":  {archive(t, manifest(one...), entry{"a.ndjson", "[1]\n"}), backup.DefaultLimits},
-		"line too long":      {archive(t, manifest(one...), entry{"a.ndjson", `{"s":"` + strings.Repeat("x", 100) + "\"}\n"}), small},
-		"too many entries":   {archive(t, manifest(backup.Table{Name: "a"}, backup.Table{Name: "b"}, backup.Table{Name: "c"}), entry{"a.ndjson", ""}, entry{"b.ndjson", ""}, entry{"c.ndjson", ""}), small},
-		"decompression bomb": {archive(t, manifest(one...), entry{"a.ndjson", strings.Repeat("\n", 8192) + "{}\n"}), small},
+		"not gzip":             {strings.NewReader("plain"), backup.DefaultLimits},
+		"manifest not first":   {archive(t, entry{"a.ndjson", "{}\n"}, manifest(one...)), backup.DefaultLimits},
+		"unknown format":       {archive(t, entry{backup.ManifestName, `{"format":99}`}), backup.DefaultLimits},
+		"manifest too big":     {archive(t, entry{backup.ManifestName, `{"format":1,"dialect":"` + strings.Repeat("x", 600) + `"}`}), small},
+		"wrong table entry":    {archive(t, manifest(one...), entry{"b.ndjson", "{}\n"}), backup.DefaultLimits},
+		"row count mismatch":   {archive(t, manifest(one...), entry{"a.ndjson", "{}\n{}\n"}), backup.DefaultLimits},
+		"missing table":        {archive(t, manifest(one...)), backup.DefaultLimits},
+		"trailing entry":       {archive(t, manifest(one...), entry{"a.ndjson", "{}\n"}, entry{"x.ndjson", ""}), backup.DefaultLimits},
+		"row not an object":    {archive(t, manifest(one...), entry{"a.ndjson", "[1]\n"}), backup.DefaultLimits},
+		"line too long":        {archive(t, manifest(one...), entry{"a.ndjson", `{"s":"` + strings.Repeat("x", 100) + "\"}\n"}), small},
+		"too many entries":     {archive(t, manifest(backup.Table{Name: "a"}, backup.Table{Name: "b"}, backup.Table{Name: "c"}), entry{"a.ndjson", ""}, entry{"b.ndjson", ""}, entry{"c.ndjson", ""}), small},
+		"two values on a line": {archive(t, manifest(one...), entry{"a.ndjson", `{"a":1}{"b":2}` + "\n"}), backup.DefaultLimits},
+		"trailing garbage":     {archive(t, manifest(one...), entry{"a.ndjson", `{"a":1} x` + "\n"}), backup.DefaultLimits},
+		"decompression bomb":   {archive(t, manifest(one...), entry{"a.ndjson", strings.Repeat("\n", 8192) + "{}\n"}), small},
 	} {
 		t.Run(name, func(t *testing.T) {
-			rd, err := backup.NewReader(tc.archive, tc.lim)
+			rd, err := backup.NewReader(context.Background(), tc.archive, tc.lim)
 			if err == nil {
 				_, err = readAll(rd)
 			}
@@ -158,5 +163,126 @@ func TestSpoolsLandInTheChosenDirectory(t *testing.T) {
 	}
 	if ents, _ := os.ReadDir(dir); len(ents) != 0 {
 		t.Errorf("spool files left after Abort = %d", len(ents))
+	}
+}
+
+func TestRowWithTrailingWhitespaceIsAccepted(t *testing.T) {
+	rd, err := backup.NewReader(context.Background(), archive(t, manifest(backup.Table{Name: "a", Rows: 1}), entry{"a.ndjson", "{\"a\":1}  \t\r\n"}), backup.DefaultLimits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := readAll(rd); err != nil || len(got) != 1 {
+		t.Fatalf("rows = %v, %v", got, err)
+	}
+}
+
+type failAfter struct {
+	r   io.Reader
+	err error
+}
+
+func (f *failAfter) Read(p []byte) (int, error) {
+	n, err := f.r.Read(p)
+	if errors.Is(err, io.EOF) {
+		return n, f.err
+	}
+	return n, err
+}
+
+func TestFormatErrorsAreMarkedAndReadErrorsAreNot(t *testing.T) {
+	one := []backup.Table{{Name: "a", Rows: 1}}
+	for name, a := range map[string]io.Reader{
+		"not gzip":    strings.NewReader("plain"),
+		"bad row":     archive(t, manifest(one...), entry{"a.ndjson", "[1]\n"}),
+		"bad content": archive(t, entry{backup.ManifestName, "{"}),
+	} {
+		rd, err := backup.NewReader(context.Background(), a, backup.DefaultLimits)
+		if err == nil {
+			_, err = readAll(rd)
+		}
+		if !errors.Is(err, backup.ErrFormat) {
+			t.Errorf("%s: error = %v, want ErrFormat", name, err)
+		}
+	}
+	// a truncated archive whose source then fails with an I/O error
+	full := archive(t, manifest(one...), entry{"a.ndjson", "{}\n"}).Bytes()
+	eio := errors.New("input/output error")
+	rd, err := backup.NewReader(context.Background(), &failAfter{r: bytes.NewReader(full[:len(full)/2]), err: eio}, backup.DefaultLimits)
+	if err == nil {
+		_, err = readAll(rd)
+	}
+	if !errors.Is(err, eio) || errors.Is(err, backup.ErrFormat) {
+		t.Errorf("source error = %v, want the I/O error and not ErrFormat", err)
+	}
+}
+
+func TestReaderStopsWhenContextIsCancelled(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	var rows strings.Builder
+	for range 100 {
+		rows.WriteString("{}\n")
+	}
+	rd, err := backup.NewReader(ctx, archive(t, manifest(backup.Table{Name: "a", Rows: 100}), entry{"a.ndjson", rows.String()}), backup.DefaultLimits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := rd.Next(); err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	if _, _, err := rd.Next(); !errors.Is(err, context.Canceled) || errors.Is(err, backup.ErrFormat) {
+		t.Fatalf("Next after cancel = %v, want context.Canceled", err)
+	}
+}
+
+func TestWriterStopsAndRemovesSpoolsWhenContextIsCancelled(t *testing.T) {
+	dir := t.TempDir()
+	ctx, cancel := context.WithCancel(context.Background())
+	w := backup.NewWriter(&bytes.Buffer{}, []string{"a", "b"}, backup.WithSpoolDir(dir), backup.WithContext(ctx))
+	if err := w.Row("a", backup.Row{"id": 1}); err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	if err := w.Row("a", backup.Row{"id": 2}); !errors.Is(err, context.Canceled) {
+		t.Errorf("Row after cancel = %v, want context.Canceled", err)
+	}
+	if err := w.Close(backup.Manifest{}); !errors.Is(err, context.Canceled) {
+		t.Errorf("Close after cancel = %v, want context.Canceled", err)
+	}
+	if left, _ := os.ReadDir(dir); len(left) != 0 {
+		t.Errorf("spool files left behind: %v", left)
+	}
+}
+
+// cancelAfter cancels once more than n bytes were written.
+type cancelAfter struct {
+	n      int
+	cancel context.CancelFunc
+	got    int
+}
+
+func (c *cancelAfter) Write(p []byte) (int, error) {
+	c.got += len(p)
+	if c.got > c.n {
+		c.cancel()
+	}
+	return len(p), nil
+}
+
+func TestCloseStopsACopyInProgressWhenContextIsCancelled(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	out := &cancelAfter{n: 1024, cancel: cancel}
+	w := backup.NewWriter(out, []string{"a"}, backup.WithSpoolDir(t.TempDir()), backup.WithContext(ctx))
+	blob := make([]byte, 1<<20)
+	if _, err := rand.Read(blob); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Row("a", backup.Row{"id": 1, "blob": hex.EncodeToString(blob)}); err != nil {
+		t.Fatal(err)
+	}
+	// One table, so the per-table check is passed before the copy starts:
+	// only the reader wrapped around the spool can stop it.
+	if err := w.Close(backup.Manifest{}); !errors.Is(err, context.Canceled) {
+		t.Errorf("Close with a context cancelled mid-copy = %v, want context.Canceled", err)
 	}
 }

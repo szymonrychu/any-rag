@@ -118,6 +118,3 @@ func (s *Store) ImportBackup(ctx context.Context, replace bool, next func() (str
 	}
 	return err
 }
-
-// IsEmpty reports whether no tenant holds a collection or a document.
-func (s *Store) IsEmpty(ctx context.Context) (bool, error) { return store.IsEmpty(ctx, s.db) }

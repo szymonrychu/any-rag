@@ -92,6 +92,3 @@ func rebuildVecTables(ctx context.Context, tx *sql.Tx) error {
 	}
 	return nil
 }
-
-// IsEmpty reports whether no tenant holds a collection or a document.
-func (s *Store) IsEmpty(ctx context.Context) (bool, error) { return store.IsEmpty(ctx, s.ro) }
