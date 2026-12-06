@@ -1,0 +1,20 @@
+# Config mounted by docker-compose.yml. The database comes from the environment
+# (ANY_RAG_DATABASE__DRIVER and ANY_RAG_DATABASE__URL), see docker-compose.yml.
+embedders:
+  minilm:
+    kind: local
+    model: sentence-transformers/all-MiniLM-L6-v2
+
+collections:
+  - name: docs
+    embedder: minilm
+
+# Without auth.oidc.issuer every client is the local principal (all groups), and
+# nobody can write without a matching rule. Compose publishes the port on
+# loopback only; for anything shared set auth.oidc.issuer and server.public_url.
+access:
+  rules:
+    - collection: docs
+      path: "**"
+      read: [users]
+      write: [users]

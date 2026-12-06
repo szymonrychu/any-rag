@@ -54,3 +54,7 @@ run = "scripts/check-zips.sh dist"
 [tasks."smoke:image"]
 description = "Run an image and check /readyz plus one ingest and search: mise run smoke:image IMAGE"
 run = "scripts/smoke-image.sh"
+
+[tasks."check:compose"]
+description = "Check docker-compose.yml with an image: renders, serves /readyz, ingests and searches on sqlite and on the postgres profile: mise run check:compose IMAGE"
+run = "scripts/check-compose.sh"

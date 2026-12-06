@@ -1,13 +1,23 @@
 # Quickstart: service and container
 
-The release image `ghcr.io/szymonrychu/any-rag` (multi-arch, non-root, MiniLM baked in) runs `any-rag serve` on port 8080. The `docker-compose.yml` used below is not in the repository yet, so the compose steps cannot be run as written until it is added; the `docker run` command needs only the image (CI only checks the local and stdio quickstarts).
+The release image `ghcr.io/szymonrychu/any-rag` (multi-arch, non-root, MiniLM baked in) runs `any-rag serve` on port 8080. CI checks the compose file against the snapshot image (`mise run check:compose IMAGE`).
 
-With compose (SQLite on a volume by default, `docker compose --profile postgres up` adds a pgvector Postgres):
+With compose (SQLite on a volume by default; the config is [`deploy/any-rag.yaml`](../../deploy/any-rag.yaml), collection `docs`):
 
 ```sh
 docker compose up -d
 curl -s http://127.0.0.1:8080/readyz
 ```
+
+With the profile `postgres` the stack also runs a pgvector Postgres and any-rag uses it:
+
+```sh
+ANY_RAG_DATABASE__DRIVER=postgres \
+ANY_RAG_DATABASE__URL='postgres://postgres@postgres:5432/anyrag?sslmode=disable' \
+docker compose --profile postgres up -d
+```
+
+`ANY_RAG_IMAGE` selects another image and `ANY_RAG_PORT` another host port (published on loopback only). The Postgres service trusts connections from the compose network and publishes no port.
 
 With plain Docker, using the [MCP over HTTP example config](../../examples/mcp-http/any-rag.yaml):
 
