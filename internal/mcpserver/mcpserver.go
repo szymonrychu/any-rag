@@ -23,7 +23,6 @@ import (
 const (
 	MaxQuery     = 4096
 	MaxName      = 1024 // collection names, paths and ids
-	MaxLimit     = 100
 	DefaultLimit = 10
 	// DefaultMaxContent bounds one ingested document when Options.MaxContent
 	// is zero; it equals the API's default upload bound.
@@ -202,8 +201,8 @@ func (t tools) search(ctx context.Context, p rag.Principal, in searchIn) (search
 	if in.Limit == 0 {
 		in.Limit = DefaultLimit
 	}
-	if in.Limit < 1 || in.Limit > MaxLimit {
-		return searchOut{}, invalid{fmt.Sprintf("limit must be 1 to %d", MaxLimit)}
+	if in.Limit < 1 {
+		return searchOut{}, invalid{"limit must be at least 1"}
 	}
 	mode := rag.SearchMode(in.Mode)
 	if mode == "" {
