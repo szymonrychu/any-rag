@@ -17,7 +17,7 @@ ANY_RAG_DATABASE__URL='postgres://postgres@postgres:5432/anyrag?sslmode=disable'
 docker compose --profile postgres up -d
 ```
 
-`ANY_RAG_IMAGE` selects another image and `ANY_RAG_PORT` another host port (published on loopback only). The Postgres service trusts connections from the compose network and publishes no port.
+`ANY_RAG_IMAGE` selects another image and `ANY_RAG_PORT` another host port (published on loopback only). The Postgres service uses trust authentication (no password) and publishes no port: this is for local development only and must not be used in production. The default image tag `latest` is published by each release; set `ANY_RAG_IMAGE` to an `X.Y.Z` tag to pin a version.
 
 With plain Docker, using the [MCP over HTTP example config](../../examples/mcp-http/any-rag.yaml):
 

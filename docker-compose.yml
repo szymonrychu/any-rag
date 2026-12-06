@@ -5,7 +5,9 @@
 #   ANY_RAG_DATABASE__URL='postgres://postgres@postgres:5432/anyrag?sslmode=disable' \
 #   docker compose --profile postgres up -d
 #
-# ANY_RAG_IMAGE picks another image (a local build, a pinned version).
+# ANY_RAG_IMAGE picks another image (a local build, a pinned version). The default
+# tag `latest` is published by the release (goreleaser TAG_LATEST, the highest
+# semver tag); pin ANY_RAG_IMAGE to an X.Y.Z tag for reproducible runs.
 services:
   # The named volume is created root-owned and the image runs as non-root
   # (uid 65532), so one short job hands it over before any-rag starts.
@@ -35,7 +37,8 @@ services:
         required: false
     restart: unless-stopped
 
-  # Trust auth, no published port: only containers of this project reach it.
+  # LOCAL/DEV ONLY, NOT FOR PRODUCTION: trust auth (no password), no published
+  # port, so only containers of this project reach it.
   postgres:
     profiles: [postgres]
     image: pgvector/pgvector:pg17@sha256:b513c48566e4777cd3370451400000c78eda6a08131d68f4c31d4a76f27bd8fd
