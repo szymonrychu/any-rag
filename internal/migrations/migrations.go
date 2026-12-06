@@ -14,6 +14,7 @@ import (
 	"io/fs"
 	"net/url"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -239,4 +240,22 @@ func run(ctx context.Context, db *sql.DB, driver Driver) (string, error) {
 		return "", fmt.Errorf("read instance id: %w", err)
 	}
 	return got, nil
+}
+
+// Latest returns the newest migration version this binary embeds for driver.
+func Latest(driver Driver) (int64, error) {
+	entries, err := fs.ReadDir(files, string(driver))
+	if err != nil {
+		return 0, fmt.Errorf("unknown driver %q", driver)
+	}
+	var latest int64
+	for _, e := range entries {
+		v, _, _ := strings.Cut(e.Name(), "_")
+		n, err := strconv.ParseInt(v, 10, 64)
+		if err != nil {
+			return 0, fmt.Errorf("migration %s: %w", e.Name(), err)
+		}
+		latest = max(latest, n)
+	}
+	return latest, nil
 }

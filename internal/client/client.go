@@ -397,6 +397,18 @@ func (s *Service) Apply(ctx context.Context, _ rag.Principal, recs io.ReadCloser
 	return rep, json.NewDecoder(io.LimitReader(resp.Body, maxJSON)).Decode(&rep)
 }
 
+// AdminExport is local only: a full backup reads the database directly.
+func (s *Service) AdminExport(context.Context, rag.Principal, io.Writer) (rag.BackupReport, error) {
+	return rag.BackupReport{}, errLocalBackup
+}
+
+// AdminImport is local only, like AdminExport.
+func (s *Service) AdminImport(context.Context, rag.Principal, io.Reader, bool) (rag.BackupReport, error) {
+	return rag.BackupReport{}, errLocalBackup
+}
+
+var errLocalBackup = fmt.Errorf("full backup runs against the local database only, not through remote.url: %w", rag.ErrInvalid)
+
 // ExportBundle writes the remote change feeds of the named collections (all
 // readable when none is named) as one .tar.gz bundle.
 func (s *Service) ExportBundle(ctx context.Context, p rag.Principal, w io.Writer, names []string) ([]string, error) {
