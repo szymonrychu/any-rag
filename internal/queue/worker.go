@@ -23,6 +23,9 @@ func (e permanentError) Unwrap() error { return e.error }
 // Permanent marks err as not worth retrying: the job is marked failed.
 func Permanent(err error) error { return permanentError{err} }
 
+// IsPermanent reports whether err was marked with Permanent.
+func IsPermanent(err error) bool { return errors.As(err, &permanentError{}) }
+
 // Backoff is the default retry delay after the given attempt: 1s doubling to
 // 5 minutes, plus up to 20% jitter.
 func Backoff(attempts int) time.Duration {
