@@ -23,6 +23,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
       - run: mise run lint
+      - name: Project hygiene (hosts, sibling modules, README, files, tasks, pinned actions)
+        run: mise run check:hygiene
 
   test:
     if: github.event.action != 'labeled'
@@ -64,8 +66,9 @@ jobs:
         run: scripts/check-examples.sh "$RUNNER_TEMP/any-rag"
       - name: Relative links in README and docs resolve
         run: scripts/check-links.sh
-      - name: Run the local CLI and MCP stdio quickstarts verbatim
-        run: scripts/docs-quickstart.sh "$RUNNER_TEMP/any-rag" docs/quickstart/local-cli.md docs/quickstart/mcp-stdio.md
+      # The service quickstart needs the image: release-dry-run runs it.
+      - name: Run the local CLI, MCP stdio, MCP HTTP and remote client quickstarts verbatim
+        run: scripts/docs-quickstart.sh "$RUNNER_TEMP/any-rag" docs/quickstart/local-cli.md docs/quickstart/mcp-stdio.md docs/quickstart/mcp-http.md docs/quickstart/remote-client.md
       - name: Run the per-mode run pages that need no external service verbatim
         run: scripts/docs-quickstart.sh "$RUNNER_TEMP/any-rag" docs/running/local-cli.md docs/running/mcp-stdio.md docs/running/mcp-http.md docs/running/remote-client.md docs/running/web-ui.md
       - name: Run the sync and OIDC guides verbatim
@@ -201,6 +204,17 @@ jobs:
         run: |
           version=$(jq -r .version dist/metadata.json)
           mise run check:compose "ghcr.io/szymonrychu/any-rag:${version}-amd64"
+      # The plain Docker block of the service quickstart, verbatim, with the
+      # snapshot image standing in for the published latest tag.
+      - name: Service quickstart with plain Docker
+        env:
+          QUICKSTART_TAG: image
+        run: |
+          version=$(jq -r .version dist/metadata.json)
+          docker tag "ghcr.io/szymonrychu/any-rag:${version}-amd64" ghcr.io/szymonrychu/any-rag:latest
+          go build -o "$RUNNER_TEMP/any-rag" ./cmd/any-rag
+          trap '[ $? = 0 ] || docker logs any-rag 2>&1 | tail -n 40; docker stop any-rag >/dev/null 2>&1 || true' EXIT
+          scripts/docs-quickstart.sh "$RUNNER_TEMP/any-rag" docs/quickstart/service.md
       # The release config relies on goreleaser dropping empty tags/images
       # entries: no floating tags and no Docker Hub namespace must still succeed
       # and must not render the dropped references.

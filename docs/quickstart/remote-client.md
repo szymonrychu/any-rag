@@ -14,6 +14,21 @@ any-rag search "release notes" --collection notes
 
 In CI skip `login` and export `ANY_RAG_REMOTE__TOKEN`. Plain `http://` is accepted only for loopback hosts, because it would send the token in clear.
 
+The same commands against a server on loopback (the [MCP over HTTP](mcp-http.md) example, no auth), with `remote.url` overridden from the environment:
+
+```sh ci
+(cd examples/mcp-http && any-rag models pull && any-rag ingest ../local-cli/notes --collection notes)
+(cd examples/mcp-http && exec any-rag serve 2>/dev/null) &
+server=$!
+curl -sf --retry 30 --retry-delay 1 --retry-connrefused http://127.0.0.1:7878/readyz
+cd examples/remote-client
+export ANY_RAG_REMOTE__URL=http://127.0.0.1:7878
+any-rag config validate
+any-rag whoami
+any-rag search "how are hits cited" --collection notes
+kill "$server"
+```
+
 Sync a local collection with the remote (the remote wins on pull):
 
 ```sh
@@ -22,4 +37,4 @@ any-rag push --collection notes
 any-rag pull --collection notes
 ```
 
-`any-rag logout` forgets the cached login.
+`any-rag logout` forgets the cached login. CI runs push and pull against a loopback server in the [sync guide](../guides/sync.md).

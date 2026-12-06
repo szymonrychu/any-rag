@@ -64,6 +64,10 @@ run = "scripts/check-chart.sh"
 description = "Check docker-compose.yml with an image: renders, serves /readyz, ingests and searches on sqlite and on the postgres profile: mise run check:compose IMAGE"
 run = "scripts/check-compose.sh"
 
+[tasks."check:hygiene"]
+description = "Check project hygiene: URL hosts are example domains, loopback or allowed public sites; no sibling modules; README sections, project files, mise tasks, a released CHANGELOG section; actions pinned by SHA"
+run = "scripts/check-hygiene.sh"
+
 [tasks."check:examples"]
 description = "Check every config example passes config validate (helm renders the Kubernetes values example)"
 run = "go build -o dist/any-rag-check ./cmd/any-rag && scripts/check-examples.sh dist/any-rag-check"
