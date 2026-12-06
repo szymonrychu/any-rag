@@ -169,7 +169,7 @@ func (t tools) public(tool string, err error) error {
 
 // check validates a required, bounded string argument.
 func check(name, v string, maxLen int) error {
-	if strings.TrimSpace(v) == "" && (v == "" || name == "query") {
+	if v == "" {
 		return invalid{name + " is required"}
 	}
 	if len(v) > maxLen || !utf8.ValidString(v) {
@@ -178,12 +178,20 @@ func check(name, v string, maxLen int) error {
 	return nil
 }
 
+// checkQuery is check for a search query, which must also not be blank.
+func checkQuery(v string, maxLen int) error {
+	if strings.TrimSpace(v) == "" {
+		return invalid{"query is required"}
+	}
+	return check("query", v, maxLen)
+}
+
 func checkDoc(in docIn) error {
 	return errors.Join(check("collection", in.Collection, MaxName), check("path", in.Path, MaxName))
 }
 
 func (t tools) search(ctx context.Context, p rag.Principal, in searchIn) (searchOut, error) {
-	if err := check("query", in.Query, MaxQuery); err != nil {
+	if err := checkQuery(in.Query, MaxQuery); err != nil {
 		return searchOut{}, err
 	}
 	for _, c := range in.Collections {

@@ -45,6 +45,8 @@ func TestSnippetCentresOnTheBestQueryMatchAndStaysBounded(t *testing.T) {
 		{"short text is kept whole with whitespace collapsed", "Dogs bark\n\nat   the postman.", "postman", []string{"Dogs bark at the postman."}, "", ""},
 		{"match in the middle is windowed with markers", long + "the postman arrives. " + long, "Postman", []string{"postman arrives"}, "...", "..."},
 		{"no match falls back to the chunk start", long + "tail", "zebra", []string{"filler words"}, "", "..."},
+		{"short query word does not match inside another word", long + "this is a note. " + long + "the postman arrives. " + long, "what is postman", []string{"postman arrives"}, "...", "..."},
+		{"punctuation on a query word is trimmed", long + "the postman arrives. " + long, "postman?", []string{"postman arrives"}, "...", "..."},
 		{"blank query falls back to the chunk start", "alpha beta", "  ", []string{"alpha beta"}, "", ""},
 		{"multibyte text is cut on rune boundaries", strings.Repeat("é", 500), "x", nil, "", "..."},
 	} {

@@ -377,3 +377,44 @@ func TestPullFullFailsWhenDocumentsCannotBeRemoved(t *testing.T) {
 		})
 	}
 }
+
+// countingRemote counts every call; any call at all is a failure here.
+type countingRemote struct {
+	rag.Service
+	calls atomic.Int64
+}
+
+func (r *countingRemote) Whoami(context.Context, rag.Principal) (rag.Principal, error) {
+	r.calls.Add(1)
+	return rag.Principal{}, errors.New("remote contacted")
+}
+
+func (r *countingRemote) Changes(context.Context, rag.Principal, rag.ChangesRequest) (io.ReadCloser, error) {
+	r.calls.Add(1)
+	return nil, errors.New("remote contacted")
+}
+
+// TestPeerSyncOfUnknownLocalCollectionNeverContactsTheRemote: push and pull
+// of a collection that does not exist locally fail with ErrNotFound before
+// any remote call.
+func TestPeerSyncOfUnknownLocalCollectionNeverContactsTheRemote(t *testing.T) {
+	for _, dir := range []string{"push", "pull"} {
+		t.Run(dir, func(t *testing.T) {
+			ctx := context.Background()
+			var n atomic.Int64
+			local := open(t, stubConfig(config.Database{Driver: "sqlite", URL: "file:" + filepath.Join(t.TempDir(), "local.db")}, "a"), &n)
+			remote := &countingRemote{}
+			req := engine.SyncRequest{Peer: "http://remote.example.com", Collection: "ghost"}
+			sync := local.Push
+			if dir == "pull" {
+				sync = local.Pull
+			}
+			if _, err := sync(ctx, local.LocalPrincipal(), remote, req); !errors.Is(err, rag.ErrNotFound) {
+				t.Fatalf("err = %v, want ErrNotFound", err)
+			}
+			if c := remote.calls.Load(); c != 0 {
+				t.Fatalf("remote calls = %d, want 0", c)
+			}
+		})
+	}
+}

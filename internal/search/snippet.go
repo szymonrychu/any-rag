@@ -1,13 +1,17 @@
 package search
 
-import "strings"
+import (
+	"strings"
+	"unicode"
+)
 
 // snippetRunes bounds the excerpt of Snippet, markers excluded.
 const snippetRunes = 200
 
 // Snippet returns a short single-line excerpt of a chunk's text for a hit:
-// a window of about snippetRunes runes around the first query word found
-// (case-insensitive), or the start of the text when none is. Whitespace is
+// a window of about snippetRunes runes around the first whole-word occurrence
+// of the longest query word found (case-insensitive, surrounding punctuation
+// of query words ignored), or the start of the text when none is. Whitespace is
 // collapsed, cuts fall on rune boundaries and a cut edge carries "...".
 func Snippet(text, query string) string {
 	r := []rune(strings.Join(strings.Fields(text), " "))
@@ -18,11 +22,15 @@ func Snippet(text, query string) string {
 	if len(lower) != len(r) { // case folding changed the length: no safe offsets
 		lower = r
 	}
-	start := 0
+	start, best := 0, 0
 	for _, w := range strings.Fields(strings.ToLower(query)) {
-		if i := indexRunes(lower, []rune(w)); i >= 0 {
-			start = max(0, i-snippetRunes/4)
-			break
+		w = strings.TrimFunc(w, func(c rune) bool { return !isWordRune(c) })
+		wr := []rune(w)
+		if len(wr) <= best {
+			continue
+		}
+		if i := indexWord(lower, wr); i >= 0 {
+			start, best = max(0, i-snippetRunes/4), len(wr)
 		}
 	}
 	end := min(len(r), start+snippetRunes)
@@ -37,12 +45,19 @@ func Snippet(text, query string) string {
 	return out
 }
 
-// indexRunes is the index of the first occurrence of sub in s, or -1.
-func indexRunes(s, sub []rune) int {
-	for i := 0; i+len(sub) <= len(s); i++ {
-		if string(s[i:i+len(sub)]) == string(sub) {
-			return i
+func isWordRune(c rune) bool { return unicode.IsLetter(c) || unicode.IsDigit(c) }
+
+// indexWord is the index of the first occurrence of w in s not embedded in a
+// longer word, or -1.
+func indexWord(s, w []rune) int {
+	for i := 0; i+len(w) <= len(s); i++ {
+		if string(s[i:i+len(w)]) != string(w) {
+			continue
 		}
+		if i > 0 && isWordRune(s[i-1]) || i+len(w) < len(s) && isWordRune(s[i+len(w)]) {
+			continue
+		}
+		return i
 	}
 	return -1
 }
