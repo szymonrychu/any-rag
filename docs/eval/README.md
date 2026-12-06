@@ -1,6 +1,6 @@
 # Search quality eval
 
-`any-rag eval` scores search against labelled queries, in process, per mode and per query type. Cases are JSON lines:
+`any-rag eval` scores search against labelled queries, in process, per method set and per query type. Cases are JSON lines:
 
     {"id":"q01","query":"...","type":"nl","gold":[{"path":"docs/concepts.md","start_line":3,"end_line":3}]}
 
@@ -26,7 +26,7 @@ Not measured: the zero-lexical-hit rate (it needs the engine to expose the lexic
 
 Baseline at commit a3df1e6 (a3df1e6fa1f0d46346f5ce9d43c45d12dd9d7a52). Local MiniLM embedder, SQLite, 58 answerable queries, `docs/eval/baseline.json` holds the per-query scores.
 
-| mode | type | n | R@5 | R@10 | R@20 | MRR@10 | p50 ms | p95 ms |
+| methods | type | n | R@5 | R@10 | R@20 | MRR@10 | p50 ms | p95 ms |
 |---|---|---|---|---|---|---|---|---|
 | vector+lexical | all | 58 | 0.750 | 0.819 | 0.931 | 0.559 | 60.0 | 172.9 |
 | vector+lexical | keyword | 10 | 1.000 | 1.000 | 1.000 | 0.825 | 40.7 | 45.9 |

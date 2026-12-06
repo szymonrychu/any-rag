@@ -17,7 +17,7 @@ import (
 	"github.com/szymonrychu/any-rag/internal/rag"
 )
 
-// evalReport holds the per-query scores of each search mode; it is what
+// evalReport holds the per-query scores of each method set; it is what
 // -o json prints and --compare reads.
 type evalReport struct {
 	Modes map[string][]eval.Score `json:"modes"`
@@ -28,8 +28,8 @@ func newEvalCmd() *cobra.Command {
 		Use:   "eval -f cases.jsonl --collection <name>",
 		Short: "Score search against labelled queries: Recall@5/10/20, MRR@10, latency",
 		Long: `Run each query of a JSON-lines file ({"id","query","type","gold":[{"path","start_line","end_line"}]})
-through the local engine in each mode and print Recall@5/10/20, MRR@10 and
-p50/p95 latency per mode and query type. A hit is relevant when it has the
+through the local engine in each method set and print Recall@5/10/20, MRR@10 and
+p50/p95 latency per method set and query type. A hit is relevant when it has the
 gold path and its line range overlaps a gold span; empty gold is a no-answer
 query, only counted. --compare takes the "-o json" output of an earlier run
 and adds the mean change and paired bootstrap 95% CI per metric: a gain counts
