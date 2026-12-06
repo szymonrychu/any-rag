@@ -86,14 +86,13 @@ func acl(a, mode string) string {
 		AND g.mode = '` + mode + `' AND g.group_name IN ({groups})))`
 }
 
+// graphDoc finds a live document by reference with the principal's write
+// and read flags; arguments: bypass, groups, bypass, groups, tenant, collection, path.
+var graphDoc = `SELECT d.id, d.collection_id, d.version, d.content_hash, ` + acl("d", "write") + `, ` + acl("d", "read") + `
+	FROM documents d JOIN collections c ON c.tenant_id = d.tenant_id AND c.id = d.collection_id
+	WHERE d.tenant_id = ? AND c.name = ? AND d.path = ? AND d.deleted_at IS NULL`
+
 const (
-	// graphDoc finds a live document by reference with the principal's write
-	// and read flags; arguments: bypass, groups, bypass, groups, tenant, collection, path.
-	graphDoc = `SELECT d.id, d.collection_id, d.version, d.content_hash, ` + `(? OR EXISTS (SELECT 1 FROM document_groups g WHERE g.tenant_id = d.tenant_id AND g.document_id = d.id
-		AND g.mode = 'write' AND g.group_name IN ({groups}))), ` + `(? OR EXISTS (SELECT 1 FROM document_groups g WHERE g.tenant_id = d.tenant_id AND g.document_id = d.id
-		AND g.mode = 'read' AND g.group_name IN ({groups})))
-		FROM documents d JOIN collections c ON c.tenant_id = d.tenant_id AND c.id = d.collection_id
-		WHERE d.tenant_id = ? AND c.name = ? AND d.path = ? AND d.deleted_at IS NULL`
 	edgeInsert = `INSERT INTO edges (tenant_id, from_doc, to_doc, relation, origin, created_by) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`
 	edgeSelect = `SELECT e.from_doc, e.to_doc, fc.name, f.path, tc.name, t.path, e.relation, e.origin, e.created_by, e.created_at
 		FROM edges e
