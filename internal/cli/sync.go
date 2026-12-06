@@ -184,7 +184,11 @@ login; remote.token is sent only to remote.url when that is set.`,
 			if req.DryRun {
 				prefix = verb + " dry run"
 			}
-			// The report is printed also on failure: it says what conflicted.
+			// The report is printed on failure only when it says something
+			// (what was applied or what conflicted), never as a bare success line.
+			if err != nil && !reportHasWork(rep) {
+				return err
+			}
 			return errors.Join(err, printResult(cmd, rep, func(w io.Writer) error {
 				if _, err := fmt.Fprintf(w, "%s %s: applied %d, skipped %d, conflicts %d, forbidden %d, reembed %d, removed %d\n", prefix, req.Collection,
 					rep.Applied, rep.Skipped, len(rep.Conflicts), len(rep.Forbidden), rep.Reembed, len(rep.Removed)); err != nil {
@@ -218,4 +222,9 @@ login; remote.token is sent only to remote.url when that is set.`,
 		cmd.Flags().Bool("force", false, "overwrite documents that changed on the remote")
 	}
 	return cmd
+}
+
+// reportHasWork reports whether a sync report carries anything worth printing.
+func reportHasWork(r rag.ApplyReport) bool {
+	return r.Applied+r.Skipped+r.Reembed > 0 || len(r.Conflicts)+len(r.Forbidden)+len(r.Removed) > 0
 }

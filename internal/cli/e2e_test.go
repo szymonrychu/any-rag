@@ -137,7 +137,7 @@ func e2eScenario(t *testing.T, remote bool) {
 	if hits[0].Path != "alpha.md" {
 		t.Fatalf("top hit %q, want alpha.md", hits[0].Path)
 	}
-	if out := run("", "search", "pelicans harbour", "--mode", "lexical"); !strings.Contains(out, "notes/inbox/pelican.md") {
+	if out := run("", "search", "pelicans harbour", "--mode", "lexical"); !strings.Contains(out, "notes/inbox/pelican.md") || !strings.Contains(out, "Pelicans fish near the harbour.") {
 		t.Fatalf("stdin doc not searchable: %s", out)
 	}
 	if out := run("", "get", "notes/sub/beta.md"); !strings.Contains(out, "status: ready") {
@@ -191,6 +191,9 @@ func e2eScenario(t *testing.T, remote bool) {
 	run("", "delete", "notes/alpha.md")
 	if out := run("", "search", "giraffe acacia", "--collection", "notes", "-o", "json"); strings.Contains(out, "alpha.md") {
 		t.Fatalf("deleted document still found: %s", out)
+	}
+	if out := run("", "get", "notes/alpha.md"); !strings.Contains(out, "status: deleted") || !strings.Contains(out, "deleted_at: ") {
+		t.Fatalf("get of a deleted document does not say so: %s", out)
 	}
 	if out := run("", "search", "submarines ocean", "--collection", "notes", "-o", "json"); !strings.Contains(out, "sub/beta.md") {
 		t.Fatalf("beta.md lost after deleting alpha.md: %s", out)

@@ -1,6 +1,6 @@
 # Concepts
 
-**Document.** One markdown file, identified by collection and path. Content is normalised and hashed; ingesting identical content is a no-op, changed content creates a new version. Deleting leaves a tombstone so syncing peers learn about it.
+**Document.** One markdown file, identified by collection and path. Content is normalised and hashed; ingesting identical content is a no-op, changed content creates a new version. Deleting leaves a tombstone so syncing peers learn about it. Ingest never removes documents: if a file is removed from disk, its document stays until you run `any-rag delete <collection>/<path>`.
 
 **Paragraph (chunk).** Documents are split at block boundaries into paragraph-level units (paragraphs, list items, code blocks, tables, quotes). Each keeps its heading path and line and byte range, which is what search hits cite. Identical text shares one embedding.
 

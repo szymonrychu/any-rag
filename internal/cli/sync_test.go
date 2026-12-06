@@ -168,6 +168,19 @@ func TestPushPullBetweenTwoInstancesThroughServe(t *testing.T) {
 	}
 }
 
+func TestPushPullOfAnUnknownCollectionFailWithoutASuccessLine(t *testing.T) {
+	isolateUserConfig(t)
+	base, iss := syncServer(t)
+	t.Setenv("ANY_RAG_REMOTE__TOKEN", iss.Token(t, map[string]any{"groups": []string{"w", "r"}}))
+	a := newPeer(t, embedStub(t))
+	for _, verb := range []string{"push", "pull"} {
+		out, err := a.run("", verb, "--remote", base, "--collection", "nope")
+		if err == nil || strings.Contains(out, verb+"ed") {
+			t.Errorf("%s of an unknown collection = %q, %v; want an error and no success line", verb, out, err)
+		}
+	}
+}
+
 // TestPullFullRemovesDocumentsWhoseTombstonesWereCollected: once the remote's
 // GC removed a tombstone, a laggard's pull gets 410; pull --full then removes
 // the local copy of the remotely deleted document and keeps a local-only one.

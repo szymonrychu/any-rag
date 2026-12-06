@@ -41,6 +41,9 @@ func (f *fakeService) Search(_ context.Context, _ rag.Principal, req rag.SearchR
 }
 
 func (f *fakeService) GetDocument(_ context.Context, _ rag.Principal, ref rag.DocRef) (rag.Document, error) {
+	if ref.Path == "gone.md" {
+		return rag.Document{ID: "d3", Collection: ref.Collection, Path: ref.Path, Status: rag.DocReady, Deleted: true, UpdatedAt: time.Now()}, nil
+	}
 	if ref.Path != "dir/a b.md" {
 		return rag.Document{}, rag.ErrNotFound
 	}
@@ -162,6 +165,18 @@ func TestSearchEscapesAndHighlights(t *testing.T) {
 	_, frag := get(t, c, base+"/search?q=alpha", "HX-Request", "true")
 	if strings.Contains(frag, "<html") || !strings.Contains(frag, "<mark>Alpha</mark>") {
 		t.Errorf("htmx response is not a bare results fragment: %s", frag)
+	}
+}
+
+func TestDocumentViewMarksADeletedDocument(t *testing.T) {
+	base, c := start(t, &fakeService{}, local(), 0)
+	_, body := get(t, c, base+"/documents/docs/gone.md")
+	if !strings.Contains(body, "status deleted") {
+		t.Errorf("deleted document not marked: %s", body)
+	}
+	_, body = get(t, c, base+"/documents/docs/dir/a%20b.md")
+	if strings.Contains(body, "deleted") {
+		t.Errorf("live document marked deleted: %s", body)
 	}
 }
 

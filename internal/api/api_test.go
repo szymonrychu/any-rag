@@ -200,6 +200,7 @@ func TestErrorsMapToStatuses(t *testing.T) {
 		{"malformed json", "POST", u + "/search", "application/json", `{`, 400},
 		{"unknown json field", "POST", u + "/search", "application/json", `{"query":"a","bogus":1}`, 400},
 		{"empty query", "POST", u + "/search", "application/json", `{"query":""}`, 400},
+		{"whitespace query", "POST", u + "/search", "application/json", `{"query":"  "}`, 400},
 		{"upload without path", "POST", u + "/collections/docs/documents", "text/markdown", "# x", 400},
 		{"sync changes of an unknown collection", "GET", u + "/sync/changes?collection=nope", "", "", 404},
 	} {
