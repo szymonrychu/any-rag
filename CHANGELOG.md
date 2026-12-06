@@ -2,19 +2,26 @@
 
 ## Unreleased
 
-### Fixed
+## v0.2.0 - 2026-12-06
 
-- `admin import` refuses an archive whose table list differs from the store's backup tables before anything is wiped, and a line holding more than one JSON value or trailing text; `admin export` and `admin import` stop on the first Ctrl-C (a second one kills the process) and remove their temp and spool files; a non-admin run is refused before the database is opened or created; I/O errors and cancellation are no longer reported as an invalid archive.
-- Search hits now carry a snippet (an excerpt around the best query match) in the CLI, API, MCP and remote client.
-- `search` with a blank or whitespace-only query is a usage error (exit 2) in the CLI, a 400 in the API and a tool error in MCP.
-- `get` prints `status: deleted` and `deleted_at` for a deleted document, and the web document page marks it deleted.
-- `push` and `pull` of a collection that does not exist fail without a "pushed" or "pulled" success line; the report prints on error only when it holds applied or conflicting work.
-- Docs: `ingest` does not remove documents whose files are gone; use `delete`.
+Full backup and restore of a local database, and a round of fixes to search, `get`, `push`, `pull` and the docs.
 
 ### Added
 
-- `any-rag admin export --out <file.tar.gz>` and `any-rag admin import <file.tar.gz> [--replace]`: full backup and restore of a local database (every tenant, ids, history, tombstones, jobs, cursors), for a local principal in `access.admins` only; local CLI only (refused with `remote.url`), import refuses a non-empty database unless `--replace`. See the admin backup guide.
-- Full backup layer (no command yet): a `.tar.gz` archive (`manifest.json` with format, dialect, schema version, instance id, creation time and row counts, then one NDJSON file of raw rows per table) written and restored by both stores. It copies every row of every tenant (ids, timestamps, history, tombstones, embeddings, jobs and sync cursors), is portable between SQLite and Postgres, restores feed and space counters and rebuilds the FTS, vec0 and HNSW indexes. Import refuses a store holding collections or documents unless replace, runs in one transaction, and is admin only (`access.admins`, not the all-groups local default).
+- `any-rag admin export --out <file.tar.gz>` and `any-rag admin import <file.tar.gz> [--replace]`: full backup and restore of a local database (every tenant, ids, history, tombstones, jobs, cursors), for a local principal in `access.admins` only; local CLI only (refused with `remote.url`). Import refuses a non-empty database unless `--replace`, and a non-admin run is refused before the database is opened or created. See the admin backup guide.
+- The archive is a `.tar.gz` (`manifest.json` with format, dialect, schema version, instance id, creation time and row counts, then one NDJSON file of raw rows per table), portable between SQLite and Postgres. Restore runs in one transaction, restores feed and space counters and rebuilds the FTS, vec0 and HNSW indexes.
+- Hardening of export and import: import refuses an archive whose table list differs from the store's backup tables before anything is wiped, and a line holding more than one JSON value or trailing text; the first Ctrl-C stops either command (a second one kills the process) and removes temp and spool files; I/O errors and cancellation are no longer reported as an invalid archive.
+
+### Fixed
+
+- Search hits carry a snippet (an excerpt around the best query match) in the CLI, API, MCP and remote client.
+- `search` with a blank or whitespace-only query is a usage error (exit 2) in the CLI, a 400 in the API and a tool error in MCP.
+- `get` prints `status: deleted` and `deleted_at` for a deleted document, and the web document page marks it deleted.
+- `push` and `pull` of a collection that does not exist fail without a "pushed" or "pulled" success line; the report prints on error only when it holds applied or conflicting work.
+
+### Documentation
+
+- `ingest` does not remove documents whose files are gone; use `delete`.
 
 ## v0.1.0 - 2026-12-06
 

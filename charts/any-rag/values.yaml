@@ -4,7 +4,7 @@
 image:
   repository: ghcr.io/szymonrychu/any-rag
   # Empty means the chart appVersion, which the OCI-published chart sets to the
-  # release version. A checkout install defaults to the first release (0.1.0);
+  # release version. A checkout install defaults to the current release (0.2.0);
   # pin image.tag to the X.Y.Z you want.
   tag: ""
   pullPolicy: IfNotPresent
