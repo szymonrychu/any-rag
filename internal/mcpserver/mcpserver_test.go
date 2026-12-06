@@ -63,3 +63,45 @@ func TestToolInputBoundsReturnToolErrors(t *testing.T) {
 		})
 	}
 }
+
+type searchSpy struct {
+	rag.Service
+	req rag.SearchRequest
+}
+
+func (s *searchSpy) Search(_ context.Context, _ rag.Principal, req rag.SearchRequest) ([]rag.SearchHit, error) {
+	s.req = req
+	return nil, nil
+}
+
+// The tool asks for one neighbour unless the caller says otherwise.
+func TestSearchContextDefaultsToOne(t *testing.T) {
+	for name, tc := range map[string]struct {
+		args map[string]any
+		want int
+	}{"unset": {map[string]any{"query": "q"}, 1}, "zero": {map[string]any{"query": "q", "context": 0}, 0}, "two": {map[string]any{"query": "q", "context": 2}, 2}} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			spy := &searchSpy{}
+			srv := mcpserver.New(spy, mcpserver.Fixed(rag.Principal{}), slog.New(slog.NewTextHandler(io.Discard, nil)), mcpserver.Options{})
+			ct, st := mcp.NewInMemoryTransports()
+			ss, err := srv.Connect(ctx, st, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = ss.Close() }()
+			cs, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil).Connect(ctx, ct, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = cs.Close() }()
+			if res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "search", Arguments: tc.args}); err != nil || res.IsError {
+				t.Fatalf("search = %+v, %v", res, err)
+			}
+			if spy.req.Context != tc.want {
+				t.Errorf("context = %d, want %d", spy.req.Context, tc.want)
+			}
+		})
+	}
+}

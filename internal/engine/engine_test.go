@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -461,9 +462,8 @@ func TestEmbedderReturningTooFewVectorsFailsTheJob(t *testing.T) {
 	}
 }
 
-// searchPaths ingests files into a fresh sqlite engine and returns the hit
-// paths of a query.
-func searchPaths(t *testing.T, files []rag.IngestFile, req rag.SearchRequest) []string {
+// searchHits ingests files into a fresh sqlite engine and returns the hits of a query.
+func searchHits(t *testing.T, files []rag.IngestFile, req rag.SearchRequest) []rag.SearchHit {
 	t.Helper()
 	ctx := context.Background()
 	var n atomic.Int64
@@ -476,9 +476,15 @@ func searchPaths(t *testing.T, files []rag.IngestFile, req rag.SearchRequest) []
 	if err != nil {
 		t.Fatal(err)
 	}
-	paths := make([]string, len(hits))
-	for i, h := range hits {
-		paths[i] = h.Path
+	return hits
+}
+
+// searchPaths returns the hit paths of searchHits.
+func searchPaths(t *testing.T, files []rag.IngestFile, req rag.SearchRequest) []string {
+	t.Helper()
+	var paths []string
+	for _, h := range searchHits(t, files, req) {
+		paths = append(paths, h.Path)
 	}
 	return paths
 }
@@ -564,5 +570,41 @@ func TestPermanentBatchFailureStillEmbedsTheOtherBatches(t *testing.T) {
 	}
 	if ready < wantReady || ready == len(files) {
 		t.Fatalf("%d of %d documents ready, want the unpoisoned batch ready and the poisoned one not", ready, len(files))
+	}
+}
+
+// Neighbours come in ordinal order with their own line ranges, stop at the
+// document edges and are clamped to 3 on each side.
+func TestSearchContextNeighbours(t *testing.T) {
+	var doc strings.Builder
+	for i := range 9 {
+		fmt.Fprintf(&doc, "para%d filler\n\n", i)
+	}
+	files := []rag.IngestFile{{Path: "a.md", Content: []byte(doc.String())}}
+	for _, c := range []struct {
+		query   string
+		context int
+		want    []int
+	}{
+		{"para4", 0, nil},
+		{"para4", 1, []int{3, 5}},
+		{"para0", 2, []int{1, 2}},
+		{"para8", 1, []int{7}},
+		{"para4", 9, []int{1, 2, 3, 5, 6, 7}},
+	} {
+		hits := searchHits(t, files, rag.SearchRequest{Query: c.query, Mode: rag.SearchLexical, Context: c.context})
+		if len(hits) != 1 {
+			t.Fatalf("%s: hits = %d, want 1", c.query, len(hits))
+		}
+		var got []int
+		for _, n := range hits[0].Context {
+			got = append(got, n.Ordinal)
+			if n.StartLine == hits[0].Chunk.StartLine || !strings.Contains(n.Text, "filler") {
+				t.Errorf("%s: neighbour %+v lacks its own range or text", c.query, n)
+			}
+		}
+		if !slices.Equal(got, c.want) {
+			t.Errorf("%s context %d: neighbours %v, want %v", c.query, c.context, got, c.want)
+		}
 	}
 }

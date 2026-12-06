@@ -10,6 +10,7 @@ any-rag search <query> [flags]
 
 ```
       --collection strings   collection to search (repeatable; default all readable)
+      --context int          neighbouring chunks on each side of a hit, 0 to 3 (JSON output only)
   -h, --help                 help for search
       --k int                maximum hits (default 10)
       --mode string          hybrid, vector or lexical (default "hybrid")
