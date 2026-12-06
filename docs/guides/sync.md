@@ -12,6 +12,10 @@ Push is optimistic. A document that changed on the remote since this instance la
 
 `--dry-run` reports applied, skipped, conflicts, forbidden and reembed counts and writes nothing.
 
+## Links
+
+Each document travels with its whole outgoing link set (relation and origin kept). The receiver applies it after the documents, only for documents it applied or already had unchanged, as the applying principal: a missing or unreadable target is skipped. Only links to documents of the synced collection are removed; links to other collections are never removed by sync. Records are format 2; an older binary refuses the stream at the manifest.
+
 ## Deletes and 410
 
 Deleting leaves a tombstone that travels with the feed. A background job removes tombstones older than `sync.tombstone_retention` (default 90 days, must be positive). A cursor older than the oldest kept change gets `410`: re-run with `pull --full`.
@@ -20,7 +24,7 @@ Deleting leaves a tombstone that travels with the feed. A background job removes
 
 ## Bundles
 
-`any-rag export --out backup.tar.gz [--collection c]` writes one NDJSON file per collection with documents, tombstones and embeddings; `any-rag import backup.tar.gz [--collection c]` applies it (`-` reads stdin). Import is last writer wins and applies the receiver's access rules.
+`any-rag export --out backup.tar.gz [--collection c]` writes one NDJSON file per collection with documents, tombstones, embeddings and links; `any-rag import backup.tar.gz [--collection c]` applies it (`-` reads stdin). Import is last writer wins and applies the receiver's access rules.
 
 ## Try it
 

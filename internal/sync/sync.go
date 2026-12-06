@@ -23,7 +23,7 @@ import (
 )
 
 // Format is the record format version carried by every manifest.
-const Format = 1
+const Format = 2
 
 // Record types.
 const (

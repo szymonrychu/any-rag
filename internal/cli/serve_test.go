@@ -262,7 +262,7 @@ func TestServeWithIssuerRequiresTokens(t *testing.T) {
 	globex := tok("globex", "admins", "w", "r")
 	// A tombstone and a document aimed at acme's collection: were the tenant
 	// guard missing, the first would delete a.md and the second overwrite it.
-	syncForeign := `{"type":"manifest","format":1,"collection":"notes"}` + "\n" +
+	syncForeign := `{"type":"manifest","format":2,"collection":"notes"}` + "\n" +
 		`{"type":"tombstone","path":"a.md","version":99,"deleted_at":"2030-01-01T00:00:00Z"}` + "\n" +
 		`{"type":"document","path":"a.md","version":100,"content":"# Pwned\n\nowned\n"}` + "\n"
 	for _, st := range []struct {
