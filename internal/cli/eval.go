@@ -109,7 +109,7 @@ func printEval(w io.Writer, rep evalReport) {
 	for _, mode := range slices.Sorted(maps.Keys(rep.Modes)) {
 		scores := rep.Modes[mode]
 		names := eval.MetricNames
-		wf(w, "mode %s\n%-12s %4s %6s %6s %6s %6s %8s %8s\n", mode, "type", "n", names[0], names[1], names[2], names[3], "p50ms", "p95ms")
+		wf(w, "methods %s\n%-12s %4s %6s %6s %6s %6s %8s %8s\n", mode, "type", "n", names[0], names[1], names[2], names[3], "p50ms", "p95ms")
 		byType := map[string][]eval.Score{"all": scores}
 		noAnswer, returned := 0, 0
 		for _, s := range scores {
@@ -177,7 +177,7 @@ func printEvalCompare(w io.Writer, base, cur evalReport) {
 		}
 	}
 	if missing > 0 {
-		wf(w, "baseline lacks %d query results (mode or id missing); they are not compared\n", missing)
+		wf(w, "baseline lacks %d query results (method set or id missing); they are not compared\n", missing)
 	}
 }
 

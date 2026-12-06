@@ -161,7 +161,7 @@ Non-obvious decisions, newest last. Each entry: date, decision, why.
 ## 2026-12-06 web graph (S-250 step 6)
 
 - Vendored cytoscape 3.35.0 (npm tarball, released 2026-11-10, past the two-week floor), recorded like htmx in `cytoscape.VERSION` with sha256; fetched with curl into a scratch dir and only checksummed, never run. The web search form with no method ticked re-checks all three (never a 400, never a silent all-methods search with empty boxes): `methodsOf` is shared by the search page and `/graph/data`, repeated `method` parameter as the form sends it.
-- The `via` line is derived on the web side from the hit (similarity > 0 is vector, lexical_matched is lexical); a hit with neither that links to another hit of the list is graph, with that link's relation and the other path as seed. Query subgraph edges use the same derivation, and stored links are drawn only when both endpoints are hits.
+- The `via` line reads the engine-provided `graph_matched` (SearchHit.GraphMatched) next to similarity > 0 (vector) and lexical_matched (lexical); the web never infers graph from links. A graph hit shows the relation and the other path of a link to another hit as seed. Stored links are drawn in the query subgraph only when both endpoints are hits.
 
 ## 2026-12-06 sync links (S-250 step 5)
 

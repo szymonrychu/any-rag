@@ -470,7 +470,10 @@ func (*unrequestedGraphService) Search(context.Context, rag.Principal, rag.Searc
 func TestViaHasNoGraphLabelWhenGraphWasNotRequested(t *testing.T) {
 	base, c := start(t, &unrequestedGraphService{}, local(), 0)
 	_, body := get(t, c, base+"/search?q=alpha")
-	if !strings.Contains(body, "via vector") || strings.Contains(body, "graph") && strings.Contains(body, "see_also from") {
+	if !strings.Contains(body, "via vector") {
+		t.Errorf("hits are not labelled vector: %s", body)
+	}
+	if strings.Contains(body, "see_also from") {
 		t.Errorf("linked vector hits labelled graph: %s", body)
 	}
 }

@@ -4,7 +4,7 @@ RAG service, CLI and MCP server in a single Go binary (any- family).
 
 ## What it is
 
-RAG over markdown in one Go binary: a CLI, an MCP server (stdio and streamable HTTP), an HTTP API with a web UI, and a queue worker. Documents are split into paragraphs, embedded (in-process MiniLM or any OpenAI-compatible API) and searched by meaning and keyword, with citations to path and line range. Storage is SQLite (a file) or Postgres with pgvector. Local and remote use share one command set, and a local collection can push to and pull from a remote.
+RAG over markdown in one Go binary: a CLI, an MCP server (stdio and streamable HTTP), an HTTP API with a web UI, and a queue worker. Documents are split into paragraphs, embedded (in-process MiniLM or any OpenAI-compatible API) and searched by meaning, keyword and typed links between documents, with citations to path and line range. Storage is SQLite (a file) or Postgres with pgvector. Local and remote use share one command set, and a local collection can push to and pull from a remote.
 
 ## Installation
 
@@ -31,7 +31,7 @@ Each directory has its own validated config: [local-cli](examples/local-cli), [m
 
 ## Documentation
 
-- [Concepts](docs/concepts.md): collections, paragraphs, spaces, jobs
+- [Concepts](docs/concepts.md): collections, paragraphs, spaces, jobs, links and the graph
 - Guides: [OIDC and access](docs/guides/oidc-and-access.md), [sync](docs/guides/sync.md), [admin backup](docs/guides/admin-backup.md), [embedders](docs/guides/embedders.md), [operations](docs/guides/operations.md)
 - [Configuration reference](docs/reference/config.md) and [JSON schema](docs/reference/config.schema.json)
 - [CLI reference](docs/reference/cli/any-rag.md), [HTTP API (OpenAPI)](docs/reference/openapi.yaml)
