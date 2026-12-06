@@ -1,0 +1,301 @@
+// Package backup is the full-backup archive format: a .tar.gz holding
+// manifest.json first, then one NDJSON file of raw rows per table, in the
+// manifest's table order. It knows nothing of stores or engines; rows are
+// column name to JSON value maps the store writes and reads.
+package backup
+
+import (
+	"archive/tar"
+	"bufio"
+	"bytes"
+	"compress/gzip"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/szymonrychu/any-rag/internal/sync"
+)
+
+// Format is the archive format version this binary writes and reads.
+const Format = 1
+
+// ManifestName is the first entry of every archive; table files end in Ext.
+const (
+	ManifestName = "manifest.json"
+	Ext          = ".ndjson"
+)
+
+// Row is one table row: column name to its portable JSON value (numbers
+// decode as json.Number).
+type Row = map[string]any
+
+// Manifest describes an archive.
+type Manifest struct {
+	Format int `json:"format"`
+	// Dialect and SchemaVersion name the source database and its migration.
+	Dialect       string    `json:"dialect"`
+	SchemaVersion int64     `json:"schema_version"`
+	InstanceID    string    `json:"instance_id"`
+	CreatedAt     time.Time `json:"created_at"`
+	// Tables lists every table in restore order with its row count.
+	Tables []Table `json:"tables"`
+}
+
+// Table is one table of the manifest.
+type Table struct {
+	Name string `json:"name"`
+	Rows int64  `json:"rows"`
+}
+
+// Limits bound what a Reader accepts: an archive is untrusted input. Rows are
+// streamed, so memory is bounded by one line; the totals bound disk and time.
+type Limits struct {
+	LineBytes     int
+	ManifestBytes int64
+	// Files caps every tar entry, whatever its type or name.
+	Files int
+	// TotalBytes caps the decompressed bytes of the whole archive.
+	TotalBytes int64
+}
+
+// DefaultLimits allow realistic full backups: a line carries one document's
+// whole Markdown (ingest accepts files up to 32 MiB) or one vector.
+var DefaultLimits = Limits{LineBytes: 64 << 20, ManifestBytes: 1 << 20, Files: 64, TotalBytes: 1 << 40}
+
+// Writer spools rows to one temp file per table (tar needs each entry's size
+// up front) and writes the archive on Close.
+type Writer struct {
+	out    io.Writer
+	tables []Table
+	spools map[string]*spool
+}
+
+type spool struct {
+	f   *os.File
+	buf *bufio.Writer
+	enc *json.Encoder
+}
+
+// NewWriter starts an archive of the named tables, in restore order.
+func NewWriter(out io.Writer, tables []string) *Writer {
+	w := &Writer{out: out, spools: map[string]*spool{}}
+	for _, t := range tables {
+		w.tables = append(w.tables, Table{Name: t})
+	}
+	return w
+}
+
+// Row appends a row to its table.
+func (w *Writer) Row(table string, row Row) error {
+	i := w.index(table)
+	if i < 0 {
+		return fmt.Errorf("backup: table %q is not in the archive", table)
+	}
+	sp := w.spools[table]
+	if sp == nil {
+		f, err := os.CreateTemp("", "any-rag-backup-*"+Ext)
+		if err != nil {
+			return err
+		}
+		sp = &spool{f: f, buf: bufio.NewWriter(f)}
+		sp.enc = json.NewEncoder(sp.buf)
+		w.spools[table] = sp
+	}
+	w.tables[i].Rows++
+	return sp.enc.Encode(row)
+}
+
+func (w *Writer) index(table string) int {
+	for i, t := range w.tables {
+		if t.Name == table {
+			return i
+		}
+	}
+	return -1
+}
+
+// Tables returns the tables with the rows written so far.
+func (w *Writer) Tables() []Table { return append([]Table(nil), w.tables...) }
+
+// Close writes manifest.json (m with the table counts) and every table file,
+// then removes the spool files. It does not close the underlying writer.
+func (w *Writer) Close(m Manifest) (err error) {
+	defer func() { err = errors.Join(err, w.Abort()) }()
+	m.Format, m.Tables = Format, w.tables
+	head, err := json.Marshal(m)
+	if err != nil {
+		return err
+	}
+	gz := gzip.NewWriter(w.out)
+	tw := tar.NewWriter(gz)
+	if err := add(tw, ManifestName, int64(len(head)), bytes.NewReader(head)); err != nil {
+		return err
+	}
+	for _, t := range w.tables {
+		if err := w.addTable(tw, t.Name); err != nil {
+			return err
+		}
+	}
+	return errors.Join(tw.Close(), gz.Close())
+}
+
+func (w *Writer) addTable(tw *tar.Writer, name string) error {
+	sp := w.spools[name]
+	if sp == nil {
+		return add(tw, name+Ext, 0, strings.NewReader(""))
+	}
+	if err := sp.buf.Flush(); err != nil {
+		return err
+	}
+	size, err := sp.f.Seek(0, io.SeekCurrent)
+	if err != nil {
+		return err
+	}
+	if _, err := sp.f.Seek(0, io.SeekStart); err != nil {
+		return err
+	}
+	return add(tw, name+Ext, size, sp.f)
+}
+
+// Abort removes the spool files without writing an archive.
+func (w *Writer) Abort() error {
+	var errs []error
+	for _, sp := range w.spools {
+		errs = append(errs, sp.f.Close(), os.Remove(sp.f.Name()))
+	}
+	w.spools = map[string]*spool{}
+	return errors.Join(errs...)
+}
+
+func add(tw *tar.Writer, name string, size int64, r io.Reader) error {
+	if err := tw.WriteHeader(&tar.Header{Name: name, Mode: 0o600, Size: size, Typeflag: tar.TypeReg}); err != nil {
+		return err
+	}
+	_, err := io.Copy(tw, r)
+	return err
+}
+
+// Reader streams the rows of an archive, table by table in manifest order.
+type Reader struct {
+	Manifest Manifest
+	lim      Limits
+	tr       *tar.Reader
+	gz       *gzip.Reader
+	files    int
+	next     int // index of the next manifest table to open
+	table    string
+	want     int64
+	got      int64
+	rows     *bufio.Scanner
+}
+
+// NewReader reads the manifest, which must be the first entry, within lim.
+func NewReader(r io.Reader, lim Limits) (*Reader, error) {
+	gz, err := gzip.NewReader(r)
+	if err != nil {
+		return nil, fmt.Errorf("backup: %w", err)
+	}
+	rd := &Reader{lim: lim, gz: gz, tr: tar.NewReader(sync.Capped(gz, lim.TotalBytes))}
+	h, err := rd.header()
+	if err != nil {
+		return nil, err
+	}
+	if h.Name != ManifestName {
+		return nil, fmt.Errorf("backup: first entry is %q, want %s", h.Name, ManifestName)
+	}
+	if h.Size > lim.ManifestBytes {
+		return nil, fmt.Errorf("backup: manifest exceeds %d bytes", lim.ManifestBytes)
+	}
+	if err := json.NewDecoder(rd.tr).Decode(&rd.Manifest); err != nil {
+		return nil, fmt.Errorf("backup: manifest: %w", err)
+	}
+	if rd.Manifest.Format != Format {
+		return nil, fmt.Errorf("backup: format %d is not supported (want %d)", rd.Manifest.Format, Format)
+	}
+	return rd, nil
+}
+
+// Close releases the decompressor.
+func (rd *Reader) Close() error { return rd.gz.Close() }
+
+func (rd *Reader) header() (*tar.Header, error) {
+	h, err := rd.tr.Next()
+	if err != nil {
+		if errors.Is(err, io.EOF) {
+			return nil, err
+		}
+		return nil, fmt.Errorf("backup: %w", err)
+	}
+	if rd.files++; rd.files > rd.lim.Files {
+		return nil, fmt.Errorf("backup: more than %d entries", rd.lim.Files)
+	}
+	if h.Typeflag != tar.TypeReg {
+		return nil, fmt.Errorf("backup: entry %q is not a regular file", h.Name)
+	}
+	return h, nil
+}
+
+// Next returns the next row and its table, io.EOF after the last table. Each
+// table file must follow the manifest order and hold its manifest row count.
+func (rd *Reader) Next() (string, Row, error) {
+	for {
+		if rd.rows != nil {
+			if row, ok, err := rd.line(); err != nil || ok {
+				return rd.table, row, err
+			}
+			if rd.got != rd.want {
+				return "", nil, fmt.Errorf("backup: table %s holds %d rows, manifest says %d", rd.table, rd.got, rd.want)
+			}
+			rd.rows = nil
+		}
+		if rd.next == len(rd.Manifest.Tables) {
+			if _, err := rd.header(); !errors.Is(err, io.EOF) {
+				return "", nil, errors.Join(errors.New("backup: entries after the last table"), err)
+			}
+			return "", nil, io.EOF
+		}
+		h, err := rd.header()
+		if errors.Is(err, io.EOF) {
+			return "", nil, fmt.Errorf("backup: archive ends before table %s", rd.Manifest.Tables[rd.next].Name)
+		}
+		if err != nil {
+			return "", nil, err
+		}
+		t := rd.Manifest.Tables[rd.next]
+		if h.Name != t.Name+Ext {
+			return "", nil, fmt.Errorf("backup: entry %q, want %s%s", h.Name, t.Name, Ext)
+		}
+		rd.next++
+		rd.table, rd.want, rd.got = t.Name, t.Rows, 0
+		rd.rows = bufio.NewScanner(rd.tr)
+		rd.rows.Buffer(make([]byte, 0, min(rd.lim.LineBytes, 64<<10)), rd.lim.LineBytes)
+	}
+}
+
+// line decodes the next non-empty line of the current table.
+func (rd *Reader) line() (Row, bool, error) {
+	for rd.rows.Scan() {
+		b := rd.rows.Bytes()
+		if len(bytes.TrimSpace(b)) == 0 {
+			continue
+		}
+		d := json.NewDecoder(bytes.NewReader(b))
+		d.UseNumber()
+		var row Row
+		if err := d.Decode(&row); err != nil || row == nil {
+			return nil, false, fmt.Errorf("backup: table %s row %d is not a JSON object", rd.table, rd.got+1)
+		}
+		rd.got++
+		return row, true, nil
+	}
+	if err := rd.rows.Err(); errors.Is(err, bufio.ErrTooLong) {
+		return nil, false, fmt.Errorf("backup: table %s has a line over %d bytes", rd.table, rd.lim.LineBytes)
+	} else if err != nil {
+		return nil, false, fmt.Errorf("backup: %w", err)
+	}
+	return nil, false, nil
+}

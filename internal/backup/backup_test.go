@@ -1,0 +1,120 @@
+package backup_test
+
+import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
+	"encoding/json"
+	"errors"
+	"io"
+	"strings"
+	"testing"
+
+	"github.com/szymonrychu/any-rag/internal/backup"
+)
+
+type entry struct{ name, body string }
+
+func archive(t *testing.T, es ...entry) *bytes.Buffer {
+	t.Helper()
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	for _, e := range es {
+		if err := tw.WriteHeader(&tar.Header{Name: e.name, Mode: 0o600, Size: int64(len(e.body)), Typeflag: tar.TypeReg}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write([]byte(e.body)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := errors.Join(tw.Close(), gz.Close()); err != nil {
+		t.Fatal(err)
+	}
+	return &buf
+}
+
+func manifest(tables ...backup.Table) entry {
+	b, _ := json.Marshal(backup.Manifest{Format: backup.Format, Dialect: "sqlite", SchemaVersion: 7, Tables: tables})
+	return entry{backup.ManifestName, string(b)}
+}
+
+func readAll(rd *backup.Reader) ([]string, error) {
+	var got []string
+	for {
+		table, row, err := rd.Next()
+		if errors.Is(err, io.EOF) {
+			return got, nil
+		}
+		if err != nil {
+			return got, err
+		}
+		b, _ := json.Marshal(row)
+		got = append(got, table+" "+string(b))
+	}
+}
+
+func TestArchiveRoundTripStreamsRowsInTableOrder(t *testing.T) {
+	var buf bytes.Buffer
+	w := backup.NewWriter(&buf, []string{"a", "empty", "c"})
+	for _, r := range []struct {
+		table string
+		row   backup.Row
+	}{{"a", backup.Row{"id": 1, "s": "x"}}, {"c", backup.Row{"n": nil}}, {"a", backup.Row{"id": 9007199254740993}}} {
+		if err := w.Row(r.table, r.row); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := w.Row("nope", backup.Row{}); err == nil {
+		t.Error("row of an undeclared table accepted")
+	}
+	if err := w.Close(backup.Manifest{Dialect: "postgres", SchemaVersion: 6, InstanceID: "i1"}); err != nil {
+		t.Fatal(err)
+	}
+	rd, err := backup.NewReader(&buf, backup.DefaultLimits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := rd.Manifest
+	if m.Format != backup.Format || m.Dialect != "postgres" || m.SchemaVersion != 6 || m.InstanceID != "i1" ||
+		len(m.Tables) != 3 || m.Tables[0] != (backup.Table{Name: "a", Rows: 2}) || m.Tables[1].Rows != 0 || m.Tables[2].Rows != 1 {
+		t.Errorf("manifest = %+v", m)
+	}
+	got, err := readAll(rd)
+	want := []string{`a {"id":1,"s":"x"}`, `a {"id":9007199254740993}`, `c {"n":null}`}
+	if err != nil || strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("rows = %q, %v; want %q", got, err, want)
+	}
+}
+
+func TestMalformedOrOversizedArchivesAreRejected(t *testing.T) {
+	one := []backup.Table{{Name: "a", Rows: 1}}
+	small := backup.Limits{LineBytes: 64, ManifestBytes: 512, Files: 3, TotalBytes: 4096}
+	for name, tc := range map[string]struct {
+		archive io.Reader
+		lim     backup.Limits
+	}{
+		"not gzip":           {strings.NewReader("plain"), backup.DefaultLimits},
+		"manifest not first": {archive(t, entry{"a.ndjson", "{}\n"}, manifest(one...)), backup.DefaultLimits},
+		"unknown format":     {archive(t, entry{backup.ManifestName, `{"format":99}`}), backup.DefaultLimits},
+		"manifest too big":   {archive(t, entry{backup.ManifestName, `{"format":1,"dialect":"` + strings.Repeat("x", 600) + `"}`}), small},
+		"wrong table entry":  {archive(t, manifest(one...), entry{"b.ndjson", "{}\n"}), backup.DefaultLimits},
+		"row count mismatch": {archive(t, manifest(one...), entry{"a.ndjson", "{}\n{}\n"}), backup.DefaultLimits},
+		"missing table":      {archive(t, manifest(one...)), backup.DefaultLimits},
+		"trailing entry":     {archive(t, manifest(one...), entry{"a.ndjson", "{}\n"}, entry{"x.ndjson", ""}), backup.DefaultLimits},
+		"row not an object":  {archive(t, manifest(one...), entry{"a.ndjson", "[1]\n"}), backup.DefaultLimits},
+		"line too long":      {archive(t, manifest(one...), entry{"a.ndjson", `{"s":"` + strings.Repeat("x", 100) + "\"}\n"}), small},
+		"too many entries":   {archive(t, manifest(backup.Table{Name: "a"}, backup.Table{Name: "b"}, backup.Table{Name: "c"}), entry{"a.ndjson", ""}, entry{"b.ndjson", ""}, entry{"c.ndjson", ""}), small},
+		"decompression bomb": {archive(t, manifest(one...), entry{"a.ndjson", strings.Repeat("\n", 8192) + "{}\n"}), small},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rd, err := backup.NewReader(tc.archive, tc.lim)
+			if err == nil {
+				_, err = readAll(rd)
+			}
+			if err == nil {
+				t.Fatal("archive accepted")
+			}
+		})
+	}
+}
