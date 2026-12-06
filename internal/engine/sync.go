@@ -278,6 +278,7 @@ func (e *Engine) apply(ctx context.Context, p rag.Principal, recs io.ReadCloser,
 	var batch []store.Embedding
 	links := map[string][]sync.LinkRef{} // the last links record per path
 	linkable := map[string]bool{}        // paths whose document record was applied or unchanged
+	carried := map[string]bool{}         // paths with a document or tombstone record in this stream
 	var accept map[string]bool           // chunk hashes the preceding document may carry vectors for
 	flush := func() error {
 		defer func() { batch = nil }()
@@ -305,6 +306,7 @@ func (e *Engine) apply(ctx context.Context, p rag.Principal, recs io.ReadCloser,
 			if r.Path == "" {
 				return rep, invalidf("%s record without a path", r.Type)
 			}
+			carried[r.Path] = true
 			if seen != nil {
 				seen[r.Path] = true
 			}
@@ -336,6 +338,7 @@ func (e *Engine) apply(ctx context.Context, p rag.Principal, recs io.ReadCloser,
 				}
 			}
 		case sync.TypeTombstone:
+			delete(linkable, r.Path)
 			if _, err := e.applyRecord(ctx, p, &rep, ref, r, "", opt, func() (bool, error) { return true, e.DeleteDocument(ctx, p, ref) }); err != nil {
 				return rep, err
 			}
@@ -355,7 +358,7 @@ func (e *Engine) apply(ctx context.Context, p rag.Principal, recs io.ReadCloser,
 	if err := flush(); err != nil {
 		return rep, err
 	}
-	if err := e.applyLinks(ctx, p, &rep, name, linkable, links, !opt.DryRun); err != nil {
+	if err := e.applyLinks(ctx, p, &rep, name, linkable, carried, links, !opt.DryRun); err != nil {
 		return rep, err
 	}
 	if len(changed) == 0 || opt.DryRun {
@@ -435,12 +438,13 @@ func (e *Engine) chunkHashes(ctx context.Context, p rag.Principal, ref rag.DocRe
 // applyLinks makes the outgoing links of each linkable document equal to its
 // links record (a path without one is left alone), as the applying principal:
 // write on the document, read on a target. Only links to targets in this
-// stream's collection are removed; links elsewhere were maybe invisible to the
-// sender, so sync only adds them. An invalid entry or a missing or unreadable
+// stream's collection whose target path has a document or tombstone record in
+// this stream (carried) are removed; any other target may have been invisible
+// to the sender, so sync only adds such links. An invalid entry or a missing or unreadable
 // target is skipped, a refusal reported forbidden. Without write it only
 // counts, treating the linkable documents as present.
 func (e *Engine) applyLinks(ctx context.Context, p rag.Principal, rep *rag.ApplyReport, collection string,
-	linkable map[string]bool, recs map[string][]sync.LinkRef, write bool) error {
+	linkable, carried map[string]bool, recs map[string][]sync.LinkRef, write bool) error {
 	sys := system(p.TenantID)
 	type key struct {
 		to  rag.DocRef
@@ -468,8 +472,8 @@ func (e *Engine) applyLinks(ctx context.Context, p rag.Principal, rep *rag.Apply
 		// change counts one link change into rep and, with write, runs it.
 		change := func(to rag.DocRef, run func() error) error {
 			err := e.readable(ctx, p, to)
-			if !write && to.Collection == collection && linkable[to.Path] {
-				err = nil
+			if !write && isNotFound(err) && to.Collection == collection && linkable[to.Path] {
+				err = nil // the real run creates it before the links apply
 			}
 			if err == nil && write {
 				err = run()
@@ -510,7 +514,7 @@ func (e *Engine) applyLinks(ctx context.Context, p rag.Principal, rep *rag.Apply
 			}
 		}
 		for k := range cur {
-			if want[k] || k.to.Collection != collection {
+			if want[k] || k.to.Collection != collection || !carried[k.to.Path] {
 				continue
 			}
 			if err := change(k.to, func() error { _, err := e.Unlink(ctx, p, from, k.to, k.rel); return err }); err != nil {

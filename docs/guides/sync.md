@@ -14,7 +14,7 @@ Push is optimistic. A document that changed on the remote since this instance la
 
 ## Links
 
-Each document travels with its whole outgoing link set (relation and origin kept). The receiver applies it after the documents, only for documents it applied or already had unchanged, as the applying principal: a missing or unreadable target is skipped. Only links to documents of the synced collection are removed; links to other collections are never removed by sync. Records are format 2; an older binary refuses the stream at the manifest.
+Each document travels with its whole outgoing link set (relation and origin kept). The receiver applies it after the documents, only for documents it applied or already had unchanged, as the applying principal: a missing or unreadable target is skipped. Sync removes a link only when its target is in the synced collection and the stream carries a document or tombstone record for that target; every other link is never removed by sync. Records are format 2; an older binary refuses the stream at the manifest.
 
 ## Deletes and 410
 

@@ -514,6 +514,16 @@ func TestSyncNeverRemovesLinksOutsideTheStreamCollection(t *testing.T) {
 	}
 }
 
+func TestSyncKeepsLinkToSameCollectionTargetTheStreamDoesNotCarry(t *testing.T) {
+	src, _ := linkPeer(t, map[rag.DocRef]string{linkA: docA})
+	dst, dp := linkPeer(t, map[rag.DocRef]string{linkA: docA, linkB: docB})
+	mustLink(t, dst, dp, linkB)
+	applyAs(t, dst, src, dp, rag.ApplyOptions{})
+	if got := outLinks(t, dst, dp); !slices.Equal(got, []string{"relates_to docs/b.md manual"}) {
+		t.Fatalf("links = %q; want the local link to the uncarried target kept", got)
+	}
+}
+
 func TestSyncSkipsLinkToMissingTarget(t *testing.T) {
 	src, sp := linkPeer(t, map[rag.DocRef]string{linkA: docA, linkX: "# X\n"})
 	mustLink(t, src, sp, linkX)
@@ -575,8 +585,12 @@ func TestSyncLinksDryRunCountsLikeTheRealRun(t *testing.T) {
 			if wet := applyAs(t, dst, src, dp, rag.ApplyOptions{}); !reflect.DeepEqual(dry, wet) || wet.Applied < 1 {
 				t.Fatalf("dry run %+v; real run %+v", dry, wet)
 			}
-			if got := outLinks(t, dst, dp); !slices.Equal(got, []string{"relates_to docs/b.md manual"}) {
-				t.Fatalf("links after the real run = %q", got)
+			want := []string{"relates_to docs/b.md manual"}
+			if local != nil {
+				want = append(want, "relates_to docs/c.md manual") // c is not in the stream, so its link survives
+			}
+			if got := outLinks(t, dst, dp); !slices.Equal(got, want) {
+				t.Fatalf("links after the real run = %q; want %q", got, want)
 			}
 		})
 	}

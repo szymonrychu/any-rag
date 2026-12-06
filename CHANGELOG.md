@@ -9,6 +9,7 @@
 - Surfaces for links: HTTP `POST/DELETE /api/v1/links`, `GET /api/v1/collections/{c}/links/{path}`, `GET /api/v1/graph`, upload fields `link` and `relation`; MCP tools `link`, `unlink`, `links`, `graph` and `links` on `ingest`; CLI `link`, `unlink`, `links`, `graph` and `ingest --link --relation`.
 - Sync: a `links` record (format stays 1) after each live document carries its full outgoing link set; apply diffs it against the local set after the last record and adds or removes links as the applying principal (write on the source, read on the target), so links and unlinks propagate on push, pull and bundles.
 - Sync: format 2 (format 1 streams are rejected); a `links` record after each live document carries its full outgoing link set with origins; after the last record apply makes the local set match for documents applied or unchanged in the stream, as the applying principal (write on the source, read on the target), removing only links to targets in the stream's collection, so links and unlinks propagate on push, pull and bundles.
+- Sync: format 2 (format 1 streams are rejected); a `links` record after each live document carries its full outgoing link set with origins; after the last record apply makes the local set match for documents applied or unchanged in the stream, as the applying principal (write on the source, read on the target), removing only links to targets in the stream's collection that the stream carries as a document or tombstone record, so links and unlinks propagate on push, pull and bundles.
 
 ## v0.3.0 - 2026-12-06
 
