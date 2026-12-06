@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- `any-rag eval -f cases.jsonl --collection C` scores search per mode and query type (Recall@5/10/20, MRR@10, p50/p95 latency, no-answer count) against gold line spans, with `--out` and a paired bootstrap `--compare`; `mise run eval` runs the committed fixture (`testdata/eval/docs.jsonl`) and writes the baseline under `docs/eval/`.
+- `any-rag eval -f cases.jsonl --collection C` scores search per mode and query type (Recall@5/10/20, MRR@10, p50/p95 latency, no-answer count) against gold line spans, with a paired bootstrap `--compare`; `mise run eval` runs the committed fixture (`testdata/eval/docs.jsonl`), `mise run eval:baseline` rewrites the baseline under `docs/eval/`.
 
 ## v0.2.0 - 2026-12-06
 

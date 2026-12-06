@@ -8,12 +8,13 @@ A hit is relevant when it has a gold path and its line range overlaps a gold spa
 
 ## Run
 
-    mise run eval                                  # index docs/ + examples/ into a temp SQLite DB, score, rewrite baseline.json
-    mise run eval --compare docs/eval/baseline.json   # (after a change) per-metric change with paired bootstrap 95% CI
+    mise run eval                                       # index docs/ + examples/ into a temp SQLite DB, print the table
+    mise run eval --compare docs/eval/baseline.json     # per-metric change with paired bootstrap 95% CI
+    mise run eval:baseline                              # rewrite docs/eval/baseline.json (only to move the baseline)
 
-`--compare` marks a metric "gain" or "loss" only when the CI of the mean per-query change excludes 0. The task needs the local MiniLM model (`any-rag models pull`, downloaded once) and takes a few minutes, mostly embedding. To keep the baseline, run the compare against a copy: the task rewrites `docs/eval/baseline.json` on each run.
+`--compare` marks a metric "gain" or "loss" only when the CI of the mean per-query change excludes 0, and prints how many query results the baseline lacked. The task needs the local MiniLM model (`any-rag models pull`, downloaded once) and takes a few minutes, mostly embedding.
 
-Direct use: `any-rag eval -f cases.jsonl --collection C [--mode hybrid --mode vector] [--out scores.json] [--compare old.json]`.
+Direct use: `any-rag eval -f cases.jsonl --collection C [--mode hybrid --mode vector] [-o json] [--compare old.json]`; `-o json` prints the per-query report that `--compare` reads.
 
 ## Fixture
 
@@ -23,7 +24,7 @@ Not measured: the zero-lexical-hit rate (it needs the engine to expose the lexic
 
 ## Baseline
 
-Local MiniLM embedder, SQLite, 58 answerable queries, `docs/eval/baseline.json` holds the per-query scores.
+Baseline at commit a3df1e6 (a3df1e6fa1f0d46346f5ce9d43c45d12dd9d7a52). Local MiniLM embedder, SQLite, 58 answerable queries, `docs/eval/baseline.json` holds the per-query scores.
 
 | mode | type | n | R@5 | R@10 | R@20 | MRR@10 | p50 ms | p95 ms |
 |---|---|---|---|---|---|---|---|---|
