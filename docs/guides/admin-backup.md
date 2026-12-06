@@ -56,9 +56,69 @@ Both commands print the row count of each table (`-o json` for machine output). 
 
 ## Kubernetes
 
-Scale the release to zero writers (SQLite on a PVC already runs a single replica, Recreate), then run the command in a pod that mounts the data volume and the config, for example a one-off pod from the same image, or the pod itself with the server stopped. With `kubectl exec`:
+The image is distroless: it has no shell and no `tar`, so `kubectl exec` into it is not a way to run a backup and `kubectl cp` cannot read from it. Never run the export in the live `serve` pod either: its server is writing, which breaks the quiesced rule. Instead stop the server, run the command in a one-off pod from the same image, config and volume, and read the archive from a second throwaway pod that has a shell.
 
-    kubectl exec -n rag deploy/any-rag -- any-rag admin export --out /data/backup.tar.gz
-    kubectl cp rag/<pod>:/data/backup.tar.gz ./backup.tar.gz
+This applies to SQLite on the chart's PVC. With Postgres there is no data volume: run the command from any pod or host that reaches the database with the same config and write `--out` anywhere with room. The names below are the chart's with a release called `any-rag` in namespace `rag` (`<fullname>` is the release name, plus `-any-rag` unless it already contains `any-rag`): the Deployment, the ConfigMap (mounted at `/etc/any-rag`, file `any-rag.yaml`) and the PVC (mounted at `/data`) all share it. The config must carry the `local.principal` and `access.admins` keys above: set them under `config:` in the chart values and upgrade the release first. Pin the same image tag as the Deployment.
 
-The pod's config needs the `local.principal` and `access.admins` keys above, and `/data` (not the read-only root filesystem) must hold the archive. For Postgres, run the command from any pod or host that reaches the database with the same config.
+1. Stop the server. The PVC is ReadWriteOnce, so the one-off pod needs the Deployment's pod gone:
+
+   ```sh
+   kubectl -n rag scale deploy/any-rag --replicas=0
+   kubectl -n rag wait --for=delete pod -l app.kubernetes.io/instance=any-rag --timeout=120s
+   ```
+
+2. Export in a one-off pod (`backup-pod.yaml`; it mirrors the chart's security context, so the PVC is writable through `fsGroup`):
+
+   ```yaml
+   apiVersion: v1
+   kind: Pod
+   metadata: {name: any-rag-backup, namespace: rag}
+   spec:
+     restartPolicy: Never
+     securityContext: {runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, fsGroup: 65532, seccompProfile: {type: RuntimeDefault}}
+     containers:
+       - name: any-rag
+         image: ghcr.io/szymonrychu/any-rag:X.Y.Z
+         args: [admin, export, --config, /etc/any-rag/any-rag.yaml, --out, /data/backup.tar.gz]
+         env:
+           - {name: ANY_RAG_DATABASE__DRIVER, value: sqlite}
+           - {name: ANY_RAG_DATABASE__URL, value: "file:/data/any-rag.db"}
+         securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+         volumeMounts:
+           - {name: config, mountPath: /etc/any-rag, readOnly: true}
+           - {name: tmp, mountPath: /tmp}
+           - {name: data, mountPath: /data}
+     volumes:
+       - {name: config, configMap: {name: any-rag}}
+       - {name: tmp, emptyDir: {}}
+       - {name: data, persistentVolumeClaim: {claimName: any-rag}}
+   ```
+
+   ```sh
+   kubectl apply -f backup-pod.yaml
+   kubectl -n rag wait --for=jsonpath='{.status.phase}'=Succeeded pod/any-rag-backup --timeout=30m
+   kubectl -n rag logs any-rag-backup      # the per-table row counts
+   kubectl -n rag delete pod any-rag-backup
+   ```
+
+   The spool files and the temporary archive are written under `/data` next to `--out`, so the PVC needs room for the uncompressed database on top of the live one.
+
+3. Copy the file out through a throwaway pod that has a shell and `tar` and mounts the same PVC:
+
+   ```sh
+   kubectl -n rag run backup-reader --image=busybox:1.37 --restart=Never --overrides='{
+     "spec": {"containers": [{"name": "backup-reader", "image": "busybox:1.37", "command": ["sleep", "3600"],
+       "volumeMounts": [{"name": "data", "mountPath": "/data"}]}],
+       "volumes": [{"name": "data", "persistentVolumeClaim": {"claimName": "any-rag"}}]}}'
+   kubectl -n rag wait --for=condition=Ready pod/backup-reader
+   kubectl -n rag cp backup-reader:/data/backup.tar.gz ./backup.tar.gz
+   kubectl -n rag delete pod backup-reader
+   ```
+
+4. Scale back up (use the chart's `replicaCount`):
+
+   ```sh
+   kubectl -n rag scale deploy/any-rag --replicas=1
+   ```
+
+Import is the same flow: scale to 0, copy the archive onto the PVC through the `backup-reader` pod (`kubectl -n rag cp ./backup.tar.gz backup-reader:/data/backup.tar.gz`, with the pod mounting the PVC as above, then delete it), run the one-off pod with `args: [admin, import, --config, /etc/any-rag/any-rag.yaml, /data/backup.tar.gz]` (add `--replace` for a database that already holds data), delete the archive from the PVC when done, then scale back up.
