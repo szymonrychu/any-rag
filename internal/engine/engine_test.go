@@ -493,13 +493,14 @@ func TestPermanentBatchFailureStillEmbedsTheOtherBatches(t *testing.T) {
 	if _, err := e.Ingest(ctx, p, rag.IngestRequest{Collection: "docs", Files: files, Wait: true}); err == nil {
 		t.Fatal("ingest err = nil, want the batch failure")
 	}
+	wantReady := len(files) - 256 // the poisoned embedBatch (256) is skipped, every document outside it still embeds
 	ready := 0
 	for _, f := range files {
 		if d, err := e.GetDocument(ctx, p, rag.DocRef{Collection: "docs", Path: f.Path}); err == nil && d.Status == rag.DocReady {
 			ready++
 		}
 	}
-	if ready < 44 || ready == len(files) {
+	if ready < wantReady || ready == len(files) {
 		t.Fatalf("%d of %d documents ready, want the unpoisoned batch ready and the poisoned one not", ready, len(files))
 	}
 }
