@@ -326,6 +326,55 @@ func TestGraphDataForAQueryLabelsMethodsAndRelations(t *testing.T) {
 	}
 }
 
+type bothService struct{ fakeService }
+
+func (*bothService) Search(context.Context, rag.Principal, rag.SearchRequest) ([]rag.SearchHit, error) {
+	a, b := rag.DocRef{Collection: "c", Path: "a"}, rag.DocRef{Collection: "c", Path: "b"}
+	l := rag.Link{From: a, To: b, Relation: rag.RelationSeeAlso}
+	return []rag.SearchHit{
+		{Collection: "c", Path: "a", LexicalMatched: true, Snippet: "x", Chunk: rag.Chunk{ID: "c1"}, Links: []rag.Link{l}},
+		{Collection: "c", Path: "b", Similarity: 0.5, Snippet: "y", Chunk: rag.Chunk{ID: "c2"}, Links: []rag.Link{l}},
+	}, nil
+}
+
+func TestViaListsEveryMethodThatSurfacedTheHit(t *testing.T) {
+	base, c := start(t, &bothService{}, local(), 0)
+	_, body := get(t, c, base+"/search?q=alpha")
+	_, data := get(t, c, base+"/graph/data?q=alpha")
+	for _, want := range []string{"via vector, graph: see_also from c/a", "via lexical, graph: see_also from c/b"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("results lack %q: %s", want, body)
+		}
+	}
+	for _, want := range []string{`"label":"vector, graph"`, `"label":"lexical, graph"`} {
+		if !strings.Contains(data, want) {
+			t.Errorf("graph data lacks %s: %s", want, data)
+		}
+	}
+}
+
+func TestGraphDataHidesDocumentsFromAPrincipalWithoutReadGroup(t *testing.T) {
+	byHeader := func(r *http.Request) (rag.Principal, error) {
+		p := rag.Principal{Subject: "u"}
+		if g := r.Header.Get("X-Test-Group"); g != "" {
+			p.Groups = []string{g}
+		}
+		return p, nil
+	}
+	base, c := start(t, &aclService{}, byHeader, 0)
+	_, body := get(t, c, base+"/graph/data?q=alpha", "X-Test-Group", "strangers")
+	var g struct {
+		Nodes []struct{ ID string }
+		Edges []struct{ ID string }
+	}
+	if err := json.Unmarshal([]byte(body), &g); err != nil {
+		t.Fatal(err)
+	}
+	if len(g.Nodes) != 1 || g.Nodes[0].ID != "query" || len(g.Edges) != 0 {
+		t.Errorf("stranger graph = %s, want only the query node", body)
+	}
+}
+
 func TestResultsShowViaLineAndGraphLink(t *testing.T) {
 	base, c := start(t, &graphService{}, local(), 0)
 	_, body := get(t, c, base+"/search?q=alpha")

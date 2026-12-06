@@ -30,8 +30,8 @@ func (v via) String() string {
 }
 
 // viaOf derives the methods of hit i from its similarity, lexical flag and
-// links. A hit neither vector nor lexical that links to another hit surfaced
-// through the graph.
+// links: vector, lexical, then graph when it links to another hit that was
+// itself found by vector or lexical search.
 func viaOf(hits []rag.SearchHit, i int) via {
 	h := hits[i]
 	var v via
@@ -41,9 +41,6 @@ func viaOf(hits []rag.SearchHit, i int) via {
 	if h.LexicalMatched {
 		v.Methods = append(v.Methods, "lexical")
 	}
-	if len(v.Methods) > 0 {
-		return v
-	}
 	self := h.Collection + "/" + h.Path
 	for _, l := range h.Links {
 		for _, other := range []rag.DocRef{l.From, l.To} {
@@ -52,8 +49,10 @@ func viaOf(hits []rag.SearchHit, i int) via {
 				continue
 			}
 			for j, o := range hits {
-				if j != i && o.Collection+"/"+o.Path == id {
-					return via{Methods: []string{"graph"}, Relation: l.Relation, Seed: id}
+				if j != i && o.Collection+"/"+o.Path == id && (o.Similarity > 0 || o.LexicalMatched) {
+					v.Methods = append(v.Methods, "graph")
+					v.Relation, v.Seed = l.Relation, id
+					return v
 				}
 			}
 		}
@@ -65,7 +64,7 @@ type graphNode struct {
 	ID     string `json:"id"`
 	Label  string `json:"label"`
 	URL    string `json:"url,omitempty"`
-	Degree int    `json:"degree,omitempty"`
+	Degree int    `json:"degree"`
 }
 
 type graphEdge struct {
@@ -143,7 +142,9 @@ func (h *handler) graphJSON(p rag.Principal, w http.ResponseWriter, r *http.Requ
 			if !seen[nodeID(ref)] {
 				seen[nodeID(ref)] = true
 				out.Nodes = append(out.Nodes, docNode(ref, 0))
-				out.Edges = append(out.Edges, graphEdge{ID: "query>" + nodeID(ref), Source: "query", Target: nodeID(ref), Label: strings.Join(viaOf(hits, i).Methods, ", ")})
+				if m := viaOf(hits, i).Methods; len(m) > 0 {
+					out.Edges = append(out.Edges, graphEdge{ID: "query>" + nodeID(ref), Source: "query", Target: nodeID(ref), Label: strings.Join(m, ", ")})
+				}
 			}
 		}
 		for _, x := range hits {
