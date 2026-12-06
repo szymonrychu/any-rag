@@ -460,3 +460,65 @@ func TestEmbedderReturningTooFewVectorsFailsTheJob(t *testing.T) {
 		t.Fatalf("job = %s after %d attempts, want %s after 1", j.Status, j.Attempts, rag.JobFailed)
 	}
 }
+
+// searchPaths ingests files into a fresh sqlite engine and returns the hit
+// paths of a query.
+func searchPaths(t *testing.T, files []rag.IngestFile, req rag.SearchRequest) []string {
+	t.Helper()
+	ctx := context.Background()
+	var n atomic.Int64
+	e := open(t, stubConfig(databases(t)["sqlite"](t), "a"), &n)
+	p := e.LocalPrincipal()
+	if _, err := e.Ingest(ctx, p, rag.IngestRequest{Collection: "docs", Files: files, Wait: true}); err != nil {
+		t.Fatal(err)
+	}
+	hits, err := e.Search(ctx, p, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	paths := make([]string, len(hits))
+	for i, h := range hits {
+		paths[i] = h.Path
+	}
+	return paths
+}
+
+func TestSearchDedupsRepeatedChunks(t *testing.T) {
+	boiler := []byte("# Legal\n\nCopyright notice zebra all rights reserved.\n")
+	files := []rag.IngestFile{{Path: "a.md", Content: boiler}, {Path: "b.md", Content: boiler}, {Path: "c.md", Content: boiler}}
+	if got := searchPaths(t, files, rag.SearchRequest{Query: "zebra copyright"}); len(got) != 1 {
+		t.Fatalf("paths = %v, want the repeated chunk once", got)
+	}
+}
+
+// One long document fills the top of both lists; the cap keeps it to 3 of 10
+// slots and the candidate pool (bigger than limit) lets the other documents
+// fill the rest.
+func TestSearchCapsHitsPerDocumentFromAWidePool(t *testing.T) {
+	var big strings.Builder
+	for i := range 8 {
+		fmt.Fprintf(&big, "## S%d\n\n%s\n\n", i, strings.Repeat("quartz ", 20+i)+fmt.Sprintf("variant%d", i))
+	}
+	files := []rag.IngestFile{{Path: "big.md", Content: []byte(big.String())}}
+	for i := range 12 {
+		files = append(files, rag.IngestFile{Path: fmt.Sprintf("d%02d.md", i), Content: fmt.Appendf(nil, "# D%d\n\nquartz unique%d\n", i, i)})
+	}
+	got := searchPaths(t, files, rag.SearchRequest{Query: "quartz"})
+	perDoc := map[string]int{}
+	for _, p := range got {
+		perDoc[p]++
+	}
+	if len(got) != 10 || perDoc["big.md"] > 3 {
+		t.Fatalf("paths = %v, want 10 hits with at most 3 from big.md", got)
+	}
+}
+
+func TestSearchClampsLimitToHundred(t *testing.T) {
+	var files []rag.IngestFile
+	for i := range 120 {
+		files = append(files, rag.IngestFile{Path: fmt.Sprintf("d%03d.md", i), Content: fmt.Appendf(nil, "# D%d\n\nquartz unique%d\n", i, i)})
+	}
+	if got := searchPaths(t, files, rag.SearchRequest{Query: "quartz", Limit: 100000}); len(got) != 100 {
+		t.Fatalf("hits = %d, want 100", len(got))
+	}
+}
