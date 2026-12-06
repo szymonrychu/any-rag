@@ -215,8 +215,8 @@ func TestRunFromSeparateHandlesOnOneFileAllSucceed(t *testing.T) {
 	if err := dbs[0].QueryRow("SELECT count(*) FROM goose_db_version WHERE version_id > 0").Scan(&applied); err != nil {
 		t.Fatal(err)
 	}
-	if applied != 7 {
-		t.Errorf("applied migrations = %d, want 7 (latest)", applied)
+	if applied != 8 {
+		t.Errorf("applied migrations = %d, want 8 (latest)", applied)
 	}
 }
 
@@ -464,6 +464,9 @@ func TestUpgradeFromVersion1KeepsChunksAndFullTextSearch(t *testing.T) {
 		}
 		if got := ftsHits(t, db, driver, "needle"); fmt.Sprint(got) != "[k1 k2]" {
 			t.Errorf("hits after upgrade = %v, want [k1 k2]", got)
+		}
+		if got := ftsHits(t, db, driver, "md"); fmt.Sprint(got) != "[k1 k2 k3]" {
+			t.Errorf("document path hits after upgrade = %v, want [k1 k2 k3]", got)
 		}
 		exec(chunk("k4", 3, "needle four"))
 		if got := ftsHits(t, db, driver, "needle"); fmt.Sprint(got) != "[k1 k2 k4]" {
