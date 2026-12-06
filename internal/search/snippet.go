@@ -23,14 +23,23 @@ func Snippet(text, query string) string {
 		lower = r
 	}
 	start, best := 0, 0
+	var longest []rune
 	for _, w := range strings.Fields(strings.ToLower(query)) {
 		w = strings.TrimFunc(w, func(c rune) bool { return !isWordRune(c) })
 		wr := []rune(w)
+		if len(wr) > len(longest) {
+			longest = wr
+		}
 		if len(wr) <= best {
 			continue
 		}
 		if i := indexWord(lower, wr); i >= 0 {
 			start, best = max(0, i-snippetRunes/4), len(wr)
+		}
+	}
+	if best == 0 && len(longest) > 0 { // unspaced scripts: plain substring match
+		if i := strings.Index(string(lower), string(longest)); i >= 0 {
+			start = max(0, len([]rune(string(lower)[:i]))-snippetRunes/4)
 		}
 	}
 	end := min(len(r), start+snippetRunes)
