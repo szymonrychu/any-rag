@@ -64,7 +64,7 @@ type (
 		Queries     []string `json:"queries,omitempty" jsonschema:"extra phrasings of the question (synonyms, sub-questions); all are searched and fused with query; at most 8 non-blank queries in total"`
 		Collections []string `json:"collections,omitempty" jsonschema:"collections to search; all readable when empty"`
 		Limit       int      `json:"limit,omitempty" jsonschema:"maximum number of hits, 1 to 100 (default 10)"`
-		Methods     []string `json:"methods,omitempty" jsonschema:"ranked lists to fuse: vector, lexical and graph (linked neighbours of the top hits); all when empty"`
+		Methods     []string `json:"methods,omitempty" jsonschema:"search methods, any of: vector, lexical, graph; all when empty"`
 		Context     *int     `json:"context,omitempty" jsonschema:"neighbouring chunks to return on each side of a hit, 0 to 3 (default 1); each keeps its own line range"`
 	}
 	searchOut struct {

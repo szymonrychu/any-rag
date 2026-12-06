@@ -72,10 +72,12 @@ func (e *Engine) Search(ctx context.Context, p rag.Principal, req rag.SearchRequ
 			return nil, fmt.Errorf("search collection %q: %w", want, rag.ErrNotFound)
 		}
 	}
+	// Graph seeds from the requested passes only; from both when neither is.
+	seedBoth := methods[rag.SearchGraph] && !methods[rag.SearchVector] && !methods[rag.SearchLexical]
 	var vecLists, lexLists [][]rag.ChunkID
 	sim, lexical := map[rag.ChunkID]float64{}, map[rag.ChunkID]bool{}
 	for _, query := range queries {
-		if methods[rag.SearchVector] || methods[rag.SearchGraph] {
+		if methods[rag.SearchVector] || seedBoth {
 			for space, in := range bySpace {
 				hits, err := e.vectorList(ctx, p, space, in, query, pool)
 				if err != nil {
@@ -87,7 +89,7 @@ func (e *Engine) Search(ctx context.Context, p rag.Principal, req rag.SearchRequ
 				vecLists = append(vecLists, chunkIDs(hits, func(h store.VectorHit) rag.ChunkID { return h.ChunkID }))
 			}
 		}
-		if (methods[rag.SearchLexical] || methods[rag.SearchGraph]) && len(names) > 0 {
+		if (methods[rag.SearchLexical] || seedBoth) && len(names) > 0 {
 			hits, err := e.st.Lexical(ctx, p, store.LexicalQuery{Collections: names, Query: query, K: pool})
 			if err != nil {
 				return nil, err
@@ -128,7 +130,7 @@ func (e *Engine) Search(ctx context.Context, p rag.Principal, req rag.SearchRequ
 		}
 		out[i].LexicalMatched = methods[rag.SearchLexical] && lexical[out[i].Chunk.ID]
 	}
-	if err := e.attachLinks(ctx, p, out); err != nil {
+	if err := e.attachLinks(ctx, p, out, names); err != nil {
 		return nil, err
 	}
 	return out, nil

@@ -109,8 +109,9 @@ func (e *Engine) graphList(ctx context.Context, p rag.Principal, seeds []search.
 	return out, nil
 }
 
-// attachLinks sets each hit's Links to the readable links of its document.
-func (e *Engine) attachLinks(ctx context.Context, p rag.Principal, out []rag.SearchHit) error {
+// attachLinks sets each hit's Links to the readable links of its document
+// whose both ends are in names, like the graph list.
+func (e *Engine) attachLinks(ctx context.Context, p rag.Principal, out []rag.SearchHit, names []string) error {
 	docs := make([]rag.DocumentID, len(out))
 	for i, h := range out {
 		docs[i] = h.Chunk.DocumentID
@@ -121,6 +122,9 @@ func (e *Engine) attachLinks(ctx context.Context, p rag.Principal, out []rag.Sea
 	}
 	byDoc := map[rag.DocumentID][]store.Edge{}
 	for _, ed := range edges {
+		if !slices.Contains(names, ed.From.Collection) || !slices.Contains(names, ed.To.Collection) {
+			continue
+		}
 		byDoc[ed.FromID] = append(byDoc[ed.FromID], ed)
 		byDoc[ed.ToID] = append(byDoc[ed.ToID], ed)
 	}

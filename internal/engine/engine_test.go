@@ -700,50 +700,72 @@ func TestGraphLimitIsClamped(t *testing.T) {
 }
 
 func TestGraphMethodSurfacesLinkedNeighbour(t *testing.T) {
-	files := []rag.IngestFile{
-		{Path: "a.md", Content: []byte("# A\n\nalpha apples\n")},
-		{Path: "b.md", Content: []byte("# B\n\nunrelated words only\n")},
-	}
+	ref := func(c, p string) rag.DocRef { return rag.DocRef{Collection: c, Path: p} }
+	a, b, secret, other := ref("docs", "a.md"), ref("docs", "b.md"), ref("docs", "secret/s.md"), ref("other", "o.md")
+	graph := []rag.SearchMethod{rag.SearchGraph}
 	cases := []struct {
-		name    string
-		methods []rag.SearchMethod
-		wantB   bool
+		name        string
+		methods     []rag.SearchMethod
+		collections []string
+		from, to    rag.DocRef
+		neighbour   rag.DocRef
+		wantHit     bool // neighbour is a hit
+		wantLinked  bool // neighbour is in some hit's links
 	}{
-		{"all", nil, true},
-		{"graph only", []rag.SearchMethod{rag.SearchGraph}, true},
-		{"lexical only", []rag.SearchMethod{rag.SearchLexical}, false},
+		{"all", nil, nil, a, b, b, true, true},
+		{"graph only", graph, nil, a, b, b, true, true},
+		{"reverse edge", graph, nil, b, a, b, true, true},
+		{"lexical only", []rag.SearchMethod{rag.SearchLexical}, nil, a, b, b, false, true},
+		{"unreadable neighbour", nil, nil, a, secret, secret, false, false},
+		{"outside the requested collections", nil, []string{"docs"}, a, other, other, false, false},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			ctx := context.Background()
 			var n atomic.Int64
-			e := open(t, stubConfig(databases(t)["sqlite"](t), "a"), &n)
+			cfg := stubConfig(databases(t)["sqlite"](t), "a")
+			cfg.Collections = append(cfg.Collections, config.Collection{Name: "other", Embedder: "e"})
+			cfg.Access.Rules = append([]config.AccessRule{{Collection: "docs", Path: "secret/**", Read: []string{"x"}, Write: []string{"w"}}}, cfg.Access.Rules...)
+			e := open(t, cfg, &n)
 			p := e.LocalPrincipal()
-			if _, err := e.Ingest(ctx, p, rag.IngestRequest{Collection: "docs", Files: files, Wait: true}); err != nil {
+			for col, files := range map[string][]rag.IngestFile{
+				"docs": {
+					{Path: "a.md", Content: []byte("# A\n\nalpha apples\n")},
+					{Path: "b.md", Content: []byte("# B\n\nunrelated words only\n")},
+					{Path: "secret/s.md", Content: []byte("# S\n\nunrelated words only\n")},
+				},
+				"other": {{Path: "o.md", Content: []byte("# O\n\nunrelated words only\n")}},
+			} {
+				if _, err := e.Ingest(ctx, p, rag.IngestRequest{Collection: col, Files: files, Wait: true}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := e.Link(ctx, p, rag.Link{From: c.from, To: c.to, Relation: rag.RelationBuildsOn}); err != nil {
 				t.Fatal(err)
 			}
-			a, b := rag.DocRef{Collection: "docs", Path: "a.md"}, rag.DocRef{Collection: "docs", Path: "b.md"}
-			if err := e.Link(ctx, p, rag.Link{From: a, To: b, Relation: rag.RelationBuildsOn}); err != nil {
-				t.Fatal(err)
-			}
-			hits, err := e.Search(ctx, p, rag.SearchRequest{Query: "apples", Methods: c.methods})
+			reader := rag.Principal{Subject: "r", TenantID: "default", Groups: []string{"r"}}
+			hits, err := e.Search(ctx, reader, rag.SearchRequest{Query: "apples", Methods: c.methods, Collections: c.collections})
 			if err != nil {
 				t.Fatal(err)
 			}
 			var got *rag.SearchHit
-			for i := range hits {
-				if hits[i].Path == "b.md" {
+			linked := false
+			for i, h := range hits {
+				if (rag.DocRef{Collection: h.Collection, Path: h.Path}) == c.neighbour {
 					got = &hits[i]
 				}
+				for _, l := range h.Links {
+					linked = linked || l.From == c.neighbour || l.To == c.neighbour
+				}
 			}
-			if (got != nil) != c.wantB {
-				t.Fatalf("hits = %+v, want b.md present: %v", hits, c.wantB)
+			if (got != nil) != c.wantHit {
+				t.Fatalf("hits = %+v, neighbour %v is a hit: %v, want %v", hits, c.neighbour, got != nil, c.wantHit)
 			}
-			if got != nil && (len(got.Links) != 1 || got.Links[0].From != a) {
-				t.Fatalf("b.md hit = %+v, want its link", got)
+			if linked != c.wantLinked {
+				t.Fatalf("hits = %+v, neighbour %v in links: %v, want %v", hits, c.neighbour, linked, c.wantLinked)
 			}
-			if got != nil && len(c.methods) == 1 && (got.Similarity != 0 || got.LexicalMatched) {
-				t.Fatalf("b.md hit = %+v, want no similarity or lexical match for graph only", got)
+			if got != nil && (len(got.Links) != 1 || got.Similarity != 0 && len(c.methods) == 1) {
+				t.Fatalf("neighbour hit = %+v, want its one link and no similarity for graph only", got)
 			}
 		})
 	}

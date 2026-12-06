@@ -28,10 +28,10 @@ Baseline at commit a3df1e6 (a3df1e6fa1f0d46346f5ce9d43c45d12dd9d7a52). Local Min
 
 | mode | type | n | R@5 | R@10 | R@20 | MRR@10 | p50 ms | p95 ms |
 |---|---|---|---|---|---|---|---|---|
-| hybrid | all | 58 | 0.750 | 0.819 | 0.931 | 0.559 | 60.0 | 172.9 |
-| hybrid | keyword | 10 | 1.000 | 1.000 | 1.000 | 0.825 | 40.7 | 45.9 |
-| hybrid | multi | 5 | 0.600 | 0.900 | 1.000 | 0.547 | 50.8 | 62.5 |
-| hybrid | nl | 43 | 0.709 | 0.767 | 0.907 | 0.498 | 67.4 | 190.8 |
+| vector+lexical | all | 58 | 0.750 | 0.819 | 0.931 | 0.559 | 60.0 | 172.9 |
+| vector+lexical | keyword | 10 | 1.000 | 1.000 | 1.000 | 0.825 | 40.7 | 45.9 |
+| vector+lexical | multi | 5 | 0.600 | 0.900 | 1.000 | 0.547 | 50.8 | 62.5 |
+| vector+lexical | nl | 43 | 0.709 | 0.767 | 0.907 | 0.498 | 67.4 | 190.8 |
 | vector | all | 58 | 0.690 | 0.784 | 0.905 | 0.516 | 55.4 | 141.8 |
 | vector | keyword | 10 | 0.650 | 0.800 | 0.850 | 0.574 | 44.6 | 141.8 |
 | vector | multi | 5 | 0.600 | 0.900 | 1.000 | 0.547 | 103.4 | 179.2 |
@@ -41,13 +41,13 @@ Baseline at commit a3df1e6 (a3df1e6fa1f0d46346f5ce9d43c45d12dd9d7a52). Local Min
 | lexical | multi | 5 | 0.000 | 0.000 | 0.000 | 0.000 | 0.7 | 0.8 |
 | lexical | nl | 43 | 0.000 | 0.000 | 0.000 | 0.000 | 0.7 | 0.9 |
 
-Hybrid and vector return hits for all 6 no-answer queries; lexical returns none. Lexical finds nothing for natural-language questions: the full-text side matches all terms, so a question never matches a paragraph. Hybrid on nl queries is no better than vector alone.
+Vector+lexical and vector return hits for all 6 no-answer queries; lexical returns none. Lexical finds nothing for natural-language questions: the full-text side matches all terms, so a question never matches a paragraph. Vector+lexical on nl queries is no better than vector alone.
 
 ## After S-254 (v0.3.0)
 
 Same fixture, embedder and 58 answerable queries as the baseline; `docs/eval/after.json` holds the per-query scores.
 
-### hybrid
+### vector+lexical
 
 | type | n | R@5 | R@10 | R@20 | MRR@10 | p50 ms | p95 ms |
 |---|---|---|---|---|---|---|---|
@@ -77,7 +77,7 @@ Same fixture, embedder and 58 answerable queries as the baseline; `docs/eval/aft
 ### Compare vs baseline (a3df1e6), paired bootstrap 95% CI
 
 ```
-compare hybrid (change vs baseline, paired bootstrap 95% CI)
+compare vector+lexical (change vs baseline, paired bootstrap 95% CI)
   R@5     +0.034 [-0.078, +0.155] n=58 no significant change
   R@10    +0.043 [-0.060, +0.147] n=58 no significant change
   R@20    -0.026 [-0.112, +0.060] n=58 no significant change
@@ -94,10 +94,10 @@ compare vector (change vs baseline, paired bootstrap 95% CI)
   MRR@10  -0.005 [-0.030, +0.016] n=58 no significant change
 ```
 
-Lexical gains are significant (R@10 +0.569 [+0.440,+0.690]). Hybrid changes are not significant on 58 queries (R@10 +0.043 [-0.060,+0.147], MRR@10 +0.054 [-0.041,+0.147]). Vector R@5 +0.052 is significant.
+Lexical gains are significant (R@10 +0.569 [+0.440,+0.690]). Vector+lexical changes are not significant on 58 queries (R@10 +0.043 [-0.060,+0.147], MRR@10 +0.054 [-0.041,+0.147]). Vector R@5 +0.052 is significant.
 
 ### Tuning notes
 
 - A per-document cap of 3 hid later sections of the same document (multi R@10 0.6 vs 0.9 at cap 10), so the default is 10.
 - A lexical RRF weight of 0.5 did not help.
-- The optional reranker cross-encoder/ms-marco-MiniLM-L-6-v2 showed no gain (hybrid R@5 -0.121 [-0.250,+0.000], about 2.7 s/query on CPU) and was not merged (#53).
+- The optional reranker cross-encoder/ms-marco-MiniLM-L-6-v2 showed no gain (vector+lexical R@5 -0.121 [-0.250,+0.000], about 2.7 s/query on CPU) and was not merged (#53).
