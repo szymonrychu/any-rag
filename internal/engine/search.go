@@ -30,7 +30,13 @@ const (
 // document keeps at most MaxPerDocument hits, and only then is the result cut
 // to the limit (at most maxSearchLimit).
 func (e *Engine) Search(ctx context.Context, p rag.Principal, req rag.SearchRequest) ([]rag.SearchHit, error) {
-	if strings.TrimSpace(req.Query) == "" {
+	var queries []string
+	for _, q := range append([]string{req.Query}, req.Queries...) {
+		if strings.TrimSpace(q) != "" {
+			queries = append(queries, q)
+		}
+	}
+	if len(queries) == 0 {
 		return nil, fmt.Errorf("search query is empty: %w", rag.ErrInvalid)
 	}
 	mode := req.Mode
@@ -65,26 +71,42 @@ func (e *Engine) Search(ctx context.Context, p rag.Principal, req rag.SearchRequ
 		}
 	}
 	var lists [][]rag.ChunkID
-	if mode != rag.SearchLexical {
-		for space, in := range bySpace {
-			ids, err := e.vectorList(ctx, p, space, in, req.Query, pool)
+	sim, lexical := map[rag.ChunkID]float64{}, map[rag.ChunkID]bool{}
+	for _, query := range queries {
+		if mode != rag.SearchLexical {
+			for space, in := range bySpace {
+				hits, err := e.vectorList(ctx, p, space, in, query, pool)
+				if err != nil {
+					return nil, err
+				}
+				for _, h := range hits {
+					sim[h.ChunkID] = max(sim[h.ChunkID], h.Score)
+				}
+				lists = append(lists, chunkIDs(hits, func(h store.VectorHit) rag.ChunkID { return h.ChunkID }))
+			}
+		}
+		if mode != rag.SearchVector && len(names) > 0 {
+			hits, err := e.st.Lexical(ctx, p, store.LexicalQuery{Collections: names, Query: query, K: pool})
 			if err != nil {
 				return nil, err
 			}
-			lists = append(lists, ids)
+			for _, h := range hits {
+				lexical[h.ChunkID] = true
+			}
+			lists = append(lists, chunkIDs(hits, func(h store.LexicalHit) rag.ChunkID { return h.ChunkID }))
 		}
 	}
-	if mode != rag.SearchVector && len(names) > 0 {
-		hits, err := e.st.Lexical(ctx, p, store.LexicalQuery{Collections: names, Query: req.Query, K: pool})
-		if err != nil {
-			return nil, err
-		}
-		lists = append(lists, chunkIDs(hits, func(h store.LexicalHit) rag.ChunkID { return h.ChunkID }))
+	out, err := e.hits(ctx, p, req, queries[0], limit, search.Fuse(0, lists...))
+	if err != nil {
+		return nil, err
 	}
-	return e.hits(ctx, p, req, limit, search.Fuse(0, lists...))
+	for i := range out {
+		out[i].Similarity, out[i].LexicalMatched = sim[out[i].Chunk.ID], lexical[out[i].Chunk.ID]
+	}
+	return out, nil
 }
 
-func (e *Engine) vectorList(ctx context.Context, p rag.Principal, space rag.SpaceID, cols []string, query string, k int) ([]rag.ChunkID, error) {
+func (e *Engine) vectorList(ctx context.Context, p rag.Principal, space rag.SpaceID, cols []string, query string, k int) ([]store.VectorHit, error) {
 	emb, ok := e.spaces[space]
 	if !ok {
 		return nil, fmt.Errorf("collections %v: no configured embedder for space %d", cols, space)
@@ -93,11 +115,7 @@ func (e *Engine) vectorList(ctx context.Context, p rag.Principal, space rag.Spac
 	if err != nil {
 		return nil, err
 	}
-	hits, err := e.st.KNN(ctx, p, store.VectorQuery{Space: space, Collections: cols, Vector: v, K: k})
-	if err != nil {
-		return nil, err
-	}
-	return chunkIDs(hits, func(h store.VectorHit) rag.ChunkID { return h.ChunkID }), nil
+	return e.st.KNN(ctx, p, store.VectorQuery{Space: space, Collections: cols, Vector: v, K: k})
 }
 
 // chunkIDs keeps the ranked chunk ids of a hit list.
@@ -111,7 +129,7 @@ func chunkIDs[H any](hits []H, id func(H) rag.ChunkID) []rag.ChunkID {
 
 // hits loads the fused chunks with their citations, keeping the fused order,
 // skipping repeated chunks and documents over their cap, up to limit hits.
-func (e *Engine) hits(ctx context.Context, p rag.Principal, req rag.SearchRequest, limit int, fused []search.Fused) ([]rag.SearchHit, error) {
+func (e *Engine) hits(ctx context.Context, p rag.Principal, req rag.SearchRequest, query string, limit int, fused []search.Fused) ([]rag.SearchHit, error) {
 	perDoc := cmp.Or(req.MaxPerDocument, defaultPerDocument)
 	out := make([]rag.SearchHit, 0, limit)
 	docs := make([]rag.DocumentID, 0, limit)
@@ -137,7 +155,7 @@ func (e *Engine) hits(ctx context.Context, p rag.Principal, req rag.SearchReques
 		}
 		seenHash[c.ChunkHash] = true
 		perDocCount[c.DocumentID]++
-		out = append(out, rag.SearchHit{Chunk: c, Score: f.Score, Snippet: search.Snippet(c.Text, req.Query)})
+		out = append(out, rag.SearchHit{Chunk: c, Score: f.Score, Snippet: search.Snippet(c.Text, query)})
 		docs = append(docs, c.DocumentID)
 	}
 	refs, err := e.st.DocRefs(ctx, p, docs)

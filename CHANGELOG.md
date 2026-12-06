@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Search accepts `queries` (extra phrasings; HTTP JSON field and MCP array): every query runs the same retrieval and all ranked lists fuse in one RRF. Hits carry `similarity` (best cosine over the vector lists) and `lexical_matched`. The MCP `search` output drops the snippet and internal ids and caps each text at 4000 bytes on a UTF-8 boundary; fetch a whole document with `get_document`.
+
 - Search accepts `context` (0 to 3, `--context` on the CLI): each hit lists the neighbouring chunks of its document with their own line ranges. The MCP `search` tool defaults to 1, HTTP and CLI to 0. Hits are loaded with one `GetChunks` query instead of one query per hit.
 
 - Embedding windows: openai embedders default `max_tokens` to 8000, the token estimate is one per three bytes, and `doc_prefix` is subtracted from the window budget, so large tables no longer exceed the provider limit. `max_tokens` is not in the space key, so nothing is re-embedded by this change alone.
