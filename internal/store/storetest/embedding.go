@@ -21,7 +21,7 @@ func hashes(cs []rag.Chunk) []string {
 
 func (f vecFixture) missing(t *testing.T, p rag.Principal, limit int) []string {
 	t.Helper()
-	cs, err := f.s.MissingEmbeddings(context.Background(), p, "docs", limit)
+	cs, err := f.s.MissingEmbeddings(context.Background(), p, "docs", "", limit)
 	if err != nil {
 		t.Fatal(err)
 	}
