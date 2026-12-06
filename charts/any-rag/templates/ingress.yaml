@@ -22,9 +22,9 @@ spec:
     - host: {{ .host | quote }}
       http:
         paths:
-          {{- range .paths | default (list (dict "path" "/" "pathType" "Prefix")) }}
+          {{- range .paths }}
           - path: {{ .path }}
-            pathType: {{ .pathType | default "Prefix" }}
+            pathType: {{ .pathType }}
             backend:
               service:
                 name: {{ include "any-rag.fullname" $ }}

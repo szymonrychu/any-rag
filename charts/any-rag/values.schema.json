@@ -11,7 +11,6 @@
         "pullPolicy": {"enum": ["Always", "IfNotPresent", "Never"]}
       }
     },
-    "imagePullSecrets": {"type": "array"},
     "replicaCount": {"type": "integer", "minimum": 1},
     "insecure": {"type": "boolean"},
     "config": {"type": "object"},
@@ -38,8 +37,7 @@
         "enabled": {"type": "boolean"},
         "size": {"type": "string"},
         "storageClass": {"type": "string"},
-        "accessModes": {"type": "array", "items": {"type": "string"}},
-        "existingClaim": {"type": "string"}
+        "accessModes": {"type": "array", "items": {"type": "string"}}
       }
     },
     "service": {
@@ -60,10 +58,6 @@
       }
     },
     "resources": {"type": "object"},
-    "nodeSelector": {"type": "object"},
-    "tolerations": {"type": "array"},
-    "affinity": {"type": "object"},
-    "podAnnotations": {"type": "object"},
     "podSecurityContext": {"type": "object"},
     "securityContext": {"type": "object"},
     "probes": {"type": "object"}

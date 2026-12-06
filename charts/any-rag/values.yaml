@@ -3,18 +3,18 @@
 
 image:
   repository: ghcr.io/szymonrychu/any-rag
-  # Empty means the chart appVersion. Pin an X.Y.Z tag for reproducible installs.
+  # Empty means the chart appVersion, which the OCI-published chart sets to the
+  # release version. A checkout install (appVersion 0.0.0) must set an X.Y.Z tag;
+  # the chart refuses to render otherwise.
   tag: ""
   pullPolicy: IfNotPresent
-
-imagePullSecrets: []
 
 replicaCount: 1
 
 # The service refuses a non-loopback listen address without OIDC unless it
-# runs with --insecure. Set config.auth.oidc.issuer for anything shared and
-# turn this off; the chart refuses ingress.enabled with insecure and no issuer.
-insecure: true
+# runs with --insecure. Secure by default: set config.auth.oidc.issuer, or set
+# this true only for a private trial (the chart refuses it with an ingress).
+insecure: false
 
 # The YAML config mounted at /etc/any-rag/any-rag.yaml. Keys are documented in
 # docs/reference/config.md. Never put secret values here: reference them as
@@ -61,7 +61,6 @@ persistence:
   size: 2Gi
   storageClass: ""
   accessModes: [ReadWriteOnce]
-  existingClaim: ""
 
 service:
   type: ClusterIP
@@ -79,11 +78,6 @@ ingress:
   tls: []
 
 resources: {}
-
-nodeSelector: {}
-tolerations: []
-affinity: {}
-podAnnotations: {}
 
 podSecurityContext:
   runAsNonRoot: true

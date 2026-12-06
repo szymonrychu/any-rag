@@ -27,6 +27,12 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- if and (eq .Values.database.driver "postgres") (not .Values.secretEnv.databaseUrl.secretName) -}}
 {{- fail "database.driver postgres needs secretEnv.databaseUrl.secretName (a Secret holding the database URL)" -}}
 {{- end -}}
+{{- if eq (.Values.image.tag | default .Chart.AppVersion) "0.0.0" -}}
+{{- fail "set image.tag to a released X.Y.Z when installing from a checkout (the OCI chart carries the right appVersion)" -}}
+{{- end -}}
+{{- if and (not .Values.insecure) (not (dig "auth" "oidc" "issuer" "" .Values.config)) -}}
+{{- fail "set config.auth.oidc.issuer, or insecure: true for a private trial without auth" -}}
+{{- end -}}
 {{- if and .Values.ingress.enabled .Values.insecure (not (dig "auth" "oidc" "issuer" "" .Values.config)) -}}
 {{- fail "ingress.enabled with insecure: true and no config.auth.oidc.issuer would publish an unauthenticated service" -}}
 {{- end -}}

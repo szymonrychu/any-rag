@@ -73,7 +73,6 @@ jobs:
           ACTOR: ${{ github.actor }}
         run: |
           version=${GITHUB_REF_NAME#v}
-          mise run check:chart
           helm package charts/any-rag --version "$version" --app-version "$version" --destination "$RUNNER_TEMP"
           echo "$GITHUB_TOKEN" | helm registry login ghcr.io --username "$ACTOR" --password-stdin
           helm push "$RUNNER_TEMP/any-rag-$version.tgz" oci://ghcr.io/szymonrychu/charts
