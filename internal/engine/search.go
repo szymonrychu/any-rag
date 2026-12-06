@@ -17,7 +17,7 @@ const (
 	defaultSearchLimit = 10 // when SearchRequest.Limit is 0
 	maxSearchLimit     = 100
 	minSearchPool      = 50 // each ranked list holds max(minSearchPool, 4*limit) candidates
-	defaultPerDocument = 3  // when SearchRequest.MaxPerDocument is 0
+	defaultPerDocument = 10 // when SearchRequest.MaxPerDocument is 0
 )
 
 // Search ranks readable chunks (plan 2.8): a vector list per embedding space

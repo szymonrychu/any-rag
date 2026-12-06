@@ -96,7 +96,7 @@ components:
         collections: {type: array, items: {type: string}}
         limit: {type: integer}
         mode: {enum: [hybrid, vector, lexical]}
-        max_per_document: {type: integer, description: "Max hits per document, 0 = default 3"}
+        max_per_document: {type: integer, description: "Max hits per document, 0 = default 10"}
       additionalProperties: false
     Status:
       type: object
