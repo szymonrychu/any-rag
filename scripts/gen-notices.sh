@@ -14,7 +14,7 @@ mkdir -p "$out"
 for goos in linux darwin windows; do
   # segmentio/asm is MIT-0 with a license file go-licenses cannot detect (see mise licenses).
   GOOS=$goos go-licenses save ./cmd/... --ignore github.com/segmentio/asm --save_path="$tmp/$goos"
-  cp -Rn "$tmp/$goos/." "$out/"
+  (cd "$tmp/$goos" && find . -type f) | while read -r f; do [ -e "$out/$f" ] || { mkdir -p "$out/$(dirname "$f")" && cp "$tmp/$goos/$f" "$out/$f"; }; done
 done
 # At least one Go module license must exist before htmx is added.
 test -n "$(find "$out" -type f -name 'LICENSE*' | head -n 1)" || { echo "no Go module licenses generated" >&2; exit 1; }
