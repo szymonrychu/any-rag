@@ -12,7 +12,7 @@ kubectl create secret generic any-rag-ui --from-literal=session-key="$(openssl r
 helm install any-rag oci://ghcr.io/szymonrychu/charts/any-rag --version 0.2.0 -f examples/kubernetes/values.yaml
 ```
 
-From a checkout, install the chart directory and pin `image.tag` (the example does; a checkout chart otherwise defaults to the first release):
+From a checkout, install the chart directory and pin `image.tag` (the example does; a checkout chart otherwise defaults to its own appVersion):
 
 ```sh
 helm install any-rag charts/any-rag -f examples/kubernetes/values.yaml --set image.tag=0.2.0
