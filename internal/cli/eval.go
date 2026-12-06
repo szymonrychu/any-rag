@@ -8,6 +8,7 @@ import (
 	"maps"
 	"os"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -37,14 +38,18 @@ only if the CI excludes 0.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			file, _ := cmd.Flags().GetString("file")
 			col, _ := cmd.Flags().GetString("collection")
-			modes, _ := cmd.Flags().GetStringSlice("mode")
+			modes, _ := cmd.Flags().GetStringSlice("methods")
 			basePath, _ := cmd.Flags().GetString("compare")
 			if file == "" || col == "" {
 				return usagef("--file and --collection are required")
 			}
+			sets := map[string][]rag.SearchMethod{}
 			for _, m := range modes {
-				if !rag.SearchMode(m).Valid() {
-					return usagef("--mode: %q is not hybrid, vector or lexical", m)
+				for _, name := range strings.Split(m, "+") {
+					if !rag.SearchMethod(name).Valid() {
+						return usagef("--methods: %q is not vector, lexical or graph (join a set with +)", name)
+					}
+					sets[m] = append(sets[m], rag.SearchMethod(name))
 				}
 			}
 			f, err := os.Open(file)
@@ -71,7 +76,7 @@ only if the CI excludes 0.`,
 				for _, m := range modes {
 					for _, c := range cases {
 						start := time.Now()
-						hits, err := svc.Search(ctx, p, rag.SearchRequest{Query: c.Query, Collections: []string{col}, Limit: 20, Mode: rag.SearchMode(m)})
+						hits, err := svc.Search(ctx, p, rag.SearchRequest{Query: c.Query, Collections: []string{col}, Limit: 20, Methods: sets[m]})
 						if err != nil {
 							return result{}, fmt.Errorf("%s (%s): %w", c.ID, m, err)
 						}
@@ -95,7 +100,7 @@ only if the CI excludes 0.`,
 	}
 	cmd.Flags().StringP("file", "f", "", "cases file, JSON lines (required)")
 	cmd.Flags().String("collection", "", "collection to search (required)")
-	cmd.Flags().StringSlice("mode", []string{"hybrid", "vector", "lexical"}, "search modes to run")
+	cmd.Flags().StringSlice("methods", []string{"vector+lexical", "vector", "lexical"}, "method sets to run, each a +-joined set of vector, lexical, graph")
 	cmd.Flags().String("compare", "", "the -o json output of an earlier run to compare against")
 	return cmd
 }

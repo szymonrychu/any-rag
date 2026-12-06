@@ -133,7 +133,7 @@ func TestQueuedIngestReturnsBeforeEmbeddingThenSearchWorks(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	code, body = do(t, "POST", ts.URL+"/api/v1/search", "application/json", strings.NewReader(`{"query":"birds sing","mode":"vector"}`))
+	code, body = do(t, "POST", ts.URL+"/api/v1/search", "application/json", strings.NewReader(`{"query":"birds sing","methods":["vector"]}`))
 	wantStatus(t, code, body, http.StatusOK)
 	var hits []rag.SearchHit
 	if err := json.Unmarshal(body, &hits); err != nil || len(hits) == 0 || hits[0].Path != "birds.md" {

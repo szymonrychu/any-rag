@@ -123,15 +123,19 @@ func newSearchCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cols, _ := cmd.Flags().GetStringSlice("collection")
 			k, _ := cmd.Flags().GetInt("k")
-			mode, _ := cmd.Flags().GetString("mode")
-			if !rag.SearchMode(mode).Valid() {
-				return usagef("--mode: %q is not hybrid, vector or lexical", mode)
+			methods, _ := cmd.Flags().GetStringSlice("methods")
+			var ms []rag.SearchMethod
+			for _, m := range methods {
+				if !rag.SearchMethod(m).Valid() {
+					return usagef("--methods: %q is not vector, lexical or graph", m)
+				}
+				ms = append(ms, rag.SearchMethod(m))
 			}
 			if strings.TrimSpace(strings.Join(args, " ")) == "" {
 				return usagef("the search query is empty")
 			}
 			n, _ := cmd.Flags().GetInt("context")
-			req := rag.SearchRequest{Query: strings.Join(args, " "), Collections: cols, Limit: k, Mode: rag.SearchMode(mode), Context: n}
+			req := rag.SearchRequest{Query: strings.Join(args, " "), Collections: cols, Limit: k, Methods: ms, Context: n}
 			return serve(cmd, func(ctx context.Context, svc rag.Service, p rag.Principal) (result, error) {
 				hits, err := svc.Search(ctx, p, req)
 				if err != nil {
@@ -151,7 +155,7 @@ func newSearchCmd() *cobra.Command {
 	}
 	cmd.Flags().StringSlice("collection", nil, "collection to search (repeatable; default all readable)")
 	cmd.Flags().Int("k", 10, "maximum hits")
-	cmd.Flags().String("mode", string(rag.SearchHybrid), "hybrid, vector or lexical")
+	cmd.Flags().StringSlice("methods", []string{"vector", "lexical", "graph"}, "ranked lists to fuse: vector, lexical, graph")
 	cmd.Flags().Int("context", 0, "neighbouring chunks on each side of a hit, 0 to 3 (JSON output only)")
 	return cmd
 }

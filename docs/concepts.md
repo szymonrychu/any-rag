@@ -12,4 +12,4 @@
 
 **Tenant.** The isolation boundary taken from the token (or `tenancy.default_tenant` locally). Every table row and query is tenant-scoped.
 
-**Search.** `hybrid` (default) fuses vector and full-text ranking; `vector` and `lexical` use one side.
+**Search.** `methods` pick the ranked lists to fuse: `vector`, `lexical` and `graph` (the linked neighbours of the top hits); all three by default.

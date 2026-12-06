@@ -404,8 +404,10 @@ func (s *Server) search(p rag.Principal, w http.ResponseWriter, r *http.Request)
 	if strings.TrimSpace(req.Query) == "" && len(req.Queries) == 0 {
 		return badRequest{"query or queries is required"}
 	}
-	if req.Mode != "" && !req.Mode.Valid() {
-		return badRequest{fmt.Sprintf("unknown mode %q", req.Mode)}
+	for _, m := range req.Methods {
+		if !m.Valid() {
+			return badRequest{fmt.Sprintf("unknown method %q", m)}
+		}
 	}
 	hits, err := s.o.Service.Search(r.Context(), p, req)
 	if err != nil {

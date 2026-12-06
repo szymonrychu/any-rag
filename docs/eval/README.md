@@ -14,7 +14,7 @@ A hit is relevant when it has a gold path and its line range overlaps a gold spa
 
 `--compare` marks a metric "gain" or "loss" only when the CI of the mean per-query change excludes 0, and prints how many query results the baseline lacked. The task needs the local MiniLM model (`any-rag models pull`, downloaded once) and takes a few minutes, mostly embedding.
 
-Direct use: `any-rag eval -f cases.jsonl --collection C [--mode hybrid --mode vector] [-o json] [--compare old.json]`; `-o json` prints the per-query report that `--compare` reads.
+Direct use: `any-rag eval -f cases.jsonl --collection C [--methods vector+lexical --methods vector] [-o json] [--compare old.json]`; `-o json` prints the per-query report that `--compare` reads.
 
 ## Fixture
 

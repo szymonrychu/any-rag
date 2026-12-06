@@ -365,16 +365,22 @@ func (h *handler) upload(p rag.Principal, w http.ResponseWriter, r *http.Request
 
 func (h *handler) search(p rag.Principal, w http.ResponseWriter, r *http.Request) error {
 	q := r.URL.Query()
-	mode := rag.SearchMode(q.Get("mode"))
-	if mode == "" {
-		mode = rag.SearchHybrid
+	methods := []rag.SearchMethod{rag.SearchVector, rag.SearchLexical, rag.SearchGraph}
+	if q.Has("q") {
+		methods = nil
+		for _, m := range q["method"] {
+			if !rag.SearchMethod(m).Valid() {
+				return badRequest{"unknown method"}
+			}
+			methods = append(methods, rag.SearchMethod(m))
+		}
 	}
-	if !mode.Valid() {
-		return badRequest{"unknown mode"}
+	on := map[rag.SearchMethod]bool{}
+	for _, m := range methods {
+		on[m] = true
 	}
 	data := map[string]any{
-		"Title": "Search", "Subject": p.Subject, "Query": q.Get("q"), "Collection": q.Get("collection"), "Mode": mode,
-		"Modes": []rag.SearchMode{rag.SearchHybrid, rag.SearchVector, rag.SearchLexical},
+		"Title": "Search", "Subject": p.Subject, "Query": q.Get("q"), "Collection": q.Get("collection"), "Methods": []rag.SearchMethod{rag.SearchVector, rag.SearchLexical, rag.SearchGraph}, "On": on,
 	}
 	cols, err := h.o.Service.ListCollections(r.Context(), p)
 	if err != nil {
@@ -382,7 +388,7 @@ func (h *handler) search(p rag.Principal, w http.ResponseWriter, r *http.Request
 	}
 	data["Collections"] = cols
 	if query := strings.TrimSpace(q.Get("q")); query != "" {
-		req := rag.SearchRequest{Query: query, Mode: mode, Limit: 20}
+		req := rag.SearchRequest{Query: query, Methods: methods, Limit: 20}
 		if c := q.Get("collection"); c != "" {
 			req.Collections = []string{c}
 		}

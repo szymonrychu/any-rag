@@ -234,19 +234,19 @@ type IngestResult struct {
 	Unchanged []string `json:"unchanged,omitempty"`
 }
 
-// SearchMode selects how a search ranks chunks.
-type SearchMode string
+// SearchMethod is one way a search finds chunks.
+type SearchMethod string
 
-// Search modes.
+// Search methods.
 const (
-	SearchHybrid  SearchMode = "hybrid"
-	SearchVector  SearchMode = "vector"
-	SearchLexical SearchMode = "lexical"
+	SearchVector  SearchMethod = "vector"
+	SearchLexical SearchMethod = "lexical"
+	SearchGraph   SearchMethod = "graph"
 )
 
-// Valid reports whether m is one of the known search modes.
-func (m SearchMode) Valid() bool {
-	return m == SearchHybrid || m == SearchVector || m == SearchLexical
+// Valid reports whether m is one of the known search methods.
+func (m SearchMethod) Valid() bool {
+	return m == SearchVector || m == SearchLexical || m == SearchGraph
 }
 
 // SearchRequest is a query against one or more collections.
@@ -254,10 +254,11 @@ type SearchRequest struct {
 	Query string `json:"query"`
 	// Queries are extra phrasings of the question; every query runs the same
 	// retrieval and all ranked lists fuse in one pass.
-	Queries     []string   `json:"queries,omitempty"`
-	Collections []string   `json:"collections,omitempty"`
-	Limit       int        `json:"limit,omitempty"`
-	Mode        SearchMode `json:"mode,omitempty"`
+	Queries     []string `json:"queries,omitempty"`
+	Collections []string `json:"collections,omitempty"`
+	Limit       int      `json:"limit,omitempty"`
+	// Methods picks the ranked lists to fuse; empty means all of them.
+	Methods []SearchMethod `json:"methods,omitempty"`
 	// MaxPerDocument caps the hits of one document (0 means 10).
 	MaxPerDocument int `json:"max_per_document,omitempty"`
 	// Context adds the chunks within this many ordinals of each hit (0 to 3, clamped).
@@ -278,6 +279,8 @@ type SearchHit struct {
 	// Context holds the neighbouring chunks of the same document in ordinal
 	// order (before and after the hit), each with its own line range.
 	Context []ContextChunk `json:"context,omitempty"`
+	// Links are the readable links of the hit's document, both directions.
+	Links []Link `json:"links,omitempty"`
 }
 
 // ContextChunk is a neighbour of a hit; its lines cite it exactly.

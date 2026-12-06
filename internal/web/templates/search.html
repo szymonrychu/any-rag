@@ -3,7 +3,7 @@
 <form action="/search" method="get" hx-get="/search" hx-target="#results" hx-push-url="true">
 <input type="search" name="q" value="{{.Query}}" required>
 <select name="collection"><option value="">All collections</option>{{range .Collections}}<option value="{{.Name}}"{{if eq .Name $.Collection}} selected{{end}}>{{.Name}}</option>{{end}}</select>
-<select name="mode">{{range .Modes}}<option value="{{.}}"{{if eq . $.Mode}} selected{{end}}>{{.}}</option>{{end}}</select>
+{{range .Methods}}<label><input type="checkbox" name="method" value="{{.}}"{{if index $.On .}} checked{{end}}> {{.}}</label>{{end}}
 <button type="submit">Search</button>
 </form>
 <div id="results">{{template "results" .}}</div>

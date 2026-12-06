@@ -68,8 +68,8 @@ func TestExportImportRoundTrip(t *testing.T) {
 				if err != nil || rep.Applied != 2 || rep.Skipped != 1 {
 					t.Fatalf("Apply = %+v, %v; want 2 applied (documents) and 1 skipped (tombstone of an unknown document)", rep, err)
 				}
-				for _, mode := range []rag.SearchMode{rag.SearchLexical, rag.SearchVector} {
-					hits, err := dst.Search(ctx, dp, rag.SearchRequest{Query: "postman bark", Mode: mode})
+				for _, mode := range []rag.SearchMethod{rag.SearchLexical, rag.SearchVector} {
+					hits, err := dst.Search(ctx, dp, rag.SearchRequest{Query: "postman bark", Methods: []rag.SearchMethod{mode}})
 					if err != nil || len(hits) == 0 || hits[0].Path != "dogs.md" {
 						t.Fatalf("%s search after import = %+v, %v; want dogs.md first", mode, hits, err)
 					}

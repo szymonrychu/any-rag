@@ -133,8 +133,8 @@ func TestIngestThenSearchEveryMode(t *testing.T) {
 			if _, err := e.Ingest(ctx, p, rag.IngestRequest{Collection: "docs", Files: corpus, Wait: true}); err != nil {
 				t.Fatal(err)
 			}
-			for _, mode := range []rag.SearchMode{"", rag.SearchHybrid, rag.SearchVector, rag.SearchLexical} {
-				hits, err := e.Search(ctx, p, rag.SearchRequest{Query: "postman bark", Mode: mode})
+			for _, mode := range [][]rag.SearchMethod{nil, {rag.SearchVector, rag.SearchLexical}, {rag.SearchVector}, {rag.SearchLexical}, {rag.SearchGraph, rag.SearchLexical}} {
+				hits, err := e.Search(ctx, p, rag.SearchRequest{Query: "postman bark", Methods: mode})
 				if err != nil {
 					t.Fatalf("mode %q: %v", mode, err)
 				}
@@ -145,7 +145,7 @@ func TestIngestThenSearchEveryMode(t *testing.T) {
 					t.Fatalf("mode %q: snippet = %q, want an excerpt naming the match", mode, hits[0].Snippet)
 				}
 			}
-			if _, err := e.Search(ctx, p, rag.SearchRequest{Query: "x", Mode: "fuzzy"}); err == nil {
+			if _, err := e.Search(ctx, p, rag.SearchRequest{Query: "x", Methods: []rag.SearchMethod{"fuzzy"}}); err == nil {
 				t.Fatal("unknown mode accepted")
 			}
 			for _, q := range []string{"", "  \t\n"} {
@@ -241,7 +241,7 @@ func wantSearchable(t *testing.T, e *engine.Engine) {
 	if doc, err := e.GetDocument(ctx, p, rag.DocRef{Collection: "docs", Path: "birds.md"}); err != nil || doc.Status != rag.DocReady {
 		t.Fatalf("birds.md = %+v, %v; want ready", doc, err)
 	}
-	hits, err := e.Search(ctx, p, rag.SearchRequest{Query: "birds sing dawn", Mode: rag.SearchVector})
+	hits, err := e.Search(ctx, p, rag.SearchRequest{Query: "birds sing dawn", Methods: []rag.SearchMethod{rag.SearchVector}})
 	if err != nil || len(hits) == 0 || hits[0].Path != "birds.md" {
 		t.Fatalf("vector search = %+v, %v; want birds.md first", hits, err)
 	}
@@ -315,7 +315,7 @@ func TestModelChangeReembedsTheCollection(t *testing.T) {
 			if b.Load() == 0 {
 				t.Fatal("the new model embedded nothing")
 			}
-			hits, err := e.Search(ctx, p, rag.SearchRequest{Query: "postman bark", Mode: rag.SearchVector})
+			hits, err := e.Search(ctx, p, rag.SearchRequest{Query: "postman bark", Methods: []rag.SearchMethod{rag.SearchVector}})
 			if err != nil || len(hits) == 0 || hits[0].Path != "dogs.md" {
 				t.Fatalf("vector search after re-embed = %+v, %v", hits, err)
 			}
@@ -592,7 +592,7 @@ func TestSearchContextNeighbours(t *testing.T) {
 		{"para8", 1, []int{7}},
 		{"para4", 9, []int{1, 2, 3, 5, 6, 7}},
 	} {
-		hits := searchHits(t, files, rag.SearchRequest{Query: c.query, Mode: rag.SearchLexical, Context: c.context})
+		hits := searchHits(t, files, rag.SearchRequest{Query: c.query, Methods: []rag.SearchMethod{rag.SearchLexical}, Context: c.context})
 		if len(hits) != 1 {
 			t.Fatalf("%s: hits = %d, want 1", c.query, len(hits))
 		}
@@ -611,7 +611,7 @@ func TestSearchContextNeighbours(t *testing.T) {
 
 func TestSearchQueriesFuseHitsOfEveryQuery(t *testing.T) {
 	files := []rag.IngestFile{{Path: "a.md", Content: []byte("# A\n\nalpha apples\n")}, {Path: "b.md", Content: []byte("# B\n\nbeta bananas\n")}}
-	got := searchPaths(t, files, rag.SearchRequest{Query: "apples", Queries: []string{"bananas"}, Mode: rag.SearchLexical})
+	got := searchPaths(t, files, rag.SearchRequest{Query: "apples", Queries: []string{"bananas"}, Methods: []rag.SearchMethod{rag.SearchLexical}})
 	if len(got) != 2 {
 		t.Fatalf("paths = %v, want both documents", got)
 	}
@@ -619,10 +619,14 @@ func TestSearchQueriesFuseHitsOfEveryQuery(t *testing.T) {
 
 func TestSearchHitsReportSimilarityAndLexicalMatch(t *testing.T) {
 	files := []rag.IngestFile{{Path: "a.md", Content: []byte("# A\n\nalpha apples\n")}}
-	for mode, want := range map[rag.SearchMode][2]bool{rag.SearchHybrid: {true, true}, rag.SearchLexical: {false, true}, rag.SearchVector: {true, false}} {
-		hits := searchHits(t, files, rag.SearchRequest{Query: "apples", Mode: mode})
+	for name, want := range map[string][2]bool{"vector+lexical": {true, true}, "lexical": {false, true}, "vector": {true, false}} {
+		var ms []rag.SearchMethod
+		for _, m := range strings.Split(name, "+") {
+			ms = append(ms, rag.SearchMethod(m))
+		}
+		hits := searchHits(t, files, rag.SearchRequest{Query: "apples", Methods: ms})
 		if len(hits) != 1 || (hits[0].Similarity != 0) != want[0] || hits[0].LexicalMatched != want[1] {
-			t.Fatalf("%s: hits = %+v, want similarity set %v and lexical_matched %v", mode, hits, want[0], want[1])
+			t.Fatalf("%s: hits = %+v, want similarity set %v and lexical_matched %v", name, hits, want[0], want[1])
 		}
 	}
 }
@@ -692,5 +696,55 @@ func TestGraphLimitIsClamped(t *testing.T) {
 		if err != nil || len(g.Nodes) != want || g.Nodes[0].Path != "hub.md" || g.Nodes[0].Degree != 60 {
 			t.Fatalf("limit %d: %d nodes, %v; want %d with hub.md first at degree 60", limit, len(g.Nodes), err, want)
 		}
+	}
+}
+
+func TestGraphMethodSurfacesLinkedNeighbour(t *testing.T) {
+	files := []rag.IngestFile{
+		{Path: "a.md", Content: []byte("# A\n\nalpha apples\n")},
+		{Path: "b.md", Content: []byte("# B\n\nunrelated words only\n")},
+	}
+	cases := []struct {
+		name    string
+		methods []rag.SearchMethod
+		wantB   bool
+	}{
+		{"all", nil, true},
+		{"graph only", []rag.SearchMethod{rag.SearchGraph}, true},
+		{"lexical only", []rag.SearchMethod{rag.SearchLexical}, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			ctx := context.Background()
+			var n atomic.Int64
+			e := open(t, stubConfig(databases(t)["sqlite"](t), "a"), &n)
+			p := e.LocalPrincipal()
+			if _, err := e.Ingest(ctx, p, rag.IngestRequest{Collection: "docs", Files: files, Wait: true}); err != nil {
+				t.Fatal(err)
+			}
+			a, b := rag.DocRef{Collection: "docs", Path: "a.md"}, rag.DocRef{Collection: "docs", Path: "b.md"}
+			if err := e.Link(ctx, p, rag.Link{From: a, To: b, Relation: rag.RelationBuildsOn}); err != nil {
+				t.Fatal(err)
+			}
+			hits, err := e.Search(ctx, p, rag.SearchRequest{Query: "apples", Methods: c.methods})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got *rag.SearchHit
+			for i := range hits {
+				if hits[i].Path == "b.md" {
+					got = &hits[i]
+				}
+			}
+			if (got != nil) != c.wantB {
+				t.Fatalf("hits = %+v, want b.md present: %v", hits, c.wantB)
+			}
+			if got != nil && (len(got.Links) != 1 || got.Links[0].From != a) {
+				t.Fatalf("b.md hit = %+v, want its link", got)
+			}
+			if got != nil && len(c.methods) == 1 && (got.Similarity != 0 || got.LexicalMatched) {
+				t.Fatalf("b.md hit = %+v, want no similarity or lexical match for graph only", got)
+			}
+		})
 	}
 }

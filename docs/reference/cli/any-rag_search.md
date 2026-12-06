@@ -13,7 +13,7 @@ any-rag search <query> [flags]
       --context int          neighbouring chunks on each side of a hit, 0 to 3 (JSON output only)
   -h, --help                 help for search
       --k int                maximum hits (default 10)
-      --mode string          hybrid, vector or lexical (default "hybrid")
+      --methods strings      ranked lists to fuse: vector, lexical, graph (default [vector,lexical,graph])
   -o, --output string        output format: text or json (default "text")
 ```
 

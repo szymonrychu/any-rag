@@ -32,7 +32,7 @@ func TestToolInputBoundsReturnToolErrors(t *testing.T) {
 		{"query too long", mcpserver.Options{}, "search", map[string]any{"query": strings.Repeat("a", mcpserver.MaxQuery+1)}, "query must be"},
 		{"whitespace query", mcpserver.Options{}, "search", map[string]any{"query": "   "}, "query is required"},
 		{"limit below one", mcpserver.Options{}, "search", map[string]any{"query": "q", "limit": -1}, "limit must be"},
-		{"invalid mode", mcpserver.Options{}, "search", map[string]any{"query": "q", "mode": "fuzzy"}, "mode must be"},
+		{"invalid method", mcpserver.Options{}, "search", map[string]any{"query": "q", "methods": []string{"fuzzy"}}, "methods must be"},
 		{"content over the configured bound", mcpserver.Options{MaxContent: 8}, "ingest", map[string]any{"collection": "c", "path": "p.md", "content": "123456789"}, "content must be"},
 	}
 	for _, c := range cases {
