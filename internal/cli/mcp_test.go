@@ -105,7 +105,7 @@ func mcpScenario(t *testing.T, s *mcp.ClientSession, col string) {
 	for _, bad := range []map[string]any{
 		{"query": ""},
 		{"query": strings.Repeat("q", 5000)},
-		{"query": "x", "limit": 1000},
+		{"query": "x", "limit": -1},
 		{"query": "x", "mode": "fuzzy"},
 	} {
 		if e := mcpCall(t, s, "search", bad, nil); e == "" {

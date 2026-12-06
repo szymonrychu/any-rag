@@ -132,3 +132,4 @@ Non-obvious decisions, newest last. Each entry: date, decision, why.
 ## 2026-12-06 openai embed windows (S-254)
 
 - openai embedders default `max_tokens` to 8000; the token estimate is bytes/3 and `doc_prefix` is subtracted from the window budget so prefixed texts still fit. `max_tokens` is not in `Space.Key`, so changing it forces no re-embed.
+- 2026-12-06: search limit is clamped to 100 in the engine only (the MCP check was deleted); candidate pool is max(50, 4*limit); results are deduped by chunk_hash and capped per document (default 3) before the limit cut.

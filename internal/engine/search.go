@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
@@ -12,14 +13,21 @@ import (
 	"github.com/szymonrychu/any-rag/internal/store"
 )
 
-// defaultSearchLimit applies when SearchRequest.Limit is 0.
-const defaultSearchLimit = 10
+const (
+	defaultSearchLimit = 10 // when SearchRequest.Limit is 0
+	maxSearchLimit     = 100
+	minSearchPool      = 50 // each ranked list holds max(minSearchPool, 4*limit) candidates
+	defaultPerDocument = 3  // when SearchRequest.MaxPerDocument is 0
+)
 
 // Search ranks readable chunks (plan 2.8): a vector list per embedding space
 // of the requested collections (the query embedded with that space's
 // embedder) and a lexical list, fused by reciprocal rank fusion. Mode vector
 // or lexical keeps only that side; hybrid (the default) fuses both. Every
-// list is read-group filtered inside the store's SQL.
+// list is read-group filtered inside the store's SQL. The lists are wider than
+// the limit; after fusion repeated chunks (same chunk_hash) are dropped and a
+// document keeps at most MaxPerDocument hits, and only then is the result cut
+// to the limit (at most maxSearchLimit).
 func (e *Engine) Search(ctx context.Context, p rag.Principal, req rag.SearchRequest) ([]rag.SearchHit, error) {
 	if strings.TrimSpace(req.Query) == "" {
 		return nil, fmt.Errorf("search query is empty: %w", rag.ErrInvalid)
@@ -36,6 +44,8 @@ func (e *Engine) Search(ctx context.Context, p rag.Principal, req rag.SearchRequ
 	if limit <= 0 {
 		limit = defaultSearchLimit
 	}
+	limit = min(limit, maxSearchLimit)
+	pool := max(minSearchPool, 4*limit)
 	cols, err := e.st.ListCollections(ctx, p)
 	if err != nil {
 		return nil, err
@@ -56,7 +66,7 @@ func (e *Engine) Search(ctx context.Context, p rag.Principal, req rag.SearchRequ
 	var lists [][]rag.ChunkID
 	if mode != rag.SearchLexical {
 		for space, in := range bySpace {
-			ids, err := e.vectorList(ctx, p, space, in, req.Query, limit)
+			ids, err := e.vectorList(ctx, p, space, in, req.Query, pool)
 			if err != nil {
 				return nil, err
 			}
@@ -64,13 +74,13 @@ func (e *Engine) Search(ctx context.Context, p rag.Principal, req rag.SearchRequ
 		}
 	}
 	if mode != rag.SearchVector && len(names) > 0 {
-		hits, err := e.st.Lexical(ctx, p, store.LexicalQuery{Collections: names, Query: req.Query, K: limit})
+		hits, err := e.st.Lexical(ctx, p, store.LexicalQuery{Collections: names, Query: req.Query, K: pool})
 		if err != nil {
 			return nil, err
 		}
 		lists = append(lists, chunkIDs(hits, func(h store.LexicalHit) rag.ChunkID { return h.ChunkID }))
 	}
-	return e.hits(ctx, p, req.Query, search.Fuse(limit, lists...))
+	return e.hits(ctx, p, req, limit, search.Fuse(0, lists...))
 }
 
 func (e *Engine) vectorList(ctx context.Context, p rag.Principal, space rag.SpaceID, cols []string, query string, k int) ([]rag.ChunkID, error) {
@@ -98,11 +108,17 @@ func chunkIDs[H any](hits []H, id func(H) rag.ChunkID) []rag.ChunkID {
 	return ids
 }
 
-// hits loads the fused chunks with their citations, keeping the fused order.
-func (e *Engine) hits(ctx context.Context, p rag.Principal, query string, fused []search.Fused) ([]rag.SearchHit, error) {
-	out := make([]rag.SearchHit, 0, len(fused))
-	docs := make([]rag.DocumentID, 0, len(fused))
+// hits loads the fused chunks with their citations, keeping the fused order,
+// skipping repeated chunks and documents over their cap, up to limit hits.
+func (e *Engine) hits(ctx context.Context, p rag.Principal, req rag.SearchRequest, limit int, fused []search.Fused) ([]rag.SearchHit, error) {
+	perDoc := cmp.Or(req.MaxPerDocument, defaultPerDocument)
+	out := make([]rag.SearchHit, 0, limit)
+	docs := make([]rag.DocumentID, 0, limit)
+	seenHash, perDocCount := map[string]bool{}, map[rag.DocumentID]int{}
 	for _, f := range fused {
+		if len(out) == limit {
+			break
+		}
 		c, err := e.st.GetChunk(ctx, p, f.ChunkID)
 		if isNotFound(err) {
 			continue // replaced by a newer version since the ranking
@@ -110,7 +126,12 @@ func (e *Engine) hits(ctx context.Context, p rag.Principal, query string, fused 
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, rag.SearchHit{Chunk: c, Score: f.Score, Snippet: search.Snippet(c.Text, query)})
+		if seenHash[c.ChunkHash] || perDocCount[c.DocumentID] >= perDoc {
+			continue
+		}
+		seenHash[c.ChunkHash] = true
+		perDocCount[c.DocumentID]++
+		out = append(out, rag.SearchHit{Chunk: c, Score: f.Score, Snippet: search.Snippet(c.Text, req.Query)})
 		docs = append(docs, c.DocumentID)
 	}
 	refs, err := e.st.DocRefs(ctx, p, docs)

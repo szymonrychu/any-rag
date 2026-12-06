@@ -219,6 +219,8 @@ type SearchRequest struct {
 	Collections []string   `json:"collections,omitempty"`
 	Limit       int        `json:"limit,omitempty"`
 	Mode        SearchMode `json:"mode,omitempty"`
+	// MaxPerDocument caps the hits of one document (0 means 3).
+	MaxPerDocument int `json:"max_per_document,omitempty"`
 }
 
 // SearchHit is one ranked result with its citation.
