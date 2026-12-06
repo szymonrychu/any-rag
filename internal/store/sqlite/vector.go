@@ -85,12 +85,26 @@ func (s *Store) PutEmbeddings(ctx context.Context, p rag.Principal, space rag.Sp
 				return err
 			}
 		}
+		// A batch only completes documents owning one of its hashes; an empty
+		// batch sweeps every pending document of the space.
+		scope, args := "", []any{p.TenantID, space}
+		if len(es) > 0 {
+			hashes := make([]string, len(es))
+			for i, e := range es {
+				hashes[i] = e.ChunkHash
+			}
+			js, err := json.Marshal(hashes)
+			if err != nil {
+				return err
+			}
+			scope = " AND EXISTS (SELECT 1 FROM chunks h WHERE h.tenant_id = ?1 AND h.document_id = documents.id AND h.chunk_hash IN (SELECT value FROM json_each(?3)))"
+			args = append(args, string(js))
+		}
 		_, err = tx.ExecContext(ctx, `UPDATE documents SET status = 'ready'
-			WHERE tenant_id = ?1 AND status = 'pending' AND deleted_at IS NULL
+			WHERE tenant_id = ?1 AND status = 'pending' AND deleted_at IS NULL`+scope+`
 			AND collection_id IN (SELECT id FROM collections WHERE tenant_id = ?1 AND space_id = ?2)
 			AND NOT EXISTS (SELECT 1 FROM chunks c WHERE c.tenant_id = ?1 AND c.document_id = documents.id
-				AND NOT EXISTS (SELECT 1 FROM embeddings e WHERE e.tenant_id = ?1 AND e.space_id = ?2 AND e.chunk_hash = c.chunk_hash))`,
-			p.TenantID, space)
+				AND NOT EXISTS (SELECT 1 FROM embeddings e WHERE e.tenant_id = ?1 AND e.space_id = ?2 AND e.chunk_hash = c.chunk_hash))`, args...)
 		return err
 	})
 }

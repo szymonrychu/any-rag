@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Embedding windows: openai embedders default `max_tokens` to 8000, the token estimate is one per three bytes, and `doc_prefix` is subtracted from the window budget, so large tables no longer exceed the provider limit. `max_tokens` is not in the space key, so nothing is re-embedded by this change alone.
+- Bulk embedding pages missing chunk hashes with a keyset cursor, marks ready only the documents of the batch it stored, and skips a batch that fails permanently instead of abandoning the others.
 
 ## v0.2.0 - 2026-12-06
 

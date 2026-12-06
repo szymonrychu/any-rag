@@ -201,8 +201,8 @@ func (h *hookStore) DeleteDocument(ctx context.Context, p rag.Principal, ref rag
 	return h.Store.DeleteDocument(ctx, p, ref)
 }
 
-func (h *hookStore) MissingEmbeddings(ctx context.Context, p rag.Principal, col string, limit int) ([]rag.Chunk, error) {
-	out, err := h.Store.MissingEmbeddings(ctx, p, col, limit)
+func (h *hookStore) MissingEmbeddings(ctx context.Context, p rag.Principal, col, after string, limit int) ([]rag.Chunk, error) {
+	out, err := h.Store.MissingEmbeddings(ctx, p, col, after, limit)
 	if err == nil && len(out) == 0 && h.onSettled != nil {
 		f := h.onSettled
 		h.onSettled = nil
@@ -458,5 +458,48 @@ func TestEmbedderReturningTooFewVectorsFailsTheJob(t *testing.T) {
 	// Permanent: failed at once, not retried or dead-lettered.
 	if j.Status != rag.JobFailed || j.Attempts != 1 {
 		t.Fatalf("job = %s after %d attempts, want %s after 1", j.Status, j.Attempts, rag.JobFailed)
+	}
+}
+
+// poisoned fails permanently any batch holding the word "poison".
+type poisoned struct{ stub }
+
+func (p poisoned) EmbedDocuments(ctx context.Context, ts []string) ([][]float32, error) {
+	for _, t := range ts {
+		if strings.Contains(t, "poison") {
+			return nil, queue.Permanent(errors.New("rejected"))
+		}
+	}
+	return p.stub.EmbedDocuments(ctx, ts)
+}
+
+func TestPermanentBatchFailureStillEmbedsTheOtherBatches(t *testing.T) {
+	ctx := context.Background()
+	var n atomic.Int64
+	cfg := stubConfig(databases(t)["sqlite"](t), "a")
+	e, err := engine.New(ctx, &cfg, engine.WithLocalFactory(func(c config.Embedder) (embed.Embedder, error) {
+		return poisoned{stub{model: c.Model, embedded: &n}}, nil
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = e.Close() })
+	p := e.LocalPrincipal()
+	var files []rag.IngestFile
+	for i := range 300 { // two batches of embedBatch (256) chunk hashes
+		files = append(files, rag.IngestFile{Path: fmt.Sprintf("d%03d.md", i), Content: []byte(fmt.Sprintf("# D%d\n\nText %d.\n", i, i))})
+	}
+	files[0].Content = []byte("# D0\n\npoison\n")
+	if _, err := e.Ingest(ctx, p, rag.IngestRequest{Collection: "docs", Files: files, Wait: true}); err == nil {
+		t.Fatal("ingest err = nil, want the batch failure")
+	}
+	ready := 0
+	for _, f := range files {
+		if d, err := e.GetDocument(ctx, p, rag.DocRef{Collection: "docs", Path: f.Path}); err == nil && d.Status == rag.DocReady {
+			ready++
+		}
+	}
+	if ready < 44 || ready == len(files) {
+		t.Fatalf("%d of %d documents ready, want the unpoisoned batch ready and the poisoned one not", ready, len(files))
 	}
 }
