@@ -227,7 +227,7 @@ func (e *Engine) embedHandler(ctx context.Context, j queue.Claimed) error {
 				return err
 			}
 			slog.Warn("embed batch skipped", "collection", col.Name, "error", err)
-			failed = err
+			failed = err // not rescanned: the failed hashes would stay missing
 		}
 	}
 }
