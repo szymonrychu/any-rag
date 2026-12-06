@@ -29,7 +29,7 @@ embedders:
     api_key: ${EMBEDDINGS_API_KEY}
 ```
 
-`dimensions` is required: it is part of the space identity and every response vector is checked against it. Never write the key in the file; reference an environment variable. Tuning: `batch_size` (texts per request), `concurrency` (batches in flight), `max_tokens`, `extra_body` (merged into each request, for example to ask the API for fewer dimensions). Rate limits (429) and 5xx answers are retried with backoff.
+`dimensions` is required: it is part of the space identity and every response vector is checked against it. Never write the key in the file; reference an environment variable. Tuning: `batch_size` (texts per request), `concurrency` (batches in flight), `max_tokens` (default 8000), `extra_body` (merged into each request, for example to ask the API for fewer dimensions). Rate limits (429) and 5xx answers are retried with backoff.
 
 ## Spaces and changing the model
 

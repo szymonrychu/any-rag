@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Embedding windows: openai embedders default `max_tokens` to 8000, the token estimate is one per three bytes, and `doc_prefix` is subtracted from the window budget, so large tables no longer exceed the provider limit. `max_tokens` is not in the space key, so nothing is re-embedded by this change alone.
+
 ## v0.2.0 - 2026-12-06
 
 Full backup and restore of a local database, and a round of fixes to search, `get`, `push`, `pull` and the docs.

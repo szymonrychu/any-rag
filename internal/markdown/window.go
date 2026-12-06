@@ -5,9 +5,9 @@ import (
 	"unicode/utf8"
 )
 
-// bytesPerToken is the token estimate: one token per four UTF-8 bytes, a
-// conservative average for English and code that needs no tokenizer.
-const bytesPerToken = 4
+// bytesPerToken is the token estimate: one token per three UTF-8 bytes, a
+// conservative average for English, code and tables that needs no tokenizer.
+const bytesPerToken = 3
 
 // EstimateTokens returns the estimated token count of s.
 func EstimateTokens(s string) int {

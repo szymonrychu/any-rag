@@ -33,10 +33,10 @@ func TestLongParagraphYieldsOverlappingWindowsWithinLimit(t *testing.T) {
 			t.Errorf("window %d lacks heading path", i)
 		}
 	}
-	// overlap: about 16 tokens (64 bytes) of whole words repeat at the start of the next window
+	// overlap: about 16 tokens (48 bytes) of whole words repeat at the start of the next window
 	for i, want := range []string{
-		"wxxxm wxxxxn wo wxp wxxq wxxxr wxxxxs wt wxu wxxv wxxxw wxxxxx",
-		"wx wxy wxxz wxxxa wxxxxb wc wxd wxxe wxxxf wxxxxg wh wxi wxxj",
+		"wxxxxd we wxf wxxg wxxxh wxxxxi wj wxk wxxl",
+		"wxxf wxxxg wxxxxh wi wxj wxxk wxxxl wxxxxm wn",
 	} {
 		if !strings.HasSuffix(ws[i], " "+want) || !strings.HasPrefix(ws[i+1], "Head\n\n"+want+" ") {
 			t.Errorf("windows %d and %d do not overlap by %q:\n%q\n%q", i, i+1, want, ws[i], ws[i+1])
@@ -73,5 +73,19 @@ func TestLongParagraphStaysOneChunkWithSeveralWindows(t *testing.T) {
 	}
 	if n := len(doc.Chunks[0].Windows(128, 16)); n < 2 {
 		t.Fatalf("want several windows, got %d", n)
+	}
+}
+
+func TestLargeTableWindowsStayWithinBudget(t *testing.T) {
+	row := "| alpha | beta | 12345 | gamma-delta |\n"
+	text := strings.Repeat(row, 100*1024/len(row))
+	ws := Chunk{Text: text}.Windows(8000-100, 8000/8)
+	if len(ws) < 2 {
+		t.Fatalf("want several windows, got %d", len(ws))
+	}
+	for i, w := range ws {
+		if EstimateTokens(w) > 8000-100 {
+			t.Errorf("window %d has %d tokens over budget", i, EstimateTokens(w))
+		}
 	}
 }
