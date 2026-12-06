@@ -57,7 +57,7 @@ func (e *Engine) Ingest(ctx context.Context, p rag.Principal, req rag.IngestRequ
 	var changed []rag.DocRef
 	for _, f := range req.Files {
 		ref := rag.DocRef{Collection: req.Collection, Path: f.Path}
-		ok, err := e.ingestFile(ctx, p, ref, f.Content, "")
+		ok, err := e.ingestWithLinks(ctx, p, ref, f)
 		if err != nil {
 			// Files already written still need their embedding.
 			if len(changed) > 0 {
@@ -85,6 +85,20 @@ func (e *Engine) Ingest(ctx context.Context, p rag.Principal, req rag.IngestRequ
 		return res, e.waitEmbedded(ctx, p, id, req.Collection, changed)
 	}
 	return res, nil
+}
+
+// ingestWithLinks writes the file and then its links; every link target is
+// checked first, so a bad link writes nothing. Links are added also when the
+// content is unchanged.
+func (e *Engine) ingestWithLinks(ctx context.Context, p rag.Principal, ref rag.DocRef, f rag.IngestFile) (bool, error) {
+	if err := e.checkIngestLinks(ctx, p, ref, f.Links); err != nil {
+		return false, err
+	}
+	ok, err := e.ingestFile(ctx, p, ref, f.Content, "")
+	if err != nil {
+		return false, err
+	}
+	return ok, e.linkIngested(ctx, p, ref, f.Links)
 }
 
 // waitEmbedded waits for job id, then until none of refs is pending: a

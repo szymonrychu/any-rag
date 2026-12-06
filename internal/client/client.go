@@ -320,6 +320,14 @@ func (s *Service) Ingest(ctx context.Context, p rag.Principal, req rag.IngestReq
 		if _, err := w.Write(f.Content); err != nil {
 			return res, err
 		}
+		for _, l := range f.Links {
+			if err := mw.WriteField("link", l.To.Collection+"/"+l.To.Path); err != nil {
+				return res, err
+			}
+			if err := mw.WriteField("relation", string(l.Relation)); err != nil {
+				return res, err
+			}
+		}
 	}
 	if err := mw.Close(); err != nil {
 		return res, err
@@ -395,6 +403,37 @@ func (s *Service) Apply(ctx context.Context, _ rag.Principal, recs io.ReadCloser
 	}
 	defer func() { _ = resp.Body.Close() }()
 	return rep, json.NewDecoder(io.LimitReader(resp.Body, maxJSON)).Decode(&rep)
+}
+
+func refParam(ref rag.DocRef) string { return ref.Collection + "/" + ref.Path }
+
+// Link implements rag.Service.
+func (s *Service) Link(ctx context.Context, _ rag.Principal, l rag.Link) error {
+	return s.call(ctx, http.MethodPost, "/links", nil, l, nil)
+}
+
+// Unlink implements rag.Service.
+func (s *Service) Unlink(ctx context.Context, _ rag.Principal, from, to rag.DocRef, relation rag.Relation) (n int, err error) {
+	q := url.Values{"from": {refParam(from)}, "to": {refParam(to)}, "relation": {string(relation)}}
+	var out struct {
+		Removed int `json:"removed"`
+	}
+	err = s.call(ctx, http.MethodDelete, "/links", q, nil, &out)
+	return out.Removed, err
+}
+
+// Links implements rag.Service.
+func (s *Service) Links(ctx context.Context, _ rag.Principal, ref rag.DocRef) (out []rag.Link, err error) {
+	return out, s.call(ctx, http.MethodGet, "/collections/"+url.PathEscape(ref.Collection)+"/links/"+escape(ref.Path), nil, nil, &out)
+}
+
+// Graph implements rag.Service.
+func (s *Service) Graph(ctx context.Context, _ rag.Principal, req rag.GraphRequest) (g rag.Graph, err error) {
+	q := url.Values{"collection": req.Collections}
+	if req.Limit > 0 {
+		q.Set("limit", strconv.Itoa(req.Limit))
+	}
+	return g, s.call(ctx, http.MethodGet, "/graph", q, nil, &g)
 }
 
 // AdminExport is local only: a full backup reads the database directly.
