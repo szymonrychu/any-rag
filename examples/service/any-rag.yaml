@@ -1,0 +1,21 @@
+# Service via compose: the config the root docker-compose.yml mounts at
+# /etc/any-rag.yaml (a copy of deploy/any-rag.yaml; edit that file to change what
+# compose runs). The database comes from ANY_RAG_DATABASE__DRIVER and
+# ANY_RAG_DATABASE__URL (compose defaults to SQLite on a volume), so none is set here.
+# Without auth.oidc.issuer every client is the local principal: compose publishes
+# the port on loopback only. For anything shared add auth.oidc (examples/oidc).
+embedders:
+  minilm:
+    kind: local
+    model: sentence-transformers/all-MiniLM-L6-v2
+
+collections:
+  - name: docs
+    embedder: minilm
+
+access:
+  rules:
+    - collection: docs
+      path: "**"
+      read: [users]
+      write: [users]
