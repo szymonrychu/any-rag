@@ -71,8 +71,8 @@ jobs:
         run: scripts/docs-quickstart.sh "$RUNNER_TEMP/any-rag" docs/quickstart/local-cli.md docs/quickstart/mcp-stdio.md docs/quickstart/mcp-http.md docs/quickstart/remote-client.md
       - name: Run the per-mode run pages that need no external service verbatim
         run: scripts/docs-quickstart.sh "$RUNNER_TEMP/any-rag" docs/running/local-cli.md docs/running/mcp-stdio.md docs/running/mcp-http.md docs/running/remote-client.md docs/running/web-ui.md
-      - name: Run the sync and OIDC guides verbatim
-        run: scripts/docs-quickstart.sh "$RUNNER_TEMP/any-rag" docs/guides/sync.md docs/guides/oidc-and-access.md
+      - name: Run the sync, OIDC and admin backup guides verbatim
+        run: scripts/docs-quickstart.sh "$RUNNER_TEMP/any-rag" docs/guides/sync.md docs/guides/oidc-and-access.md docs/guides/admin-backup.md
 
   # Optional: runs the real MiniLM embedding test (skipped in the normal test job).
   # Triggered manually or on the "local-model" PR label; the model files are cached.
