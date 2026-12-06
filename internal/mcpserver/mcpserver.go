@@ -349,7 +349,7 @@ func (t tools) jobStatus(ctx context.Context, p rag.Principal, in idIn) (rag.Job
 func relation(s string) (rag.Relation, error) {
 	r := rag.Relation(s)
 	if r != "" && !r.Valid() {
-		return "", invalid{"relation must be relates_to, builds_on, derived_from, contradicts, supersedes or see_also"}
+		return "", invalid{"relation must be " + rag.RelationNames()}
 	}
 	return r, nil
 }

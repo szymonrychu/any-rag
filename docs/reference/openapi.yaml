@@ -35,7 +35,7 @@ paths:
     parameters: [{name: c, in: path, required: true, schema: {type: string}}]
     post:
       summary: Upload Markdown, a single body (path query parameter) or multipart/form-data with one file part per document
-      parameters: [{name: path, in: query, schema: {type: string}}]
+      parameters: [{name: path, in: query, schema: {type: string}}, {name: link, in: query, description: "<collection>/<path> of an existing document; repeatable, linked from every uploaded file", schema: {type: array, items: {type: string}}, style: form, explode: true}, {name: relation, in: query, description: "Relation of the link parameters; default relates_to", schema: {$ref: "#/components/schemas/Relation"}}]
       requestBody: {required: true, content: {text/markdown: {schema: {type: string}}, multipart/form-data: {schema: {type: object, properties: {file: {type: string, format: binary}, link: {type: array, items: {type: string}, description: "<collection>/<path> of an existing document; follows its file part, repeatable"}, relation: {type: array, items: {$ref: "#/components/schemas/Relation"}, description: "Relation of the link field before it"}}}}}}
       responses: {"202": {description: Accepted; job ids of the queued embedding, content: {application/json: {schema: {$ref: "#/components/schemas/IngestResult"}}}}, "400": {$ref: "#/components/responses/E400"}, "401": {$ref: "#/components/responses/E401"}, "403": {$ref: "#/components/responses/E403"}, "404": {$ref: "#/components/responses/E404"}, "413": {$ref: "#/components/responses/E413"}}
   /api/v1/collections/{c}/documents/{path}:

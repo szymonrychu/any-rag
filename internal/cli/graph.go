@@ -10,7 +10,7 @@ import (
 	"github.com/szymonrychu/any-rag/internal/rag"
 )
 
-const relationHelp = "relates_to (default), builds_on, derived_from, contradicts, supersedes or see_also"
+var relationHelp = rag.RelationNames() + " (default " + string(rag.RelationRelatesTo) + ")"
 
 // relationFlag reads --relation and rejects an unknown one as a usage error.
 func relationFlag(cmd *cobra.Command) (rag.Relation, error) {
