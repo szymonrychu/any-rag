@@ -211,6 +211,9 @@ type IngestRequest struct {
 type IngestFile struct {
 	Path    string `json:"path"`
 	Content []byte `json:"content"`
+	// Links are edges from this file to existing documents, created after the
+	// file is written with origin ingest. Only To and Relation are read.
+	Links []Link `json:"links,omitempty"`
 }
 
 // IngestResult lists the jobs an ingest created and the paths whose content
@@ -333,3 +336,35 @@ const TenantPattern = "[a-z0-9_-]{1,64}"
 
 // Valid reports whether t has the tenant id shape, TenantPattern.
 func (t TenantID) Valid() bool { return tenantRe.MatchString(string(t)) }
+
+// Link is a directed, typed edge between two documents. Callers set From, To
+// and Relation (empty means relates_to); Origin, CreatedBy and CreatedAt are
+// filled on read.
+type Link struct {
+	From      DocRef    `json:"from"`
+	To        DocRef    `json:"to"`
+	Relation  Relation  `json:"relation"`
+	Origin    string    `json:"origin,omitempty"`
+	CreatedBy string    `json:"created_by,omitempty"`
+	CreatedAt time.Time `json:"created_at,omitempty"`
+}
+
+// GraphRequest asks for the most linked documents. Limit defaults to 50 and
+// is clamped to 200.
+type GraphRequest struct {
+	Collections []string `json:"collections,omitempty"`
+	Limit       int      `json:"limit,omitempty"`
+}
+
+// GraphNode is a document of a graph with its number of readable links.
+type GraphNode struct {
+	Collection string `json:"collection"`
+	Path       string `json:"path"`
+	Degree     int    `json:"degree"`
+}
+
+// Graph is the most linked documents and the links among them.
+type Graph struct {
+	Nodes []GraphNode `json:"nodes"`
+	Edges []Link      `json:"edges"`
+}

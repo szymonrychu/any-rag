@@ -83,6 +83,17 @@ type Service interface {
 	// holding any collection or document unless replace, which wipes every
 	// tenant's data first. Admin only, like AdminExport.
 	AdminImport(ctx context.Context, p Principal, r io.Reader, replace bool) (BackupReport, error)
+	// Link adds a link from a document the principal may write to a readable
+	// one (idempotent). An empty Relation means relates_to, an unknown one is
+	// ErrInvalid.
+	Link(ctx context.Context, p Principal, l Link) error
+	// Unlink removes the links from -> to of the relation (empty: every
+	// relation) and returns how many it removed.
+	Unlink(ctx context.Context, p Principal, from, to DocRef, relation Relation) (int, error)
+	// Links returns the readable links touching the document, both directions.
+	Links(ctx context.Context, p Principal, ref DocRef) ([]Link, error)
+	// Graph returns the most linked readable documents and the links among them.
+	Graph(ctx context.Context, p Principal, req GraphRequest) (Graph, error)
 	// Ready reports whether the backing store is reachable (readiness probe).
 	Ready(ctx context.Context) error
 }

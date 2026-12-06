@@ -626,3 +626,71 @@ func TestSearchHitsReportSimilarityAndLexicalMatch(t *testing.T) {
 		}
 	}
 }
+
+func TestIngestWithLinkCreatesEdge(t *testing.T) {
+	ctx := context.Background()
+	var n atomic.Int64
+	e := open(t, stubConfig(databases(t)["sqlite"](t), "a"), &n)
+	p := e.LocalPrincipal()
+	a, b := rag.DocRef{Collection: "docs", Path: "a.md"}, rag.DocRef{Collection: "docs", Path: "b.md"}
+	if _, err := e.Ingest(ctx, p, rag.IngestRequest{Collection: "docs", Files: []rag.IngestFile{{Path: "b.md", Content: []byte("# B\n\nbeta\n")}}}); err != nil {
+		t.Fatal(err)
+	}
+	fa := rag.IngestFile{Path: "a.md", Content: []byte("# A\n\nalpha\n"), Links: []rag.Link{{To: b}}}
+	// Linking is repeated with unchanged content: the edge is idempotent.
+	for range 2 {
+		if _, err := e.Ingest(ctx, p, rag.IngestRequest{Collection: "docs", Files: []rag.IngestFile{fa}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := e.Links(ctx, p, b)
+	if err != nil || len(got) != 1 || got[0].From != a || got[0].To != b || got[0].Relation != rag.RelationRelatesTo || got[0].Origin != "ingest" {
+		t.Fatalf("Links(b) = %+v, %v; want one ingest relates_to a -> b", got, err)
+	}
+
+	bad := rag.IngestFile{Path: "c.md", Content: []byte("# C\n"), Links: []rag.Link{{To: rag.DocRef{Collection: "docs", Path: "missing.md"}}}}
+	if _, err := e.Ingest(ctx, p, rag.IngestRequest{Collection: "docs", Files: []rag.IngestFile{bad}}); !errors.Is(err, rag.ErrNotFound) {
+		t.Fatalf("missing target: err = %v, want ErrNotFound", err)
+	}
+	if _, err := e.GetDocument(ctx, p, rag.DocRef{Collection: "docs", Path: "c.md"}); !errors.Is(err, rag.ErrNotFound) {
+		t.Fatalf("c.md written despite the failed link: %v", err)
+	}
+}
+
+func TestIngestSelfLinkIsInvalid(t *testing.T) {
+	ctx := context.Background()
+	var n atomic.Int64
+	e := open(t, stubConfig(databases(t)["sqlite"](t), "a"), &n)
+	p := e.LocalPrincipal()
+	self := rag.DocRef{Collection: "docs", Path: "s.md"}
+	f := rag.IngestFile{Path: "s.md", Content: []byte("# S\n"), Links: []rag.Link{{To: self}}}
+	if _, err := e.Ingest(ctx, p, rag.IngestRequest{Collection: "docs", Files: []rag.IngestFile{f}}); !errors.Is(err, rag.ErrInvalid) {
+		t.Fatalf("self link: err = %v, want ErrInvalid", err)
+	}
+	if _, err := e.GetDocument(ctx, p, self); !errors.Is(err, rag.ErrNotFound) {
+		t.Fatalf("s.md written despite the self link: %v", err)
+	}
+}
+
+func TestGraphLimitIsClamped(t *testing.T) {
+	ctx := context.Background()
+	var n atomic.Int64
+	e := open(t, stubConfig(databases(t)["sqlite"](t), "a"), &n)
+	p := e.LocalPrincipal()
+	hub := rag.DocRef{Collection: "docs", Path: "hub.md"}
+	if _, err := e.Ingest(ctx, p, rag.IngestRequest{Collection: "docs", Files: []rag.IngestFile{{Path: "hub.md", Content: []byte("# Hub\n")}}}); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 60 {
+		f := rag.IngestFile{Path: fmt.Sprintf("n%02d.md", i), Content: []byte("# N\n"), Links: []rag.Link{{To: hub}}}
+		if _, err := e.Ingest(ctx, p, rag.IngestRequest{Collection: "docs", Files: []rag.IngestFile{f}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for limit, want := range map[int]int{0: 50, -3: 50, 5: 5, 1000: 61} {
+		g, err := e.Graph(ctx, p, rag.GraphRequest{Limit: limit})
+		if err != nil || len(g.Nodes) != want || g.Nodes[0].Path != "hub.md" || g.Nodes[0].Degree != 60 {
+			t.Fatalf("limit %d: %d nodes, %v; want %d with hub.md first at degree 60", limit, len(g.Nodes), err, want)
+		}
+	}
+}
