@@ -17,7 +17,7 @@ for p in linux_amd64 linux_arm64 darwin_amd64 darwin_arm64 windows_amd64 windows
   for want in "$bin" LICENSE README.md; do
     grep -qxF "$want" <<<"$list" || { echo "FAIL: $z lacks $want" >&2; fail=1; }
   done
-  grep '^THIRD_PARTY_NOTICES/.*LICENSE' <<<"$list" | grep -qv '^THIRD_PARTY_NOTICES/htmx/' || { echo "FAIL: $z lacks third-party notices" >&2; fail=1; }
+  grep '^THIRD_PARTY_NOTICES/.*LICENSE' <<<"$list" | grep -qvE '^THIRD_PARTY_NOTICES/(htmx|cytoscape)/' || { echo "FAIL: $z lacks third-party notices" >&2; fail=1; }
   grep -qF "  $z" checksums.txt || { echo "FAIL: $z missing from checksums.txt" >&2; fail=1; }
 done
 [ "$fail" -eq 0 ] || exit 1

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Generates THIRD_PARTY_NOTICES/ for the release zips: the license text of every
-# Go module linked into the binary (go-licenses) plus the vendored htmx.
+# Go module linked into the binary (go-licenses) plus the vendored htmx and cytoscape.
 # Usage: scripts/gen-notices.sh [OUTDIR]   (default THIRD_PARTY_NOTICES)
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -20,9 +20,12 @@ done
 test -n "$(find "$out" -type f -name 'LICENSE*' | head -n 1)" || { echo "no Go module licenses generated" >&2; exit 1; }
 mkdir -p "$out/htmx"
 cp internal/web/static/htmx.LICENSE "$out/htmx/LICENSE"
+mkdir -p "$out/cytoscape"
+cp internal/web/static/cytoscape.LICENSE "$out/cytoscape/LICENSE"
 cat >"$out/README.txt" <<'TXT'
 Third-party notices for any-rag.
 
 Each directory holds the license texts of a Go module linked into the binary.
 htmx/ is the vendored htmx script served by the web UI.
+cytoscape/ is the vendored cytoscape.js graph library served by the web UI.
 TXT

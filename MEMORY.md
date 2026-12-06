@@ -157,6 +157,11 @@ Non-obvious decisions, newest last. Each entry: date, decision, why.
 - MCP tool inputs cannot carry a real enum (the go-sdk jsonschema tag is a description), so the relation set is listed in the description and validated in the tool; an unknown relation is a tool error before the service is called.
 - CLI `ingest --link` applies to every ingested file; `--relation` is shared by link, unlink and ingest.
 
+## 2026-12-06 web graph (S-250 step 6)
+
+- Vendored cytoscape 3.35.0 (npm tarball, released 2026-11-10, past the two-week floor), recorded like htmx in `cytoscape.VERSION` with sha256; fetched with curl into a scratch dir and only checksummed, never run. The web search form with no method ticked re-checks all three (never a 400, never a silent all-methods search with empty boxes): `methodsOf` is shared by the search page and `/graph/data`, repeated `method` parameter as the form sends it.
+- The `via` line is derived on the web side from the hit (similarity > 0 is vector, lexical_matched is lexical); a hit with neither that links to another hit of the list is graph, with that link's relation and the other path as seed. Query subgraph edges use the same derivation, and stored links are drawn only when both endpoints are hits.
+
 ## 2026-12-06 sync links (S-250 step 5)
 
 - A links record follows every live document (and its embeddings) with the document's whole readable outgoing set, empty when none; this is how unlinks travel. Nothing in sync keys on (document, version): the feed is collapsed per document and apply compares content hashes, so a link-only change arrives as the unchanged document (counted Skipped) plus a links record.
