@@ -236,8 +236,12 @@ func (e *Engine) collection(ctx context.Context, p rag.Principal, name string) (
 func (e *Engine) embed(ctx context.Context, p rag.Principal, emb embed.Embedder, space rag.SpaceID, chunks []rag.Chunk) error {
 	var texts []string
 	var es []store.Embedding
+	limit := emb.MaxTokens()
+	if limit > 0 { // the embedder prepends doc_prefix to every window
+		limit = max(limit-markdown.EstimateTokens(emb.Space().DocPrefix), 1)
+	}
 	for _, c := range chunks {
-		for w, t := range (markdown.Chunk{HeadingPath: c.HeadingPath, Text: c.Text}).Windows(emb.MaxTokens(), emb.MaxTokens()/8) {
+		for w, t := range (markdown.Chunk{HeadingPath: c.HeadingPath, Text: c.Text}).Windows(limit, limit/8) {
 			texts = append(texts, t)
 			es = append(es, store.Embedding{ChunkHash: c.ChunkHash, Window: w})
 		}

@@ -25,6 +25,7 @@ import (
 
 const (
 	defaultBatchSize   = 64
+	defaultMaxTokens   = 8000 // per-text input limit when the config sets none; not part of the space key
 	defaultConcurrency = 4
 	maxAttempts        = 5
 	baseBackoff        = 500 * time.Millisecond
@@ -80,7 +81,7 @@ func NewOpenAI(c config.Embedder, opts ...OpenAIOption) (Embedder, error) {
 		extra:       c.ExtraBody,
 		batch:       orDefault(c.BatchSize, defaultBatchSize),
 		concurrency: orDefault(c.Concurrency, defaultConcurrency),
-		maxTokens:   c.MaxTokens,
+		maxTokens:   orDefault(c.MaxTokens, defaultMaxTokens),
 		client:      &http.Client{Timeout: 2 * time.Minute},
 		sleep:       sleepCtx,
 		space: Space{
