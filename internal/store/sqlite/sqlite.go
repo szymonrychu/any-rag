@@ -34,6 +34,7 @@ const busyTimeout = 30 * time.Second
 // Store is the SQLite-backed store.Store.
 type Store struct {
 	*store.Jobs
+	*store.GraphSQL
 	rw         *sql.DB // single write connection
 	ro         *sql.DB // read-only pool for pure reads
 	instance   rag.InstanceID
@@ -76,7 +77,7 @@ func Open(ctx context.Context, path string, opts ...Option) (*Store, error) {
 		_ = rw.Close()
 		return nil, fmt.Errorf("open sqlite %q read-only: %w", path, err)
 	}
-	s := &Store{Jobs: store.NewJobs(rw, jobsDialect), rw: rw, ro: ro, instance: rag.InstanceID(id)}
+	s := &Store{Jobs: store.NewJobs(rw, jobsDialect), GraphSQL: store.NewGraph(rw, ro, store.GraphDialect{Rewrite: jobsDialect.Rewrite, AddChange: addChange}), rw: rw, ro: ro, instance: rag.InstanceID(id)}
 	for _, o := range opts {
 		o(s)
 	}

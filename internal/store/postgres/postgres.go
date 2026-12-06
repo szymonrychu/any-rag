@@ -23,6 +23,7 @@ import (
 // Store is the Postgres-backed store.Store.
 type Store struct {
 	*store.Jobs
+	*store.GraphSQL
 	db       *sql.DB
 	instance rag.InstanceID
 }
@@ -40,7 +41,7 @@ func Open(ctx context.Context, url string) (*Store, error) {
 		_ = db.Close()
 		return nil, err
 	}
-	return &Store{Jobs: store.NewJobs(db, jobsDialect), db: db, instance: rag.InstanceID(id)}, nil
+	return &Store{Jobs: store.NewJobs(db, jobsDialect), GraphSQL: store.NewGraph(db, db, store.GraphDialect{Rewrite: jobsDialect.Rewrite, AddChange: addChange}), db: db, instance: rag.InstanceID(id)}, nil
 }
 
 // Close closes the connection pool.

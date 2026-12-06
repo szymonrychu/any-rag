@@ -149,7 +149,7 @@ func (w *Writer) Row(table string, row Row) error {
 }
 
 // keyColumns are the columns that identify a row across the backup tables.
-var keyColumns = []string{"id", "seq", "singleton", "tenant_id", "collection_id", "document_id", "ordinal", "group_name", "mode", "space_id", "chunk_hash", "window", "remote_url", "collection"}
+var keyColumns = []string{"id", "seq", "singleton", "tenant_id", "collection_id", "document_id", "ordinal", "group_name", "mode", "from_doc", "to_doc", "relation", "space_id", "chunk_hash", "window", "remote_url", "collection"}
 
 // rowKey names a row by its identifying columns, for error messages.
 func rowKey(row Row) string {

@@ -138,3 +138,9 @@ Non-obvious decisions, newest last. Each entry: date, decision, why.
 - 2026-12-06: multiple queries are fused in one RRF (query plus queries); MCP hits keep the chunk id for get_chunk, text is capped at 4000 bytes with a truncated flag.
 - 2026-12-06: per-document hit cap default is 10, not 3 (S-254): on the docs fixture (58 answerable queries) vs the a3df1e6 baseline in hybrid mode, cap 3 gave multi-section R@10 0.6, hybrid R@10 +0.009 [-0.095,+0.112], R@20 -0.060; cap 10 (identical to no cap) gave multi R@10 0.9, hybrid R@5 +0.034, R@10 +0.043 [-0.060,+0.147], R@20 -0.026, MRR@10 +0.055. Cap 3 hid correct later sections of the same document. A lexical weight of 0.5 in RRF did not help.
 - 2026-12-06: S-254 outcome: vs the a3df1e6 baseline, lexical gains are significant (R@10 +0.569), hybrid is not significant on 58 queries (R@10 +0.043, MRR@10 +0.054), vector R@5 +0.052 significant; cap 10 and no lexical weight kept, reranker (MiniLM cross-encoder, hybrid R@5 -0.121, 2.7 s/query) not merged (#53). Numbers in docs/eval/README.md.
+
+## 2026-12-06 edges store (S-250 step 1)
+
+- One shared `store.GraphSQL` over database/sql (statements with `?` and `{groups}` rewritten per dialect, like `store.Jobs`) replaces per-dialect graph files; sqlite.go and postgres.go only construct it with their `addChange`.
+- `GraphMap` computes degree in Go over the readable live edges the SQL returns (ACL joins stay in SQL), instead of a GROUP BY: simpler and identical on both dialects, fine at mind-map scale. Only documents with at least one edge appear, a limit below 1 means no cap.
+- `Link` and `Unlink` require `to` to be live and readable (also for unlink, so an edge to a tombstone cannot be probed or removed until it is revived).
