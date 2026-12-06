@@ -171,15 +171,15 @@ jobs:
           DOCKERHUB_NAMESPACE: example
           TAG_LATEST: "true"
           TAG_MINOR: "true"
-      - name: Every artifact is there
+      - name: Zips, checksums and notices
         run: |
           cd dist
           for p in linux_amd64 linux_arm64 darwin_amd64 darwin_arm64 windows_amd64 windows_arm64; do
             z=$(ls any-rag_*_"$p".zip)
-            grep -qF "  $z" checksums.txt || { echo "$z missing from checksums.txt" >&2; exit 1; }
             test -s "$z.sbom.json" || { echo "$z.sbom.json missing or empty" >&2; exit 1; }
           done
-          sha256sum --check --ignore-missing checksums.txt
+          cd ..
+          mise run check:zips
       - name: Both platforms of both registries were built
         run: |
           for repo in ghcr.io/szymonrychu/any-rag docker.io/example/any-rag; do
