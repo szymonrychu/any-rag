@@ -90,7 +90,8 @@ var jobsDialect = store.JobsDialect{
 	Rewrite: strings.NewReplacer(
 		"{now}", `strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`,
 		"{later}", `strftime('%Y-%m-%dT%H:%M:%fZ', 'now', ?)`,
-		"{json}", "?").Replace,
+		"{json}", "?",
+		"{groups}", "SELECT value FROM json_each(?)").Replace,
 	Duration: func(d time.Duration) any { return fmt.Sprintf("%+.3f seconds", d.Seconds()) },
 }
 

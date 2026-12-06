@@ -20,7 +20,8 @@ const jobsChannel = "any_rag_jobs"
 // never block on or double-claim a row.
 var jobsDialect = store.JobsDialect{
 	Rewrite: func(q string) string {
-		q = strings.NewReplacer("{now}", "now()", "{later}", "now() + make_interval(secs => ?)", "{json}", "?::jsonb").Replace(q)
+		q = strings.NewReplacer("{now}", "now()", "{later}", "now() + make_interval(secs => ?)", "{json}", "?::jsonb",
+			"{groups}", "SELECT jsonb_array_elements_text(?::jsonb)").Replace(q)
 		var b strings.Builder
 		n := 0
 		for _, r := range q {
