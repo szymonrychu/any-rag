@@ -611,4 +611,6 @@ func Run(t *testing.T, open Opener) {
 			t.Error("still stale after restamp")
 		}
 	})
+
+	runGraph(t, open)
 }

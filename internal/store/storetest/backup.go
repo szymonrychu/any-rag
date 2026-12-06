@@ -94,6 +94,10 @@ func populate(t *testing.T, f fixture) {
 	must(err)
 	put(f.a, "docs", "dead.md", "d1", chunk("d1", 0, "deleted"))
 	must(f.s.DeleteDocument(ctx, f.a, rag.DocRef{Collection: "docs", Path: "dead.md"}))
+	put(f.a, "docs", "b.md", "b1", chunk("b1", 0, "delta linked"))
+	_, err = f.s.Link(ctx, f.a, store.Edge{From: rag.DocRef{Collection: "docs", Path: "a.md"}, To: rag.DocRef{Collection: "docs", Path: "b.md"},
+		Relation: rag.RelationBuildsOn, Origin: store.OriginIngest})
+	must(err)
 	put(f.b, "notes", "n.md", "n1", chunk("n1", 0, "charlie note"))
 	must(f.s.PutEmbeddings(ctx, f.a, f.space, []store.Embedding{{ChunkHash: "ha2", Vector: []float32{1, 0, 0}}}))
 	must(f.s.PutEmbeddings(ctx, f.b, f.space, []store.Embedding{{ChunkHash: "hn1", Vector: []float32{0, 0.5, -0.25}}}))

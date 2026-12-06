@@ -96,6 +96,28 @@ type DocRef struct {
 	Path       string `json:"path"`
 }
 
+// Relation names how one document links to another (an edge of the mind map).
+type Relation string
+
+// The fixed set of relations; RelationRelatesTo is the default.
+const (
+	RelationRelatesTo   Relation = "relates_to"
+	RelationBuildsOn    Relation = "builds_on"
+	RelationDerivedFrom Relation = "derived_from"
+	RelationContradicts Relation = "contradicts"
+	RelationSupersedes  Relation = "supersedes"
+	RelationSeeAlso     Relation = "see_also"
+)
+
+// Valid reports whether r is one of the fixed relations.
+func (r Relation) Valid() bool {
+	switch r {
+	case RelationRelatesTo, RelationBuildsOn, RelationDerivedFrom, RelationContradicts, RelationSupersedes, RelationSeeAlso:
+		return true
+	}
+	return false
+}
+
 // DocStatus is the ingestion state of a document.
 type DocStatus string
 
