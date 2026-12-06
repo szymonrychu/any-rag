@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Fixed
+
+- Search hits now carry a snippet (an excerpt around the best query match) in the CLI, API, MCP and remote client.
+- `search` with a blank or whitespace-only query is a usage error (exit 2) in the CLI, a 400 in the API and a tool error in MCP.
+- `get` prints `status: deleted` and `deleted_at` for a deleted document, and the web document page marks it deleted.
+- `push` and `pull` of a collection that does not exist fail without a "pushed" or "pulled" success line; the report prints on error only when it holds applied or conflicting work.
+- Docs: `ingest` does not remove documents whose files are gone; use `delete`.
+
 ## v0.1.0 - 2026-12-06
 
 First release: one `CGO_ENABLED=0` binary, `any-rag`, for retrieval over Markdown, as a local CLI, an MCP server (stdio and streamable HTTP), an HTTP service with a web UI, and a remote client of that service. Zips for linux, darwin and windows on amd64 and arm64, a multi-arch image and a helm chart.

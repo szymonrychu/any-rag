@@ -23,7 +23,10 @@ func newIngestCmd() *cobra.Command {
 files and documents are named by their path below it; a file is named by its
 base name; a glob is expanded here (so quoting it works on every OS) and
 documents are named by their path below the glob's fixed directory prefix.
-"-" reads stdin as the document named by --path.`,
+"-" reads stdin as the document named by --path.
+
+Ingest only adds and updates documents. Removing a file and re-running ingest
+leaves its document in the database; remove it with "any-rag delete".`,
 		Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			col, _ := cmd.Flags().GetString("collection")

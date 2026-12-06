@@ -43,6 +43,11 @@ func (e *Engine) Pull(ctx context.Context, p rag.Principal, remote rag.Service, 
 }
 
 func (e *Engine) syncPeer(ctx context.Context, p rag.Principal, remote rag.Service, req SyncRequest, push bool) (total rag.ApplyReport, err error) {
+	if _, ok, err := e.collection(ctx, p, req.Collection); err != nil {
+		return total, err
+	} else if !ok {
+		return total, fmt.Errorf("collection %q: %w", req.Collection, rag.ErrNotFound)
+	}
 	// The remote derives the tenant from the credentials, so two tenants of
 	// one remote are two peers with their own cursors.
 	who, err := remote.Whoami(ctx, rag.Principal{})
