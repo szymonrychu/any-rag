@@ -22,7 +22,7 @@ const (
 // Edge is a directed, typed link between two documents of one tenant. The
 // store fills the ids, CreatedBy (the principal's subject) and CreatedAt on
 // Link; reads return all fields. Deleted marks an unlinked edge (only
-// SyncEdges returns those).
+// SyncEdges returns those); UpdatedAt is its last link, revive or unlink.
 type Edge struct {
 	From, To     rag.DocRef
 	FromID, ToID rag.DocumentID
@@ -30,6 +30,7 @@ type Edge struct {
 	Origin       string
 	CreatedBy    string
 	CreatedAt    time.Time
+	UpdatedAt    time.Time
 	Deleted      bool
 }
 
@@ -102,10 +103,10 @@ var graphDoc = `SELECT d.id, d.collection_id, d.version, d.content_hash, ` + acl
 
 const (
 	// edgeUpsert inserts the edge or revives its tombstone; a live edge is left alone.
-	edgeUpsert = `INSERT INTO edges (tenant_id, from_doc, to_doc, relation, origin, created_by) VALUES (?, ?, ?, ?, ?, ?)
+	edgeUpsert = `INSERT INTO edges (tenant_id, from_doc, to_doc, relation, origin, created_by, updated_at) VALUES (?, ?, ?, ?, ?, ?, {now})
 		ON CONFLICT (tenant_id, from_doc, to_doc, relation) DO UPDATE SET deleted_at = NULL, origin = excluded.origin,
-		created_by = excluded.created_by, created_at = excluded.created_at WHERE edges.deleted_at IS NOT NULL`
-	edgeSelect = `SELECT e.from_doc, e.to_doc, fc.name, f.path, tc.name, t.path, e.relation, e.origin, e.created_by, e.created_at, e.deleted_at IS NOT NULL
+		created_by = excluded.created_by, created_at = excluded.created_at, updated_at = excluded.updated_at WHERE edges.deleted_at IS NOT NULL`
+	edgeSelect = `SELECT e.from_doc, e.to_doc, fc.name, f.path, tc.name, t.path, e.relation, e.origin, e.created_by, e.created_at, e.updated_at, e.deleted_at IS NOT NULL
 		FROM edges e
 		JOIN documents f ON f.tenant_id = e.tenant_id AND f.id = e.from_doc
 		JOIN collections fc ON fc.tenant_id = f.tenant_id AND fc.id = f.collection_id
@@ -221,7 +222,7 @@ func (g *GraphSQL) Unlink(ctx context.Context, p rag.Principal, from, to rag.Doc
 		if err != nil {
 			return err
 		}
-		q, args := `UPDATE edges SET deleted_at = {now} WHERE tenant_id = ? AND from_doc = ? AND to_doc = ? AND deleted_at IS NULL`, []any{p.TenantID, f.id, t.id}
+		q, args := `UPDATE edges SET deleted_at = {now}, updated_at = {now} WHERE tenant_id = ? AND from_doc = ? AND to_doc = ? AND deleted_at IS NULL`, []any{p.TenantID, f.id, t.id}
 		if relation != "" {
 			q, args = q+` AND relation = ?`, append(args, relation)
 		}
@@ -257,7 +258,7 @@ func (g *GraphSQL) query(ctx context.Context, p rag.Principal, extra string, ext
 	for rows.Next() {
 		var e Edge
 		if err := rows.Scan(&e.FromID, &e.ToID, &e.From.Collection, &e.From.Path, &e.To.Collection, &e.To.Path,
-			&e.Relation, &e.Origin, &e.CreatedBy, timeScan{&e.CreatedAt}, &e.Deleted); err != nil {
+			&e.Relation, &e.Origin, &e.CreatedBy, timeScan{&e.CreatedAt}, timeScan{&e.UpdatedAt}, &e.Deleted); err != nil {
 			return nil, err
 		}
 		out = append(out, e)

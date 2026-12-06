@@ -211,7 +211,7 @@ func (e *Engine) writeLinks(ctx context.Context, p rag.Principal, w io.Writer, r
 	}
 	rec := sync.Record{Type: sync.TypeLinks, Path: ref.Path}
 	for _, ed := range edges {
-		rec.Links = append(rec.Links, sync.LinkRef{From: ed.From, To: ed.To, Relation: string(ed.Relation), Origin: ed.Origin, Deleted: ed.Deleted})
+		rec.Links = append(rec.Links, sync.LinkRef{From: ed.From, To: ed.To, Relation: string(ed.Relation), Origin: ed.Origin, Deleted: ed.Deleted, UpdatedAt: ed.UpdatedAt})
 	}
 	return sync.Encode(w, rec)
 }
@@ -277,6 +277,7 @@ func (e *Engine) apply(ctx context.Context, p rag.Principal, recs io.ReadCloser,
 	var batch []store.Embedding
 	links := map[string][]sync.LinkRef{} // the last links record per path
 	linkable := map[string]bool{}        // paths whose document record was applied or unchanged
+	refused := map[string]bool{}         // paths whose document record was a conflict or forbidden
 	var accept map[string]bool           // chunk hashes the preceding document may carry vectors for
 	flush := func() error {
 		defer func() { batch = nil }()
@@ -318,9 +319,8 @@ func (e *Engine) apply(ctx context.Context, p rag.Principal, recs io.ReadCloser,
 			_, hash := normalized([]byte(r.Content))
 			before := rep.Applied + rep.Skipped
 			ok, err := e.applyRecord(ctx, p, &rep, ref, r, hash, opt, func() (bool, error) { return e.ingestFile(ctx, p, ref, []byte(r.Content), source) })
-			if rep.Applied+rep.Skipped > before {
-				linkable[r.Path] = true
-			}
+			linkable[r.Path] = rep.Applied+rep.Skipped > before
+			refused[r.Path] = !linkable[r.Path]
 			switch {
 			case err != nil:
 				return rep, err
@@ -355,7 +355,7 @@ func (e *Engine) apply(ctx context.Context, p rag.Principal, recs io.ReadCloser,
 	if err := flush(); err != nil {
 		return rep, err
 	}
-	if err := e.applyLinks(ctx, p, &rep, name, linkable, links, !opt.DryRun); err != nil {
+	if err := e.applyLinks(ctx, p, &rep, name, linkable, refused, links, !opt.DryRun); err != nil {
 		return rep, err
 	}
 	if len(changed) == 0 || opt.DryRun {
@@ -443,32 +443,43 @@ type edgeKey struct {
 }
 
 // applyLinks applies the edges carried by the links records of the linkable
-// documents (the last entry per edge wins), as the applying principal: a live
-// edge is linked keeping its origin, an unlinked one is unlinked. An edge is
-// left alone, uncounted, unless both endpoints are live and readable here and
-// p may write the source: the record of its other endpoint, in a later page or
+// documents (the newest entry per edge wins), as the applying principal: a
+// live edge is linked keeping its origin, an unlinked one is unlinked, only
+// when the entry is newer than the edge here (last writer wins; ties and an
+// older entry keep the local state). An edge is left alone, uncounted, when an
+// endpoint's document record in this stream was refused (conflict or
+// forbidden), and unless both endpoints are live and readable here and p may
+// write the source: the record of its other endpoint, in a later page or
 // collection, carries the same edge. Applied counts the edges changed, Skipped
-// the invalid entries. Without write it only counts, treating the linkable
-// documents as present.
+// the invalid entries, including one not touching its record's own document.
+// Without write it only counts, treating the linkable documents as present.
 func (e *Engine) applyLinks(ctx context.Context, p rag.Principal, rep *rag.ApplyReport, collection string,
-	linkable map[string]bool, recs map[string][]sync.LinkRef, write bool) error {
+	linkable, refused map[string]bool, recs map[string][]sync.LinkRef, write bool) error {
+	isRefused := func(ref rag.DocRef) bool { return ref.Collection == collection && refused[ref.Path] }
 	want := map[edgeKey]sync.LinkRef{}
 	var order []edgeKey
 	for _, path := range slices.Sorted(maps.Keys(recs)) {
 		if !linkable[path] {
 			continue
 		}
+		own := rag.DocRef{Collection: collection, Path: path}
 		for _, l := range recs[path] {
 			k := edgeKey{l.From, l.To, rag.Relation(l.Relation)}
 			if !k.rel.Valid() || k.from.Collection == "" || k.from.Path == "" || k.to.Collection == "" || k.to.Path == "" ||
-				k.from == k.to || l.Origin != store.OriginManual && l.Origin != store.OriginIngest {
+				k.from == k.to || k.from != own && k.to != own || l.Origin != store.OriginManual && l.Origin != store.OriginIngest {
 				rep.Skipped++
 				continue
 			}
-			if _, dup := want[k]; !dup {
+			if isRefused(k.from) || isRefused(k.to) {
+				continue
+			}
+			prev, dup := want[k]
+			if !dup {
 				order = append(order, k)
 			}
-			want[k] = l
+			if !dup || l.UpdatedAt.After(prev.UpdatedAt) {
+				want[k] = l
+			}
 		}
 	}
 	// present: the document is live and readable here (on a dry run, also
@@ -483,8 +494,8 @@ func (e *Engine) applyLinks(ctx context.Context, p rag.Principal, rep *rag.Apply
 		}
 		return rag.Document{}, !write && ref.Collection == collection && linkable[ref.Path], nil
 	}
-	live := map[edgeKey]bool{}      // the live edges of each source read so far
-	loaded := map[rag.DocRef]bool{} // sources whose edges are in live
+	local := map[edgeKey]store.Edge{} // the edges here, unlinked ones included, of each source read so far
+	loaded := map[rag.DocRef]bool{}   // sources whose edges are in local
 	for _, k := range order {
 		from, ok, err := present(k.from)
 		if err != nil {
@@ -504,17 +515,18 @@ func (e *Engine) applyLinks(ctx context.Context, p rag.Principal, rep *rag.Apply
 			continue
 		}
 		if !loaded[k.from] && from.ID != "" {
-			edges, err := e.st.Edges(ctx, p, []rag.DocumentID{from.ID})
+			edges, err := e.st.SyncEdges(ctx, p, from.ID)
 			if err != nil {
 				return err
 			}
 			for _, ed := range edges {
-				live[edgeKey{ed.From, ed.To, ed.Relation}] = true
+				local[edgeKey{ed.From, ed.To, ed.Relation}] = ed
 			}
 		}
 		loaded[k.from] = true
 		l := want[k]
-		if live[k] == !l.Deleted {
+		cur, have := local[k]
+		if have && !l.UpdatedAt.After(cur.UpdatedAt) || (have && !cur.Deleted) == !l.Deleted {
 			continue
 		}
 		if write {
@@ -530,7 +542,6 @@ func (e *Engine) applyLinks(ctx context.Context, p rag.Principal, rep *rag.Apply
 				return err
 			}
 		}
-		live[k] = !l.Deleted
 		rep.Applied++
 	}
 	return nil

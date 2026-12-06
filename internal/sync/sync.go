@@ -43,6 +43,9 @@ type LinkRef struct {
 	Relation string     `json:"relation"`
 	Origin   string     `json:"origin,omitempty"`
 	Deleted  bool       `json:"deleted,omitempty"`
+	// UpdatedAt is the edge's last state change; apply takes an entry only
+	// when it is newer than the local edge (last writer wins).
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 // Record is one NDJSON line. The type selects which fields are set.

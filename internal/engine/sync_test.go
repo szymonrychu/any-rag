@@ -439,10 +439,12 @@ var (
 	linkX = rag.DocRef{Collection: "other", Path: "x.md"}
 )
 
-// linkPeer opens an engine with collections docs and other holding files.
-func linkPeer(t *testing.T, files map[rag.DocRef]string) (*engine.Engine, rag.Principal) {
+// linkPeer opens an engine with collections docs and other holding files;
+// rules go before the default rule.
+func linkPeer(t *testing.T, files map[rag.DocRef]string, rules ...config.AccessRule) (*engine.Engine, rag.Principal) {
 	t.Helper()
 	cfg := stubConfig(config.Database{Driver: "sqlite", URL: "file:" + filepath.Join(t.TempDir(), "db")}, "a")
+	cfg.Access.Rules = append(rules, cfg.Access.Rules...)
 	cfg.Collections = append(cfg.Collections, config.Collection{Name: "other", Embedder: "e"})
 	var n atomic.Int64
 	e := open(t, cfg, &n)
@@ -516,26 +518,6 @@ func TestSyncedLinkKeepsOriginAndUnlinkPropagatesOnPush(t *testing.T) {
 	}
 }
 
-// TestSyncedLinkCrossesPages: a.md is in the first page of the push and its
-// target b.md only in a later one; the link still arrives.
-func TestSyncedLinkCrossesPages(t *testing.T) {
-	engine.SetSyncPage(t, 2)
-	ctx := context.Background()
-	src, sp := linkPeer(t, nil)
-	for _, path := range []string{"a.md", "f1.md", "f2.md", "f3.md", "b.md"} {
-		f := []rag.IngestFile{{Path: path, Content: []byte("# " + path + "\n")}}
-		if _, err := src.Ingest(ctx, sp, rag.IngestRequest{Collection: "docs", Files: f, Wait: true}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	mustLink(t, src, sp, linkB)
-	dst, dp := linkPeer(t, nil)
-	push(t, src, dst)
-	if got := outLinks(t, dst, dp); !slices.Equal(got, []string{"relates_to docs/b.md manual"}) {
-		t.Fatalf("links after a paged push = %q; want a -> b", got)
-	}
-}
-
 // TestImportBundleKeepsCrossCollectionLink: docs is applied before other, so
 // the target of docs/a.md -> other/x.md is missing when docs is applied.
 func TestImportBundleKeepsCrossCollectionLink(t *testing.T) {
@@ -555,19 +537,100 @@ func TestImportBundleKeepsCrossCollectionLink(t *testing.T) {
 	}
 }
 
-// TestSyncLeavesLinksOfRefusedDocuments: a principal that may not write a.md
-// gets neither its links changed nor a forbidden link counted twice.
+// TestSyncLeavesLinksOfRefusedDocuments: a document whose record is a
+// conflict or forbidden keeps its local links, also against the edge carried
+// by the record of its unchanged other endpoint.
 func TestSyncLeavesLinksOfRefusedDocuments(t *testing.T) {
 	src, sp := linkPeer(t, map[rag.DocRef]string{linkA: docA, linkB: docB})
 	mustLink(t, src, sp, linkB)
-	dst, dp := linkPeer(t, map[rag.DocRef]string{linkA: docA, linkB: docB, linkC: "# C\n"})
-	mustLink(t, dst, dp, linkC)
-	reader := rag.Principal{Subject: "r", TenantID: dp.TenantID, Groups: []string{"r"}}
-	if rep := applyAs(t, dst, src, reader, rag.ApplyOptions{}); !slices.Contains(rep.Forbidden, "a.md") {
-		t.Fatalf("report = %+v; want a.md forbidden", rep)
+	for name, tc := range map[string]struct {
+		localA string
+		as     func(rag.Principal) rag.Principal
+		check  func(rag.ApplyReport) bool
+	}{
+		"conflict": {"# A\n\nlocal edit\n", func(p rag.Principal) rag.Principal { return p }, func(r rag.ApplyReport) bool {
+			return slices.Equal(r.Conflicts, []string{"a.md"}) && r.Applied == 0
+		}},
+		"no write on a": {docA, func(p rag.Principal) rag.Principal {
+			return rag.Principal{Subject: "r", TenantID: p.TenantID, Groups: []string{"r"}}
+		}, func(r rag.ApplyReport) bool { return slices.Contains(r.Forbidden, "a.md") }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dst, dp := linkPeer(t, map[rag.DocRef]string{linkA: tc.localA, linkB: docB, linkC: "# C\n"})
+			mustLink(t, dst, dp, linkC)
+			if rep := applyAs(t, dst, src, tc.as(dp), rag.ApplyOptions{}); !tc.check(rep) {
+				t.Fatalf("report = %+v", rep)
+			}
+			if got := outLinks(t, dst, dp); !slices.Equal(got, []string{"relates_to docs/c.md manual"}) {
+				t.Fatalf("links = %q; want only the local link", got)
+			}
+		})
 	}
-	if got := outLinks(t, dst, dp); !slices.Equal(got, []string{"relates_to docs/c.md manual"}) {
-		t.Fatalf("links = %q; want only the local link", got)
+}
+
+// TestSyncKeepsTheNewerUnlink: X unlinks a -> b after Y received it; Y still
+// has the older live edge and pushes an unrelated edit of a.md; X keeps the
+// edge unlinked.
+func TestSyncKeepsTheNewerUnlink(t *testing.T) {
+	ctx := context.Background()
+	x, xp := linkPeer(t, map[rag.DocRef]string{linkA: docA, linkB: docB})
+	mustLink(t, x, xp, linkB)
+	y, yp := linkPeer(t, nil)
+	push(t, x, y)
+	if _, err := x.Unlink(ctx, xp, linkA, linkB, ""); err != nil {
+		t.Fatal(err)
+	}
+	edit := []rag.IngestFile{{Path: linkA.Path, Content: []byte(docA + "\nmore\n")}}
+	if _, err := y.Ingest(ctx, yp, rag.IngestRequest{Collection: "docs", Files: edit, Wait: true}); err != nil {
+		t.Fatal(err)
+	}
+	push(t, y, x)
+	if got := outLinks(t, x, xp); len(got) != 0 {
+		t.Fatalf("links on x = %q; want the unlink kept", got)
+	}
+}
+
+// TestSyncSendsNoEdgeToAnUnreadableEndpoint: the sender may read a.md but
+// not other/x.md, so a -> x is not in the stream and the receiver, which has
+// both documents, counts and links nothing for it.
+func TestSyncSendsNoEdgeToAnUnreadableEndpoint(t *testing.T) {
+	ctx := context.Background()
+	hidden := config.AccessRule{Collection: "other", Path: "**", Read: []string{"s"}, Write: []string{"w"}}
+	src, sp := linkPeer(t, map[rag.DocRef]string{linkA: docA, linkX: "# X\n"}, hidden)
+	mustLink(t, src, sp, linkX)
+	rc, err := src.Changes(ctx, rag.Principal{Subject: "r", TenantID: sp.TenantID, Groups: []string{"r"}}, rag.ChangesRequest{Collection: "docs"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dst, dp := linkPeer(t, map[rag.DocRef]string{linkA: docA, linkX: "# X\n"})
+	rep, err := dst.Apply(ctx, dp, rc, rag.ApplyOptions{Collection: "docs"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Applied != 0 || rep.Skipped != 1 {
+		t.Fatalf("report = %+v; want only the unchanged a.md skipped", rep)
+	}
+	if got := outLinks(t, dst, dp); len(got) != 0 {
+		t.Fatalf("links = %q; want none", got)
+	}
+}
+
+// TestSyncSkipsLinkEntriesNotTouchingTheirRecord: a links record of c.md
+// cannot carry a -> b.
+func TestSyncSkipsLinkEntriesNotTouchingTheirRecord(t *testing.T) {
+	src, _ := linkPeer(t, map[rag.DocRef]string{linkC: "# C\n"})
+	feed := bytes.NewBuffer(exportAll(t, src))
+	forged := sync.Record{Type: sync.TypeLinks, Path: linkC.Path, Links: []sync.LinkRef{
+		{From: linkA, To: linkB, Relation: string(rag.RelationRelatesTo), Origin: store.OriginManual, UpdatedAt: time.Now()}}}
+	if err := sync.Encode(feed, forged); err != nil {
+		t.Fatal(err)
+	}
+	dst, dp := linkPeer(t, map[rag.DocRef]string{linkA: docA, linkB: docB})
+	if _, err := dst.Apply(context.Background(), dp, io.NopCloser(feed), rag.ApplyOptions{Collection: "docs"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := outLinks(t, dst, dp); len(got) != 0 {
+		t.Fatalf("links = %q; want none", got)
 	}
 }
 

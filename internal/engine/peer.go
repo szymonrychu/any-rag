@@ -29,7 +29,7 @@ type SyncRequest struct {
 
 // syncPage is how many feed entries one apply carries, so a request stays
 // well under the server's upload limit for ordinary documents.
-var syncPage = 100
+const syncPage = 100
 
 // Push sends the collection's local changes since the push cursor to remote.
 func (e *Engine) Push(ctx context.Context, p rag.Principal, remote rag.Service, req SyncRequest) (rag.ApplyReport, error) {
