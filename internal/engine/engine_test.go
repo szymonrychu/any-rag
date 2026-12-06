@@ -3,9 +3,12 @@ package engine_test
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"hash/fnv"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -580,5 +583,55 @@ func TestSearchHitsReportSimilarityAndLexicalMatch(t *testing.T) {
 		if len(hits) != 1 || (hits[0].Similarity != 0) != want[0] || hits[0].LexicalMatched != want[1] {
 			t.Fatalf("%s: hits = %+v, want similarity set %v and lexical_matched %v", mode, hits, want[0], want[1])
 		}
+	}
+}
+
+// A reranker reorders the fused candidates; when it fails the fused order stays.
+func TestSearchRerank(t *testing.T) {
+	files := []rag.IngestFile{
+		{Path: "a.md", Content: []byte("# A\n\nquartz alpha alpha alpha\n")},
+		{Path: "b.md", Content: []byte("# B\n\nquartz beta\n")},
+	}
+	var fail atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if fail.Load() {
+			http.Error(w, "boom", http.StatusInternalServerError)
+			return
+		}
+		var body struct {
+			Texts []string `json:"texts"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		var out []map[string]any
+		for i, tx := range body.Texts {
+			s := 0.0
+			if strings.Contains(tx, "beta") {
+				s = 1
+			}
+			out = append(out, map[string]any{"index": i, "score": s})
+		}
+		_ = json.NewEncoder(w).Encode(out)
+	}))
+	defer srv.Close()
+	cfg := stubConfig(databases(t)["sqlite"](t), "a")
+	cfg.Rerank = config.Rerank{URL: srv.URL, Kind: config.RerankKindTEI, TopN: 50}
+	e := open(t, cfg, new(atomic.Int64))
+	ctx, p := context.Background(), e.LocalPrincipal()
+	if _, err := e.Ingest(ctx, p, rag.IngestRequest{Collection: "docs", Files: files, Wait: true}); err != nil {
+		t.Fatal(err)
+	}
+	first := func() string {
+		hits, err := e.Search(ctx, p, rag.SearchRequest{Query: "quartz alpha", Limit: 1})
+		if err != nil || len(hits) != 1 {
+			t.Fatalf("hits = %v, %v", hits, err)
+		}
+		return hits[0].Path
+	}
+	if got := first(); got != "b.md" {
+		t.Fatalf("reranked top = %s, want b.md", got)
+	}
+	fail.Store(true)
+	if got := first(); got != "a.md" {
+		t.Fatalf("fail-open top = %s, want the fused a.md", got)
 	}
 }

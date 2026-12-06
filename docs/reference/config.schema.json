@@ -174,6 +174,10 @@
           "$ref": "#/$defs/Models",
           "description": "Local models."
         },
+        "rerank": {
+          "$ref": "#/$defs/Rerank",
+          "description": "Optional HTTP reranker of search candidates."
+        },
         "log": {
           "$ref": "#/$defs/Log",
           "description": "Logging."
@@ -417,6 +421,35 @@
       "additionalProperties": false,
       "type": "object",
       "description": "Remote points the CLI at a remote instance when URL is set."
+    },
+    "Rerank": {
+      "properties": {
+        "url": {
+          "type": "string",
+          "description": "Full URL of the rerank endpoint; empty turns reranking off."
+        },
+        "model": {
+          "type": "string",
+          "description": "Model name sent to jina and cohere endpoints."
+        },
+        "api_key_env": {
+          "type": "string",
+          "description": "Name of the environment variable holding the bearer token; empty sends none."
+        },
+        "top_n": {
+          "type": "integer",
+          "description": "Candidates sent to the reranker after fusion, dedup and the per-document cap.",
+          "default": 50
+        },
+        "kind": {
+          "type": "string",
+          "description": "Wire format: tei, jina or cohere.",
+          "default": "tei"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "description": "Rerank configures the optional reranker; it is off when url is empty."
     },
     "Server": {
       "properties": {

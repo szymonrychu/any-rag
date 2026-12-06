@@ -69,6 +69,10 @@ func (c Config) Validate() error {
 			bad("embedders.%s.dimensions: must be > 0 for kind openai", name)
 		}
 	}
+	oneOf("rerank.kind", c.Rerank.Kind, RerankKindTEI, RerankKindJina, RerankKindCohere)
+	if c.Rerank.TopN < 1 {
+		bad("rerank.top_n: must be at least 1")
+	}
 	seen := map[string]bool{}
 	for i, col := range c.Collections {
 		if col.Name == "" || seen[col.Name] {

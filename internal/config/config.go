@@ -27,6 +27,7 @@ type Config struct {
 	Queue       Queue               `koanf:"queue" yaml:"queue"`             // Job queue.
 	Sync        Sync                `koanf:"sync" yaml:"sync"`               // Change feed.
 	Models      Models              `koanf:"models" yaml:"models"`           // Local models.
+	Rerank      Rerank              `koanf:"rerank" yaml:"rerank"`           // Optional HTTP reranker of search candidates.
 	Log         Log                 `koanf:"log" yaml:"log"`                 // Logging.
 }
 
@@ -51,6 +52,15 @@ type Embedder struct {
 	QueryPrefix string         `koanf:"query_prefix" yaml:"query_prefix"` // Text prepended to every query before embedding; part of the embedding-space identity.
 	Normalise   bool           `koanf:"normalise" yaml:"normalise"`       // L2-normalise returned vectors; part of the embedding-space identity.
 	Revision    string         `koanf:"revision" yaml:"revision"`         // Model revision pin; part of the embedding-space identity.
+}
+
+// Rerank configures the optional reranker; it is off when url is empty.
+type Rerank struct {
+	URL       string `koanf:"url" yaml:"url"`                 // Full URL of the rerank endpoint; empty turns reranking off.
+	Model     string `koanf:"model" yaml:"model"`             // Model name sent to jina and cohere endpoints.
+	APIKeyEnv string `koanf:"api_key_env" yaml:"api_key_env"` // Name of the environment variable holding the bearer token; empty sends none.
+	TopN      int    `koanf:"top_n" yaml:"top_n"`             // Candidates sent to the reranker after fusion, dedup and the per-document cap.
+	Kind      string `koanf:"kind" yaml:"kind"`               // Wire format: tei, jina or cohere.
 }
 
 // Collection declares a named collection bound to an embedder.
@@ -167,6 +177,7 @@ type Log struct {
 func Default() Config {
 	return Config{
 		Database: Database{Driver: "sqlite", URL: "file:" + filepath.Join(dataDir(), "any-rag.db")},
+		Rerank:   Rerank{TopN: 50, Kind: RerankKindTEI},
 		Tenancy:  Tenancy{DefaultTenant: "default"},
 		Local:    Local{Principal: Principal{Subject: "local", Groups: []string{"*"}}},
 		Server:   Server{Listen: "127.0.0.1:7878", Roles: slices.Clone(roles), Metrics: Metrics{Enabled: true}},
@@ -275,6 +286,13 @@ func (r Redacted) String() string {
 	}
 	return string(b)
 }
+
+// Reranker kinds accepted in rerank.kind.
+const (
+	RerankKindTEI    = "tei"
+	RerankKindJina   = "jina"
+	RerankKindCohere = "cohere"
+)
 
 // Embedder kinds accepted in embedders.<name>.kind.
 const (

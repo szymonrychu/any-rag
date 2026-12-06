@@ -18,6 +18,7 @@ import (
 	"github.com/szymonrychu/any-rag/internal/models"
 	"github.com/szymonrychu/any-rag/internal/queue"
 	"github.com/szymonrychu/any-rag/internal/rag"
+	"github.com/szymonrychu/any-rag/internal/rerank"
 	"github.com/szymonrychu/any-rag/internal/store"
 	"github.com/szymonrychu/any-rag/internal/store/postgres"
 	"github.com/szymonrychu/any-rag/internal/store/sqlite"
@@ -36,6 +37,7 @@ type Engine struct {
 	retention time.Duration
 	metrics   *metrics.Metrics
 	spoolDir  string
+	rerank    *rerank.Client // nil when rerank.url is empty
 }
 
 var _ rag.Service = (*Engine)(nil)
@@ -121,7 +123,7 @@ func New(ctx context.Context, cfg *config.Config, opts ...Option) (*Engine, erro
 	}
 	e := &Engine{st: st, rules: rules, embedders: reg, spaces: map[rag.SpaceID]embed.Embedder{}, byName: map[string]rag.SpaceID{},
 		principal: resolveLocal(rules, cfg),
-		retention: cfg.Sync.TombstoneRetention, metrics: o.metrics, spoolDir: o.spoolDir}
+		retention: cfg.Sync.TombstoneRetention, metrics: o.metrics, spoolDir: o.spoolDir, rerank: rerank.New(cfg.Rerank)}
 	handlers := map[rag.JobKind]queue.Handler{
 		rag.JobEmbedDocument:     e.embedHandler,
 		rag.JobReembedCollection: e.embedHandler,

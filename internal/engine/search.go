@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 	"time"
@@ -131,8 +132,11 @@ func chunkIDs[H any](hits []H, id func(H) rag.ChunkID) []rag.ChunkID {
 // skipping repeated chunks and documents over their cap, up to limit hits.
 func (e *Engine) hits(ctx context.Context, p rag.Principal, req rag.SearchRequest, query string, limit int, fused []search.Fused) ([]rag.SearchHit, error) {
 	perDoc := cmp.Or(req.MaxPerDocument, defaultPerDocument)
-	out := make([]rag.SearchHit, 0, limit)
-	docs := make([]rag.DocumentID, 0, limit)
+	keep := limit
+	if e.rerank != nil {
+		keep = max(limit, e.rerank.TopN)
+	}
+	out := make([]rag.SearchHit, 0, keep)
 	seenHash, perDocCount := map[string]bool{}, map[rag.DocumentID]int{}
 	ids := make([]rag.ChunkID, len(fused))
 	for i, f := range fused {
@@ -143,7 +147,7 @@ func (e *Engine) hits(ctx context.Context, p rag.Principal, req rag.SearchReques
 		return nil, err
 	}
 	for _, f := range fused {
-		if len(out) == limit {
+		if len(out) == keep {
 			break
 		}
 		c, ok := chunks[f.ChunkID]
@@ -156,7 +160,11 @@ func (e *Engine) hits(ctx context.Context, p rag.Principal, req rag.SearchReques
 		seenHash[c.ChunkHash] = true
 		perDocCount[c.DocumentID]++
 		out = append(out, rag.SearchHit{Chunk: c, Score: f.Score, Snippet: search.Snippet(c.Text, query)})
-		docs = append(docs, c.DocumentID)
+	}
+	out = e.rerankHits(ctx, query, out, limit)
+	docs := make([]rag.DocumentID, len(out))
+	for i, h := range out {
+		docs[i] = h.Chunk.DocumentID
 	}
 	refs, err := e.st.DocRefs(ctx, p, docs)
 	if err != nil {
@@ -176,4 +184,25 @@ func (e *Engine) hits(ctx context.Context, p rag.Principal, req rag.SearchReques
 		}
 	}
 	return out, nil
+}
+
+// rerankHits reorders the candidates by reranker score and cuts them to limit.
+// Without a reranker, or when it fails (logged, fail open), the fused order is kept.
+func (e *Engine) rerankHits(ctx context.Context, query string, hits []rag.SearchHit, limit int) []rag.SearchHit {
+	if e.rerank != nil && len(hits) > 1 {
+		texts := make([]string, len(hits))
+		for i, h := range hits {
+			texts[i] = h.Chunk.Text
+		}
+		scores, err := e.rerank.Scores(ctx, query, texts)
+		if err != nil {
+			slog.Warn("rerank failed, keeping fused order", "error", err)
+		} else {
+			for i := range hits {
+				hits[i].Score = scores[i]
+			}
+			slices.SortStableFunc(hits, func(a, b rag.SearchHit) int { return cmp.Compare(b.Score, a.Score) })
+		}
+	}
+	return hits[:min(limit, len(hits))]
 }
