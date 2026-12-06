@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"os"
 	"strings"
 	"testing"
 
@@ -116,5 +117,46 @@ func TestMalformedOrOversizedArchivesAreRejected(t *testing.T) {
 				t.Fatal("archive accepted")
 			}
 		})
+	}
+}
+
+func TestExportRefusesALineTheImportLimitWouldReject(t *testing.T) {
+	var buf bytes.Buffer
+	w := backup.NewWriter(&buf, []string{"a"}, backup.WithLineLimit(100))
+	defer func() { _ = w.Abort() }()
+	if err := w.Row("a", backup.Row{"s": "small"}); err != nil {
+		t.Fatal(err)
+	}
+	err := w.Row("a", backup.Row{"s": strings.Repeat("x", 200)})
+	if err == nil || !strings.Contains(err.Error(), "import limit") {
+		t.Fatalf("oversized row error = %v", err)
+	}
+}
+
+// HTML characters stay single bytes, so escaping cannot push a row that fits
+// the import limit over it.
+func TestRowsAreNotHTMLEscaped(t *testing.T) {
+	var buf bytes.Buffer
+	w := backup.NewWriter(&buf, []string{"a"}, backup.WithLineLimit(30))
+	defer func() { _ = w.Abort() }()
+	if err := w.Row("a", backup.Row{"s": "<<<<&&&&>>>>"}); err != nil {
+		t.Fatalf("row of 12 html characters under a 30 byte limit: %v", err)
+	}
+}
+
+func TestSpoolsLandInTheChosenDirectory(t *testing.T) {
+	dir := t.TempDir()
+	w := backup.NewWriter(&bytes.Buffer{}, []string{"a"}, backup.WithSpoolDir(dir))
+	if err := w.Row("a", backup.Row{"id": 1}); err != nil {
+		t.Fatal(err)
+	}
+	if ents, _ := os.ReadDir(dir); len(ents) != 1 {
+		t.Errorf("spool files in dir = %d, want 1", len(ents))
+	}
+	if err := w.Abort(); err != nil {
+		t.Fatal(err)
+	}
+	if ents, _ := os.ReadDir(dir); len(ents) != 0 {
+		t.Errorf("spool files left after Abort = %d", len(ents))
 	}
 }

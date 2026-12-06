@@ -69,20 +69,35 @@ var DefaultLimits = Limits{LineBytes: 64 << 20, ManifestBytes: 1 << 20, Files: 6
 // Writer spools rows to one temp file per table (tar needs each entry's size
 // up front) and writes the archive on Close.
 type Writer struct {
-	out    io.Writer
-	tables []Table
-	spools map[string]*spool
+	out     io.Writer
+	tables  []Table
+	spools  map[string]*spool
+	dir     string
+	lineMax int
 }
+
+// WriterOption customises NewWriter.
+type WriterOption func(*Writer)
+
+// WithSpoolDir spools table data in dir instead of os.TempDir.
+func WithSpoolDir(dir string) WriterOption { return func(w *Writer) { w.dir = dir } }
+
+// WithLineLimit fails Row on a line longer than n bytes (default
+// DefaultLimits.LineBytes, what import accepts), so a written archive is
+// always importable.
+func WithLineLimit(n int) WriterOption { return func(w *Writer) { w.lineMax = n } }
 
 type spool struct {
 	f   *os.File
 	buf *bufio.Writer
-	enc *json.Encoder
 }
 
 // NewWriter starts an archive of the named tables, in restore order.
-func NewWriter(out io.Writer, tables []string) *Writer {
-	w := &Writer{out: out, spools: map[string]*spool{}}
+func NewWriter(out io.Writer, tables []string, opts ...WriterOption) *Writer {
+	w := &Writer{out: out, spools: map[string]*spool{}, lineMax: DefaultLimits.LineBytes}
+	for _, o := range opts {
+		o(w)
+	}
 	for _, t := range tables {
 		w.tables = append(w.tables, Table{Name: t})
 	}
@@ -97,16 +112,27 @@ func (w *Writer) Row(table string, row Row) error {
 	}
 	sp := w.spools[table]
 	if sp == nil {
-		f, err := os.CreateTemp("", "any-rag-backup-*"+Ext)
+		f, err := os.CreateTemp(w.dir, "any-rag-backup-*"+Ext)
 		if err != nil {
 			return err
 		}
 		sp = &spool{f: f, buf: bufio.NewWriter(f)}
-		sp.enc = json.NewEncoder(sp.buf)
 		w.spools[table] = sp
 	}
+	// Without HTML escaping a line is as small as JSON allows; the check
+	// keeps an archive from being written that import would refuse.
+	var line bytes.Buffer
+	enc := json.NewEncoder(&line)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(row); err != nil {
+		return err
+	}
+	if line.Len() > w.lineMax {
+		return fmt.Errorf("backup: a row of table %s is %d bytes, over the %d byte import limit", table, line.Len(), w.lineMax)
+	}
 	w.tables[i].Rows++
-	return sp.enc.Encode(row)
+	_, err := sp.buf.Write(line.Bytes())
+	return err
 }
 
 func (w *Writer) index(table string) int {

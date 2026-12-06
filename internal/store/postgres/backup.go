@@ -60,9 +60,20 @@ func (s *Store) ExportBackup(ctx context.Context, emit func(string, map[string]a
 // HNSW indexes are dropped with the rows and rebuilt per imported space, the
 // identity sequences restart after the imported ids and chunks.tsv is
 // generated on insert.
-func (s *Store) ImportBackup(ctx context.Context, next func() (string, map[string]any, error)) error {
+func (s *Store) ImportBackup(ctx context.Context, replace bool, next func() (string, map[string]any, error)) error {
 	var instance rag.InstanceID
 	err := s.tx(ctx, func(tx *sql.Tx) error {
+		if !replace {
+			// Block writers between the check and the truncate.
+			if _, err := tx.ExecContext(ctx, "LOCK TABLE collections, documents IN ACCESS EXCLUSIVE MODE"); err != nil {
+				return err
+			}
+		}
+		if !replace {
+			if err := store.RequireEmpty(ctx, tx); err != nil {
+				return err
+			}
+		}
 		idx, err := store.Strings(tx.QueryContext(ctx,
 			`SELECT indexname FROM pg_indexes WHERE schemaname = current_schema() AND indexname LIKE 'embeddings\_hnsw\_%'`))
 		if err != nil {

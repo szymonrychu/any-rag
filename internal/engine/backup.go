@@ -27,7 +27,7 @@ func (e *Engine) AdminExport(ctx context.Context, p rag.Principal, w io.Writer) 
 	if err := requireAdmin(p); err != nil {
 		return rag.BackupReport{}, err
 	}
-	bw := backup.NewWriter(w, store.BackupTableNames())
+	bw := backup.NewWriter(w, store.BackupTableNames(), backup.WithSpoolDir(e.spoolDir))
 	meta, err := e.st.ExportBackup(ctx, bw.Row)
 	if err != nil {
 		return rag.BackupReport{}, errors.Join(err, bw.Abort())
@@ -55,15 +55,6 @@ func (e *Engine) AdminImport(ctx context.Context, p rag.Principal, r io.Reader, 
 	if err := checkSchema(m); err != nil {
 		return rag.BackupReport{}, err
 	}
-	if !replace {
-		empty, err := e.st.IsEmpty(ctx)
-		if err != nil {
-			return rag.BackupReport{}, err
-		}
-		if !empty {
-			return rag.BackupReport{}, fmt.Errorf("the store holds collections or documents; replace wipes every tenant first: %w", rag.ErrExists)
-		}
-	}
 	// A malformed or oversized archive is invalid input; store errors stay as they are.
 	next := func() (string, map[string]any, error) {
 		t, row, err := rd.Next()
@@ -72,7 +63,7 @@ func (e *Engine) AdminImport(ctx context.Context, p rag.Principal, r io.Reader, 
 		}
 		return t, row, err
 	}
-	if err := e.st.ImportBackup(ctx, next); err != nil {
+	if err := e.st.ImportBackup(ctx, replace, next); err != nil {
 		return rag.BackupReport{}, err
 	}
 	return report(m, m.Tables), nil

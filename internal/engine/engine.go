@@ -35,6 +35,7 @@ type Engine struct {
 	worker    *queue.Worker
 	retention time.Duration
 	metrics   *metrics.Metrics
+	spoolDir  string
 }
 
 var _ rag.Service = (*Engine)(nil)
@@ -46,6 +47,22 @@ type options struct {
 	local     func(config.Embedder) (embed.Embedder, error)
 	wrapStore func(store.Store) store.Store
 	metrics   *metrics.Metrics
+	noRecon   bool
+	spoolDir  string
+}
+
+// WithoutReconcile skips creating the configured collections and the startup
+// job enqueue and sweep, so admin import and export see the store as it is: a
+// fresh store opened with it is empty.
+func WithoutReconcile() Option {
+	return func(o *options) { o.noRecon = true }
+}
+
+// WithSpoolDir sets where AdminExport spools table data before writing the
+// archive (default os.TempDir); pick a directory with room for the whole
+// uncompressed database, e.g. the directory of the output file.
+func WithSpoolDir(dir string) Option {
+	return func(o *options) { o.spoolDir = dir }
 }
 
 // WithMetrics records job, embedder and search metrics in m (serve only).
@@ -90,7 +107,7 @@ func New(ctx context.Context, cfg *config.Config, opts ...Option) (*Engine, erro
 	}
 	e := &Engine{st: st, rules: rules, embedders: reg, spaces: map[rag.SpaceID]embed.Embedder{}, byName: map[string]rag.SpaceID{},
 		principal: rules.Resolve(access.LocalPrincipal(cfg.Local.Principal, rag.TenantID(cfg.Tenancy.DefaultTenant))),
-		retention: cfg.Sync.TombstoneRetention, metrics: o.metrics}
+		retention: cfg.Sync.TombstoneRetention, metrics: o.metrics, spoolDir: o.spoolDir}
 	handlers := map[rag.JobKind]queue.Handler{
 		rag.JobEmbedDocument:     e.embedHandler,
 		rag.JobReembedCollection: e.embedHandler,
@@ -109,7 +126,7 @@ func New(ctx context.Context, cfg *config.Config, opts ...Option) (*Engine, erro
 		}
 		return out, err
 	})
-	if err := e.start(ctx, cfg); err != nil {
+	if err := e.start(ctx, cfg, o.noRecon); err != nil {
 		_ = st.Close()
 		return nil, err
 	}
@@ -129,7 +146,7 @@ func openStore(ctx context.Context, db config.Database) (store.Store, error) {
 	return sqlite.Open(ctx, path)
 }
 
-func (e *Engine) start(ctx context.Context, cfg *config.Config) error {
+func (e *Engine) start(ctx context.Context, cfg *config.Config, noReconcile bool) error {
 	for name := range cfg.Embedders {
 		emb, _ := e.embedders.Get(name)
 		id, err := e.st.RegisterSpace(ctx, emb.Space(), emb.MaxTokens())
@@ -137,6 +154,9 @@ func (e *Engine) start(ctx context.Context, cfg *config.Config) error {
 			return err
 		}
 		e.spaces[id], e.byName[name] = e.measured(name, emb), id
+	}
+	if noReconcile {
+		return nil
 	}
 	sys := system(e.principal.TenantID)
 	if err := e.st.EnsureTenant(ctx, sys.TenantID); err != nil {

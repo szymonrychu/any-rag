@@ -122,8 +122,10 @@ type Backup interface {
 	ExportBackup(ctx context.Context, emit func(table string, row map[string]any) error) (BackupMeta, error)
 	// ImportBackup wipes every tenant's data and inserts the rows next yields
 	// (io.EOF ends them; tables in restore order) in one transaction, then
-	// restores the counters and rebuilds the derived indexes.
-	ImportBackup(ctx context.Context, next func() (string, map[string]any, error)) error
+	// restores the counters and rebuilds the derived indexes. Unless replace,
+	// it first checks inside that transaction that the store is empty and
+	// returns rag.ErrExists otherwise, so check and wipe are atomic.
+	ImportBackup(ctx context.Context, replace bool, next func() (string, map[string]any, error)) error
 	// IsEmpty reports whether no tenant holds a collection or a document.
 	IsEmpty(ctx context.Context) (bool, error)
 }
@@ -153,7 +155,9 @@ func SchemaVersion(ctx context.Context, q interface {
 }
 
 // IsEmpty reports whether no tenant holds a collection or a document.
-func IsEmpty(ctx context.Context, db *sql.DB) (bool, error) {
+func IsEmpty(ctx context.Context, db interface {
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}) (bool, error) {
 	var n int64
 	err := db.QueryRowContext(ctx, "SELECT (SELECT COUNT(*) FROM (SELECT 1 FROM collections LIMIT 1) c) + (SELECT COUNT(*) FROM (SELECT 1 FROM documents LIMIT 1) d)").Scan(&n)
 	return n == 0, err
@@ -424,4 +428,16 @@ func native(k Kind, d BackupDialect, v any) (any, error) {
 		}
 	}
 	return nil, fmt.Errorf("unexpected %T", v)
+}
+
+// RequireEmpty is the in-transaction guard of a non-replacing import.
+func RequireEmpty(ctx context.Context, tx *sql.Tx) error {
+	empty, err := IsEmpty(ctx, tx)
+	if err != nil {
+		return err
+	}
+	if !empty {
+		return fmt.Errorf("the store holds collections or documents; replace wipes every tenant first: %w", rag.ErrExists)
+	}
+	return nil
 }

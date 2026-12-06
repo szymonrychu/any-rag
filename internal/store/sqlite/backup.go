@@ -39,9 +39,14 @@ func (s *Store) ExportBackup(ctx context.Context, emit func(string, map[string]a
 // ImportBackup replaces the whole database in one write transaction: the vec0
 // tables are dropped with the rows and rebuilt per imported space; chunks_fts
 // follows the chunks through its triggers.
-func (s *Store) ImportBackup(ctx context.Context, next func() (string, map[string]any, error)) error {
+func (s *Store) ImportBackup(ctx context.Context, replace bool, next func() (string, map[string]any, error)) error {
 	var instance rag.InstanceID
 	err := s.tx(ctx, func(tx *sql.Tx) error {
+		if !replace {
+			if err := store.RequireEmpty(ctx, tx); err != nil {
+				return err
+			}
+		}
 		vecs, err := store.Strings(tx.QueryContext(ctx, `SELECT name FROM sqlite_master
 			WHERE type = 'table' AND name LIKE 'vec\_space\_%' ESCAPE '\' AND sql LIKE 'CREATE VIRTUAL TABLE%'`))
 		if err != nil {

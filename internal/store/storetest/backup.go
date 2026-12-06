@@ -43,7 +43,7 @@ func Export(t *testing.T, s store.Store) Dump {
 // Import restores d into s; rows travel as JSON like in an archive.
 func Import(s store.Store, d Dump) error {
 	i := 0
-	return s.ImportBackup(context.Background(), func() (string, map[string]any, error) {
+	return s.ImportBackup(context.Background(), true, func() (string, map[string]any, error) {
 		if i == len(d.all) {
 			return "", nil, io.EOF
 		}
@@ -177,6 +177,18 @@ func RunBackup(t *testing.T, src, dst Opener) {
 		f.collection(t, f.b, "docs")
 		if empty, err := f.s.IsEmpty(ctx); err != nil || empty {
 			t.Errorf("store with a collection empty = %v, %v", empty, err)
+		}
+	})
+
+	t.Run("ImportWithoutReplaceChecksEmptinessInsideTheTransaction", func(t *testing.T) {
+		f := setup(t, dst)
+		f.collection(t, f.a, "keep")
+		eof := func() (string, map[string]any, error) { return "", nil, io.EOF }
+		if err := f.s.ImportBackup(ctx, false, eof); !errors.Is(err, rag.ErrExists) {
+			t.Fatalf("import into a store with a collection: %v, want ErrExists", err)
+		}
+		if empty, _ := f.s.IsEmpty(ctx); empty {
+			t.Error("a refused import wiped the store")
 		}
 	})
 
