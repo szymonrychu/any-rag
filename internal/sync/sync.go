@@ -31,16 +31,18 @@ const (
 	TypeDocument  = "document"
 	TypeTombstone = "tombstone"
 	TypeEmbedding = "embedding"
-	// TypeLinks carries the full outgoing link set of the document at Path.
+	// TypeLinks carries the edges touching the document at Path, unlinked ones included.
 	TypeLinks = "links"
 )
 
-// LinkRef is one outgoing link of a links record: the target document and why.
+// LinkRef is one edge of a links record, which carries every readable edge
+// touching its document in both directions; Deleted marks an unlinked edge.
 type LinkRef struct {
-	Collection string `json:"collection"`
-	Path       string `json:"path"`
-	Relation   string `json:"relation"`
-	Origin     string `json:"origin,omitempty"`
+	From     rag.DocRef `json:"from"`
+	To       rag.DocRef `json:"to"`
+	Relation string     `json:"relation"`
+	Origin   string     `json:"origin,omitempty"`
+	Deleted  bool       `json:"deleted,omitempty"`
 }
 
 // Record is one NDJSON line. The type selects which fields are set.
@@ -79,7 +81,7 @@ type Record struct {
 	ReadGroups  []string `json:"read_groups,omitempty"`
 	WriteGroups []string `json:"write_groups,omitempty"`
 
-	// links (with Path): the document's whole outgoing set, empty when none
+	// links (with Path): every edge touching the document, empty when none
 	Links []LinkRef `json:"links,omitempty"`
 
 	// embedding

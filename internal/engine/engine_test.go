@@ -652,12 +652,20 @@ func TestIngestWithLinkCreatesEdge(t *testing.T) {
 		t.Fatalf("Links(b) = %+v, %v; want one ingest relates_to a -> b", got, err)
 	}
 
-	bad := rag.IngestFile{Path: "c.md", Content: []byte("# C\n"), Links: []rag.Link{{To: rag.DocRef{Collection: "docs", Path: "missing.md"}}}}
-	if _, err := e.Ingest(ctx, p, rag.IngestRequest{Collection: "docs", Files: []rag.IngestFile{bad}}); !errors.Is(err, rag.ErrNotFound) {
-		t.Fatalf("missing target: err = %v, want ErrNotFound", err)
+	if _, err := e.Ingest(ctx, p, rag.IngestRequest{Collection: "docs", Files: []rag.IngestFile{{Path: "gone.md", Content: []byte("# Gone\n")}}}); err != nil {
+		t.Fatal(err)
 	}
-	if _, err := e.GetDocument(ctx, p, rag.DocRef{Collection: "docs", Path: "c.md"}); !errors.Is(err, rag.ErrNotFound) {
-		t.Fatalf("c.md written despite the failed link: %v", err)
+	if err := e.DeleteDocument(ctx, p, rag.DocRef{Collection: "docs", Path: "gone.md"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, target := range []string{"missing.md", "gone.md"} {
+		bad := rag.IngestFile{Path: "c.md", Content: []byte("# C\n"), Links: []rag.Link{{To: rag.DocRef{Collection: "docs", Path: target}}}}
+		if _, err := e.Ingest(ctx, p, rag.IngestRequest{Collection: "docs", Files: []rag.IngestFile{bad}}); !errors.Is(err, rag.ErrNotFound) {
+			t.Fatalf("target %s: err = %v, want ErrNotFound", target, err)
+		}
+		if _, err := e.GetDocument(ctx, p, rag.DocRef{Collection: "docs", Path: "c.md"}); !errors.Is(err, rag.ErrNotFound) {
+			t.Fatalf("c.md written despite the failed link to %s: %v", target, err)
+		}
 	}
 }
 

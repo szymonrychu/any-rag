@@ -146,6 +146,16 @@ func runGraph(t *testing.T, open Opener) {
 		if n := edgeCount(t, f, f.editor, a); n != 0 {
 			t.Errorf("edges of a after unlink = %d, want 0", n)
 		}
+		if nodes, _, err := f.s.GraphMap(ctx, f.editor, nil, 0); err != nil || len(nodes) != 0 {
+			t.Errorf("graph map after unlink = %+v, %v, want empty", nodes, err)
+		}
+		// Linking again revives the unlinked edge.
+		if ok, err := f.s.Link(ctx, f.editor, link(a, b, "")); err != nil || !ok {
+			t.Errorf("relink = %v, %v, want true", ok, err)
+		}
+		if n := edgeCount(t, f, f.editor, a); n != 1 {
+			t.Errorf("edges of a after relink = %d, want 1", n)
+		}
 	})
 
 	t.Run("GraphMapRanksByDegreeAndKeepsOnlyEdgesAmongTheTop", func(t *testing.T) {
@@ -172,7 +182,7 @@ func runGraph(t *testing.T, open Opener) {
 		}
 	})
 
-	t.Run("LinkChangesAppendOneFeedRowForFromOnlyWhenTheEdgeSetChanges", func(t *testing.T) {
+	t.Run("LinkChangesAppendOneFeedRowPerEndpointOnlyWhenTheEdgeSetChanges", func(t *testing.T) {
 		f := setupGraph(t)
 		feed := func(doc rag.DocRef) int {
 			cs, err := f.s.Changes(ctx, f.a, "docs", 0, 0, true)
@@ -187,23 +197,23 @@ func runGraph(t *testing.T, open Opener) {
 			}
 			return n
 		}
-		before := feed(a)
+		// Each document starts with the one row of its own write.
+		check := func(step string, want int) {
+			t.Helper()
+			if gotA, gotB := feed(a), feed(b); gotA != want || gotB != want {
+				t.Errorf("%s: feed rows for a, b = %d, %d, want %d each", step, gotA, gotB, want)
+			}
+		}
 		mustLink(t, f, f.editor, link(a, b, ""))
 		mustLink(t, f, f.editor, link(a, b, ""))
-		if got := feed(a); got != before+1 {
-			t.Errorf("feed rows for a after two identical links = %d, want %d", got, before+1)
+		check("two identical links", 2)
+		for range 2 {
+			if _, err := f.s.Unlink(ctx, f.editor, a, b, ""); err != nil {
+				t.Fatal(err)
+			}
 		}
-		if got := feed(b); got != 1 {
-			t.Errorf("feed rows for the target = %d, want 1 (its own write only)", got)
-		}
-		if _, err := f.s.Unlink(ctx, f.editor, a, b, ""); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := f.s.Unlink(ctx, f.editor, a, b, ""); err != nil {
-			t.Fatal(err)
-		}
-		if got := feed(a); got != before+2 {
-			t.Errorf("feed rows for a after unlink twice = %d, want %d", got, before+2)
-		}
+		check("unlink twice", 3)
+		mustLink(t, f, f.editor, link(a, b, ""))
+		check("relink", 4)
 	})
 }

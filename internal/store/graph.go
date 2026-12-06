@@ -21,7 +21,8 @@ const (
 
 // Edge is a directed, typed link between two documents of one tenant. The
 // store fills the ids, CreatedBy (the principal's subject) and CreatedAt on
-// Link; reads return all fields.
+// Link; reads return all fields. Deleted marks an unlinked edge (only
+// SyncEdges returns those).
 type Edge struct {
 	From, To     rag.DocRef
 	FromID, ToID rag.DocumentID
@@ -29,6 +30,7 @@ type Edge struct {
 	Origin       string
 	CreatedBy    string
 	CreatedAt    time.Time
+	Deleted      bool
 }
 
 // GraphNode is a document of a graph map with its degree (readable edges).
@@ -41,18 +43,24 @@ type GraphNode struct {
 // Graph stores the links between documents. Reads return an edge only while
 // both endpoints are live and readable by the principal, the join being inside
 // the SQL; tombstoning an endpoint hides the edge and reviving it brings it back.
+// Unlink tombstones the edge (so sync can carry the removal) and every read
+// but SyncEdges skips tombstoned edges.
 type Graph interface {
-	// Link adds the edge (idempotent) and reports whether a row was inserted.
-	// It needs a write group on From (rag.ErrForbidden when From is readable
-	// but not writable) and read access to To; rag.ErrNotFound when either is
-	// missing, tombstoned or unreadable, rag.ErrInvalid for a bad relation or
-	// origin or a self link. An insert appends one changes row for From.
+	// Link adds the edge, or revives an unlinked one with e's origin and p as
+	// creator (idempotent), and reports whether a row changed. It needs a
+	// write group on From (rag.ErrForbidden when From is readable but not
+	// writable) and read access to To; rag.ErrNotFound when either is missing,
+	// tombstoned or unreadable, rag.ErrInvalid for a bad relation or origin or
+	// a self link. A change appends one changes row for each endpoint.
 	Link(ctx context.Context, p rag.Principal, e Edge) (bool, error)
-	// Unlink deletes the edges from -> to of the relation ("" for every
-	// relation) with the same access rules and returns how many it removed.
+	// Unlink tombstones the live edges from -> to of the relation ("" for
+	// every relation) with the same access rules and returns how many; a
+	// change appends one changes row for each endpoint.
 	Unlink(ctx context.Context, p rag.Principal, from, to rag.DocRef, relation rag.Relation) (int, error)
 	// Edges returns the live readable edges touching any of ids, both directions.
 	Edges(ctx context.Context, p rag.Principal, ids []rag.DocumentID) ([]Edge, error)
+	// SyncEdges is Edges of one document including unlinked edges (Deleted).
+	SyncEdges(ctx context.Context, p rag.Principal, id rag.DocumentID) ([]Edge, error)
 	// GraphMap returns the limit documents (below 1: all) with the most live
 	// readable edges, ties by collection then path, and the edges among them.
 	// Only documents of the named collections (none: all) count, and only
@@ -61,7 +69,7 @@ type Graph interface {
 }
 
 // GraphDialect holds what differs between the dialects for Graph. Statements
-// use "?" placeholders and the {groups} token (see JobsDialect).
+// use "?" placeholders and the {groups} and {now} tokens (see JobsDialect).
 type GraphDialect struct {
 	Rewrite func(string) string
 	// AddChange appends a row to the changes feed inside tx.
@@ -93,8 +101,11 @@ var graphDoc = `SELECT d.id, d.collection_id, d.version, d.content_hash, ` + acl
 	WHERE d.tenant_id = ? AND c.name = ? AND d.path = ? AND d.deleted_at IS NULL`
 
 const (
-	edgeInsert = `INSERT INTO edges (tenant_id, from_doc, to_doc, relation, origin, created_by) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`
-	edgeSelect = `SELECT e.from_doc, e.to_doc, fc.name, f.path, tc.name, t.path, e.relation, e.origin, e.created_by, e.created_at
+	// edgeUpsert inserts the edge or revives its tombstone; a live edge is left alone.
+	edgeUpsert = `INSERT INTO edges (tenant_id, from_doc, to_doc, relation, origin, created_by) VALUES (?, ?, ?, ?, ?, ?)
+		ON CONFLICT (tenant_id, from_doc, to_doc, relation) DO UPDATE SET deleted_at = NULL, origin = excluded.origin,
+		created_by = excluded.created_by, created_at = excluded.created_at WHERE edges.deleted_at IS NOT NULL`
+	edgeSelect = `SELECT e.from_doc, e.to_doc, fc.name, f.path, tc.name, t.path, e.relation, e.origin, e.created_by, e.created_at, e.deleted_at IS NOT NULL
 		FROM edges e
 		JOIN documents f ON f.tenant_id = e.tenant_id AND f.id = e.from_doc
 		JOIN collections fc ON fc.tenant_id = f.tenant_id AND fc.id = f.collection_id
@@ -151,14 +162,20 @@ func (g *GraphSQL) tx(ctx context.Context, fn func(*sql.Tx) error) error {
 	return tx.Commit()
 }
 
-// touch appends the changes row that makes the from document travel again in sync.
-func (g *GraphSQL) touch(ctx context.Context, tx *sql.Tx, p rag.Principal, from graphDocRow) error {
-	return g.d.AddChange(ctx, tx, ChangeRow{Tenant: p.TenantID, Collection: from.collection, Document: from.id, Version: from.version,
-		Op: rag.ChangeUpsert, ContentHash: from.hash, ParentHash: from.hash})
+// touch appends the changes rows that make both endpoints of a changed edge
+// travel again in sync.
+func (g *GraphSQL) touch(ctx context.Context, tx *sql.Tx, p rag.Principal, docs ...graphDocRow) error {
+	for _, d := range docs {
+		if err := g.d.AddChange(ctx, tx, ChangeRow{Tenant: p.TenantID, Collection: d.collection, Document: d.id, Version: d.version,
+			Op: rag.ChangeUpsert, ContentHash: d.hash, ParentHash: d.hash}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Link implements Graph.
-func (g *GraphSQL) Link(ctx context.Context, p rag.Principal, e Edge) (inserted bool, err error) {
+func (g *GraphSQL) Link(ctx context.Context, p rag.Principal, e Edge) (changed bool, err error) {
 	if e.Origin == "" {
 		e.Origin = OriginManual
 	}
@@ -180,17 +197,17 @@ func (g *GraphSQL) Link(ctx context.Context, p rag.Principal, e Edge) (inserted 
 		if from.id == to.id {
 			return fmt.Errorf("link %s/%s to itself: %w", e.From.Collection, e.From.Path, rag.ErrInvalid)
 		}
-		res, err := tx.ExecContext(ctx, g.d.Rewrite(edgeInsert), p.TenantID, from.id, to.id, e.Relation, e.Origin, p.Subject)
+		res, err := tx.ExecContext(ctx, g.d.Rewrite(edgeUpsert), p.TenantID, from.id, to.id, e.Relation, e.Origin, p.Subject)
 		if err != nil {
 			return err
 		}
 		if n, err := res.RowsAffected(); err != nil || n == 0 {
 			return err
 		}
-		inserted = true
-		return g.touch(ctx, tx, p, from)
+		changed = true
+		return g.touch(ctx, tx, p, from, to)
 	})
-	return inserted, err
+	return changed, err
 }
 
 // Unlink implements Graph.
@@ -204,7 +221,7 @@ func (g *GraphSQL) Unlink(ctx context.Context, p rag.Principal, from, to rag.Doc
 		if err != nil {
 			return err
 		}
-		q, args := `DELETE FROM edges WHERE tenant_id = ? AND from_doc = ? AND to_doc = ?`, []any{p.TenantID, f.id, t.id}
+		q, args := `UPDATE edges SET deleted_at = {now} WHERE tenant_id = ? AND from_doc = ? AND to_doc = ? AND deleted_at IS NULL`, []any{p.TenantID, f.id, t.id}
 		if relation != "" {
 			q, args = q+` AND relation = ?`, append(args, relation)
 		}
@@ -217,13 +234,13 @@ func (g *GraphSQL) Unlink(ctx context.Context, p rag.Principal, from, to rag.Doc
 			return err
 		}
 		n = int(deleted)
-		return g.touch(ctx, tx, p, f)
+		return g.touch(ctx, tx, p, f, t)
 	})
 	return n, err
 }
 
 // query runs edgeSelect with extra conditions (and their arguments) after the
-// read joins on both endpoints.
+// read joins on both endpoints; extra must filter tombstoned edges unless wanted.
 func (g *GraphSQL) query(ctx context.Context, p rag.Principal, extra string, extraArgs ...any) ([]Edge, error) {
 	groups, err := GroupsJSON(p)
 	if err != nil {
@@ -240,7 +257,7 @@ func (g *GraphSQL) query(ctx context.Context, p rag.Principal, extra string, ext
 	for rows.Next() {
 		var e Edge
 		if err := rows.Scan(&e.FromID, &e.ToID, &e.From.Collection, &e.From.Path, &e.To.Collection, &e.To.Path,
-			&e.Relation, &e.Origin, &e.CreatedBy, timeScan{&e.CreatedAt}); err != nil {
+			&e.Relation, &e.Origin, &e.CreatedBy, timeScan{&e.CreatedAt}, &e.Deleted); err != nil {
 			return nil, err
 		}
 		out = append(out, e)
@@ -257,7 +274,15 @@ func (g *GraphSQL) Edges(ctx context.Context, p rag.Principal, ids []rag.Documen
 	if err != nil {
 		return nil, err
 	}
-	return g.query(ctx, p, ` AND (e.from_doc IN ({groups}) OR e.to_doc IN ({groups}))`, string(b), string(b))
+	return g.query(ctx, p, liveEdge+` AND (e.from_doc IN ({groups}) OR e.to_doc IN ({groups}))`, string(b), string(b))
+}
+
+// liveEdge is the condition every read but SyncEdges adds.
+const liveEdge = ` AND e.deleted_at IS NULL`
+
+// SyncEdges implements Graph.
+func (g *GraphSQL) SyncEdges(ctx context.Context, p rag.Principal, id rag.DocumentID) ([]Edge, error) {
+	return g.query(ctx, p, ` AND (e.from_doc = ? OR e.to_doc = ?)`, id, id)
 }
 
 // GraphMap implements Graph.
@@ -265,11 +290,11 @@ func (g *GraphSQL) GraphMap(ctx context.Context, p rag.Principal, collections []
 	var edges []Edge
 	var err error
 	if len(collections) == 0 {
-		edges, err = g.query(ctx, p, "")
+		edges, err = g.query(ctx, p, liveEdge)
 	} else {
 		var b []byte
 		if b, err = json.Marshal(collections); err == nil {
-			edges, err = g.query(ctx, p, ` AND fc.name IN ({groups}) AND tc.name IN ({groups})`, string(b), string(b))
+			edges, err = g.query(ctx, p, liveEdge+` AND fc.name IN ({groups}) AND tc.name IN ({groups})`, string(b), string(b))
 		}
 	}
 	if err != nil {
