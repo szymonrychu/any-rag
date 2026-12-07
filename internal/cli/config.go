@@ -16,6 +16,13 @@ func addConfigFlags(root *cobra.Command) {
 	f.String("log-level", "", "log level: debug, info, warn, error")
 	f.String("log-format", "", "log format: text or json")
 	f.String("database-url", "", "database URL")
+	f.String("tenant", "", "local tenant: the tenant of the local principal and, with sqlite, its own database file (ANY_RAG_TENANT wins over this flag)")
+}
+
+// localTenant is the tenant set by ANY_RAG_TENANT or --tenant; "" when unset.
+func localTenant(cmd *cobra.Command) string {
+	flag, _ := cmd.Flags().GetString("tenant")
+	return config.ResolveTenant(flag)
 }
 
 // loadConfig builds the effective config from flags, ENV and file; failures are ConfigErrors.
@@ -27,7 +34,7 @@ func loadConfig(cmd *cobra.Command) (*config.Config, error) {
 			flags[name] = f.Value.String()
 		}
 	}
-	cfg, ignored, err := config.Load(config.Options{Path: path, Flags: flags})
+	cfg, ignored, err := config.Load(config.Options{Path: path, Flags: flags, Tenant: localTenant(cmd)})
 	if err != nil {
 		return nil, &ConfigError{Err: err}
 	}

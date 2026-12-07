@@ -41,6 +41,17 @@ type Service struct {
 	token string
 	hc    *http.Client
 	poll  time.Duration
+	// tenant is the tenant selection sent as rag.TenantHeader; "" sends none.
+	tenant string
+}
+
+// WithTenant returns a copy that sends tenant as rag.TenantHeader on every
+// request. It is a selection only: the remote validates it against the tenants
+// the token grants. Nothing else of the local principal is sent.
+func (s *Service) WithTenant(tenant string) rag.Service {
+	c := *s
+	c.tenant = tenant
+	return &c
 }
 
 // Option customises New.
@@ -159,6 +170,9 @@ func (s *Service) request(ctx context.Context, method, path string, q url.Values
 	}
 	if s.token != "" {
 		req.Header.Set("Authorization", "Bearer "+s.token)
+	}
+	if s.tenant != "" {
+		req.Header.Set(rag.TenantHeader, s.tenant)
 	}
 	resp, err := s.hc.Do(req)
 	if err != nil {

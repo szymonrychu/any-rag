@@ -28,6 +28,7 @@ any-rag admin export --out <backup.tar.gz> [flags]
       --database-url string   database URL
       --log-format string     log format: text or json
       --log-level string      log level: debug, info, warn, error
+      --tenant string         local tenant: the tenant of the local principal and, with sqlite, its own database file (ANY_RAG_TENANT wins over this flag)
 ```
 
 ### SEE ALSO
