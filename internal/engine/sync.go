@@ -382,7 +382,7 @@ func (e *Engine) applyRecord(ctx context.Context, p rag.Principal, rep *rag.Appl
 		rep.Forbidden = append(rep.Forbidden, ref.Path)
 		return false, nil
 	}
-	if _, err := e.rules.AuthorizeWrite(p, ref); errors.Is(err, rag.ErrForbidden) {
+	if _, err := e.rules.For(p.TenantID).AuthorizeWrite(p, ref); errors.Is(err, rag.ErrForbidden) {
 		return forbidden()
 	} else if err != nil {
 		return false, err
@@ -500,7 +500,7 @@ func (e *Engine) applyLinks(ctx context.Context, p rag.Principal, rep *rag.Apply
 		if !ok || from.ID != "" && !mayWrite(p, from) {
 			continue
 		}
-		if _, err := e.rules.AuthorizeWrite(p, k.from); errors.Is(err, rag.ErrForbidden) {
+		if _, err := e.rules.For(p.TenantID).AuthorizeWrite(p, k.from); errors.Is(err, rag.ErrForbidden) {
 			continue
 		} else if err != nil {
 			return err

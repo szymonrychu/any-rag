@@ -16,7 +16,7 @@ const (
 
 // Link adds a link from a document the principal may write.
 func (e *Engine) Link(ctx context.Context, p rag.Principal, l rag.Link) error {
-	if _, err := e.rules.AuthorizeWrite(p, l.From); err != nil {
+	if _, err := e.rules.For(p.TenantID).AuthorizeWrite(p, l.From); err != nil {
 		return err
 	}
 	_, err := e.st.Link(ctx, p, store.Edge{From: l.From, To: l.To, Relation: l.Relation, Origin: store.OriginManual})
@@ -25,7 +25,7 @@ func (e *Engine) Link(ctx context.Context, p rag.Principal, l rag.Link) error {
 
 // Unlink removes the links from -> to and returns how many it removed.
 func (e *Engine) Unlink(ctx context.Context, p rag.Principal, from, to rag.DocRef, relation rag.Relation) (int, error) {
-	if _, err := e.rules.AuthorizeWrite(p, from); err != nil {
+	if _, err := e.rules.For(p.TenantID).AuthorizeWrite(p, from); err != nil {
 		return 0, err
 	}
 	return e.st.Unlink(ctx, p, from, to, relation)

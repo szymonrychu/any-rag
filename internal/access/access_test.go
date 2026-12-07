@@ -3,6 +3,7 @@ package access
 import (
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/szymonrychu/any-rag/internal/config"
@@ -158,5 +159,39 @@ func TestAllGroupsOnlyFromLocalPrincipal(t *testing.T) {
 				t.Errorf("Resolve changed AllGroups to %v", got.AllGroups)
 			}
 		})
+	}
+}
+
+func TestSetTenantRulesAndGlobalFallback(t *testing.T) {
+	own := config.Access{Admins: []string{"ta"}, Rules: []config.AccessRule{{Collection: "*", Path: "**", Read: []string{"t"}, Write: []string{"t"}}}}
+	global := config.Access{Admins: []string{"ga"}, Rules: []config.AccessRule{{Collection: "*", Path: "**", Read: []string{"g"}, Write: []string{"g"}}}}
+	s, err := NewSet(global, []config.TenantConfig{
+		{Name: "a", Groups: []string{"x"}, Access: own},
+		{Name: "b", Groups: []string{"y"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := rag.DocRef{Collection: "c", Path: "p.md"}
+	if st, _ := s.For("a").Match(ref); st.Read[0] != "t" {
+		t.Fatalf("tenant a stamp = %+v, want its own rules", st)
+	}
+	for _, tn := range []rag.TenantID{"b", "default", "unknown"} {
+		if st, _ := s.For(tn).Match(ref); st.Read[0] != "g" {
+			t.Fatalf("tenant %s stamp = %+v, want the global rules", tn, st)
+		}
+	}
+	if s.For("b").Hash() != s.For("default").Hash() || s.For("a").Hash() == s.For("b").Hash() {
+		t.Fatal("hashes: want b == global and a distinct")
+	}
+	if !s.For("a").Resolve(rag.Principal{Groups: []string{"ta"}}).Admin || s.For("a").Resolve(rag.Principal{Groups: []string{"ga"}}).Admin {
+		t.Fatal("tenant a admins must be its own, not the global ones")
+	}
+}
+
+func TestNewSetNamesTenantWithBadGlob(t *testing.T) {
+	_, err := NewSet(config.Access{}, []config.TenantConfig{{Name: "a", Access: config.Access{Rules: []config.AccessRule{{Collection: "[", Path: "**"}}}}})
+	if err == nil || !strings.Contains(err.Error(), `"a"`) {
+		t.Fatalf("err = %v, want tenant name", err)
 	}
 }
