@@ -45,7 +45,7 @@ type OIDCConfig struct {
 	SigningAlgs []string
 	// Map turns the claims of the verified ID token into a principal (tenant,
 	// groups); Select then sets the request's tenant from the session and the
-	// rag.TenantHeader value (nil keeps the session tenant) and Resolve
+	// rag.TenantHeader value (required with Map) and Resolve
 	// applies the admin rules, both on every request.
 	Map     func(claims map[string]any, subject string) (rag.Principal, error)
 	Select  func(p rag.Principal, selected string) (rag.Principal, error)
@@ -74,8 +74,8 @@ func NewOIDC(ctx context.Context, c OIDCConfig) (*OIDC, error) {
 	if c.Resolve == nil {
 		c.Resolve = func(p rag.Principal) rag.Principal { return p }
 	}
-	if c.Select == nil {
-		c.Select = func(p rag.Principal, _ string) (rag.Principal, error) { return p, nil }
+	if c.Map != nil && c.Select == nil {
+		return nil, errors.New("oidc: Select is required with Map (a session must never carry an unselected tenant)")
 	}
 	client := &http.Client{Timeout: httpTimeout}
 	p, err := oidc.NewProvider(oidc.ClientContext(ctx, client), c.Issuer)
@@ -180,6 +180,9 @@ func (o *OIDC) Authenticate(r *http.Request) (rag.Principal, error) {
 	p, err := o.c.Select(rag.Principal{Subject: s.Subject, TenantID: rag.TenantID(s.Tenant), Groups: s.Groups}, r.Header.Get(rag.TenantHeader))
 	if err != nil {
 		return rag.Principal{}, err
+	}
+	if p.TenantID == "" {
+		return rag.Principal{}, fmt.Errorf("%w: no tenant", rag.ErrForbidden)
 	}
 	return o.c.Resolve(p), nil
 }

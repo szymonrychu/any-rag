@@ -417,3 +417,13 @@ func TestTenantsAreGrantedByGroupsAndSelectedByHeader(t *testing.T) {
 		})
 	}
 }
+
+func TestSelectRefusesAnEmptyTenant(t *testing.T) {
+	v, err := auth.New(context.Background(), config.Auth{OIDC: config.OIDC{Issuer: authtest.New(t).URL, Audience: authtest.Audience}}, config.Tenancy{}, func(p rag.Principal) rag.Principal { return p })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := v.Select(rag.Principal{Subject: "s"}, ""); !errors.Is(err, rag.ErrForbidden) {
+		t.Fatalf("empty tenant err = %v, want ErrForbidden", err)
+	}
+}

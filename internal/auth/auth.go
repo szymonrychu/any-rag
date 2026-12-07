@@ -204,6 +204,9 @@ func (v *Verifier) Tenants(groups []string) []rag.TenantID {
 // p is returned as is and selected ignored.
 func (v *Verifier) Select(p rag.Principal, selected string) (rag.Principal, error) {
 	if len(v.tenancy.Tenants) == 0 {
+		if p.TenantID == "" {
+			return rag.Principal{}, fmt.Errorf("%w: no tenant", rag.ErrForbidden)
+		}
 		return p, nil
 	}
 	granted := v.Tenants(p.Groups)

@@ -3,16 +3,21 @@ package api_test
 import (
 	"context"
 	"io"
+	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/szymonrychu/any-rag/internal/api"
 	"github.com/szymonrychu/any-rag/internal/auth"
 	"github.com/szymonrychu/any-rag/internal/auth/authtest"
 	"github.com/szymonrychu/any-rag/internal/config"
 	"github.com/szymonrychu/any-rag/internal/embed"
 	"github.com/szymonrychu/any-rag/internal/engine"
+	"github.com/szymonrychu/any-rag/internal/mcpserver"
+	"github.com/szymonrychu/any-rag/internal/rag"
 )
 
 func TestTenantsAreSelectedByTokenGroupsAndIsolated(t *testing.T) {
@@ -39,7 +44,14 @@ func TestTenantsAreSelectedByTokenGroupsAndIsolated(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ts := newTestServer(t, e, v.Authenticate)
+	mcpH := mcpserver.Handler(e, func(ctx context.Context) (rag.Principal, error) {
+		if p, ok := api.PrincipalFrom(ctx); ok {
+			return p, nil
+		}
+		return rag.Principal{}, rag.ErrUnauthenticated
+	}, slog.New(slog.DiscardHandler), mcpserver.Options{})
+	ts := httptest.NewServer(api.New(api.Options{Service: e, Auth: v.Authenticate, MCP: mcpH}).Handler())
+	t.Cleanup(ts.Close)
 	call := func(method, path string, groups []string, selected, body string, want int) {
 		t.Helper()
 		req, _ := http.NewRequest(method, ts.URL+"/api/v1"+path, strings.NewReader(body))
@@ -79,4 +91,31 @@ func TestTenantsAreSelectedByTokenGroupsAndIsolated(t *testing.T) {
 	call("GET", "/collections", []string{"others"}, "", "", http.StatusForbidden)
 	call("GET", "/collections", both, "", "", http.StatusForbidden)
 	call("GET", "/collections", acme, "beta", "", http.StatusForbidden)
+
+	// /mcp shares the principal: 403 when ambiguous, tenant-scoped with the header.
+	mcpSearch := func(groups []string, selected string) (int, string) {
+		t.Helper()
+		body := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"search","arguments":{"query":"plan"}}}`
+		req, _ := http.NewRequest("POST", ts.URL+api.MCPPath, strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+iss.Token(t, map[string]any{"groups": groups}))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json, text/event-stream")
+		if selected != "" {
+			req.Header.Set(rag.TenantHeader, selected)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		b, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(b)
+	}
+	if code, b := mcpSearch(both, ""); code != http.StatusForbidden {
+		t.Fatalf("mcp ambiguous = %d, want 403; %s", code, b)
+	}
+	code, b := mcpSearch(both, "beta")
+	if code != http.StatusOK || !strings.Contains(b, "beta.md") || strings.Contains(b, "acme.md") {
+		t.Fatalf("mcp beta = %d %s, want only beta.md", code, b)
+	}
 }
