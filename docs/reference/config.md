@@ -38,6 +38,13 @@ Load order: defaults, YAML file (`--config`, `ANY_RAG_CONFIG`, `./any-rag.yaml`,
 | `auth.claims.tenant` | `ANY_RAG_AUTH__CLAIMS__TENANT` | string |  | Token claim that carries the tenant (same path syntax as groups); empty means tenancy.default_tenant. |
 | `tenancy.default_tenant` | `ANY_RAG_TENANCY__DEFAULT_TENANT` | string | `default` | Tenant used when no tenant claim is mapped. |
 | `tenancy.require_claim` | `ANY_RAG_TENANCY__REQUIRE_CLAIM` | bool | `false` | Reject tokens that lack the tenant claim. |
+| `tenancy.tenants[].name` | YAML only | string |  | Tenant id: lowercase letters, digits, - and _, at most 64 characters; unique. |
+| `tenancy.tenants[].groups` | YAML only | list of string |  | Token groups admitted to the tenant; at least one, never *. |
+| `tenancy.tenants[].access.admins` | YAML only | list of string |  | Groups with full access to every collection. |
+| `tenancy.tenants[].access.rules[].collection` | YAML only | string |  | Collection glob the rule applies to; * matches all. Case-sensitive. |
+| `tenancy.tenants[].access.rules[].path` | YAML only | string |  | Document path glob; ** matches any depth, zero or more segments, so docs/** also matches docs itself; **.md is not recursive (only a whole ** segment is) and an empty path segment matches only **. Case-sensitive. |
+| `tenancy.tenants[].access.rules[].read` | YAML only | list of string |  | Groups allowed to read matching documents; empty hides them from everyone but admins. |
+| `tenancy.tenants[].access.rules[].write` | YAML only | list of string |  | Groups allowed to write matching documents. |
 | `local.principal.subject` | `ANY_RAG_LOCAL__PRINCIPAL__SUBJECT` | string | `local` | Subject name. |
 | `local.principal.groups` | `ANY_RAG_LOCAL__PRINCIPAL__GROUPS` | list of string | `*` | Group memberships; * (local only) matches every rule group; a document stamped * is readable by no one, and * is rejected in access.admins and rule groups. |
 | `remote.url` | `ANY_RAG_REMOTE__URL` | string |  | Base URL of a remote any-rag instance; when set, commands run against it. |

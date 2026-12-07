@@ -110,6 +110,33 @@ func (c Config) Validate() error {
 	if c.Tenancy.RequireClaim && c.Auth.Claims.Tenant == "" {
 		bad("tenancy.require_claim: needs auth.claims.tenant")
 	}
+	if len(c.Tenancy.Tenants) > 0 {
+		if c.Auth.Claims.Tenant != "" {
+			bad("auth.claims.tenant: mutually exclusive with tenancy.tenants")
+		}
+		if c.Tenancy.RequireClaim {
+			bad("tenancy.require_claim: incompatible with tenancy.tenants")
+		}
+	}
+	tenants := map[string]bool{}
+	for i, t := range c.Tenancy.Tenants {
+		p := fmt.Sprintf("tenancy.tenants[%d]", i)
+		if !rag.TenantID(t.Name).Valid() {
+			bad("%s.name: %q must match %s", p, t.Name, rag.TenantPattern)
+		} else if tenants[t.Name] {
+			bad("%s.name: %q is duplicated", p, t.Name)
+		}
+		tenants[t.Name] = true
+		if len(t.Groups) == 0 {
+			bad("%s.groups: at least one group required", p)
+		}
+		if slices.Contains(t.Groups, rag.WildcardGroup) {
+			bad("%s.groups: group %q is reserved for local.principal.groups", p, rag.WildcardGroup)
+		}
+		if err := t.Access.Validate(); err != nil {
+			bad("%s.%w", p, err)
+		}
+	}
 	if err := c.Access.Validate(); err != nil {
 		errs = append(errs, err)
 	}
