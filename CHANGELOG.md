@@ -1,9 +1,13 @@
 # Changelog
 
-## Unreleased
+## v0.5.0 - 2026-12-07
+
+Multitenancy (S-270): tenants declared in config, per-tenant access, explicit selection and a per-tenant local store ([guide](docs/guides/multitenancy.md)).
+
+### Added
 
 - Local tenant: `--tenant` and `ANY_RAG_TENANT` (the variable wins over the flag) set the tenant of the local principal; everything else stays user-level config. With the sqlite driver the store is then `<data_dir>/tenants/<tenant>.db` (directory mode 0700), so tenants never share a file; unset keeps `any-rag.db`. An invalid name is a config error (exit 78). `whoami` also prints the local `database` file. In remote client mode the tenant is sent as `X-Any-Rag-Tenant` on every request (selection only; the server validates it).
-- Added `tenancy.tenants` to the config: tenants declared in config, each with groups and an optional access block (multitenancy config only; behaviour arrives in later PRs of S-270).
+- `tenancy.tenants` in the config: tenants declared in config, each with groups and an optional access block.
 - Access rules are per tenant: a tenant in `tenancy.tenants` with its own `access` block uses it for admins, write checks, stamping and the ACL restamp (hash compared per tenant, so changing one tenant restamps only that tenant); an empty block uses the global `access`.
 - With `tenancy.tenants` set, `/api`, `/mcp` and the web UI map the caller's groups (after `groups_prefix` and `groups_map`) to the tenants they grant: one grant is that tenant; several need the `X-Any-Rag-Tenant` request header naming one of them; no grant, no selection among several, or a selection that is not granted is 403. Without tenants the header is ignored.
 - The web UI shows a tenant picker (`POST /auth/tenant`, CSRF-checked) when the signed-in user's groups grant several tenants. The choice is kept in a sealed cookie for the rest of the session and selects the tenant of every UI request; a choice the user is no longer granted is 403. Users with one tenant, and setups without `tenancy.tenants`, see no change.
