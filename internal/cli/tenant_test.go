@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -26,6 +27,7 @@ type whoamiOut struct {
 func tenantRun(t *testing.T, home, env string, args ...string) (string, error) {
 	t.Helper()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv(config.TenantEnv, env)
 	var out bytes.Buffer
 	root := cli.NewRootCmd(cli.WithEngineOptions(engine.WithLocalFactory(func(config.Embedder) (embed.Embedder, error) { return constEmbedder{}, nil })))
@@ -62,8 +64,11 @@ func TestLocalTenantPrecedenceAndDatabaseFile(t *testing.T) {
 		})
 	}
 	st, err := os.Stat(filepath.Join(data, "tenants"))
-	if err != nil || st.Mode().Perm() != 0o700 {
-		t.Fatalf("tenants dir = %v, %v; want mode 0700", st, err)
+	if err != nil {
+		t.Fatalf("tenants dir: %v", err)
+	}
+	if runtime.GOOS != "windows" && st.Mode().Perm() != 0o700 {
+		t.Fatalf("tenants dir mode = %v; want 0700", st.Mode().Perm())
 	}
 }
 
