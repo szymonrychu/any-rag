@@ -32,8 +32,9 @@ func openWith(cmd *cobra.Command, cfg *config.Config) (rag.Service, rag.Principa
 		if errors.Is(err, config.ErrInvalid) {
 			err = &ConfigError{Err: err}
 		}
-		if t, ok := svc.(interface{ WithTenant(string) rag.Service }); ok && localTenant(cmd) != "" {
-			svc = t.WithTenant(localTenant(cmd))
+		tenant := localTenant(cmd)
+		if t, ok := svc.(interface{ WithTenant(string) rag.Service }); ok && tenant != "" {
+			svc = t.WithTenant(tenant)
 		}
 		return svc, p, func() error { return nil }, err
 	}
