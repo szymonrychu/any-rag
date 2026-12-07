@@ -125,8 +125,9 @@ func (c Config) Validate() error {
 			bad("%s.name: %q must match %s", p, t.Name, rag.TenantPattern)
 		} else if tenants[t.Name] {
 			bad("%s.name: %q is duplicated", p, t.Name)
+		} else {
+			tenants[t.Name] = true
 		}
-		tenants[t.Name] = true
 		if len(t.Groups) == 0 {
 			bad("%s.groups: at least one group required", p)
 		}

@@ -515,7 +515,7 @@
         },
         "access": {
           "$ref": "#/$defs/Access",
-          "description": "Access control within the tenant, same shape as the top-level access; empty means no admins and no rules."
+          "description": "Access control within the tenant, same shape as the top-level access; an empty block falls back to the top-level access block."
         }
       },
       "additionalProperties": false,

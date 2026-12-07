@@ -106,7 +106,7 @@ type Tenancy struct {
 type TenantConfig struct {
 	Name   string   `koanf:"name" yaml:"name"`     // Tenant id: lowercase letters, digits, - and _, at most 64 characters; unique.
 	Groups []string `koanf:"groups" yaml:"groups"` // Token groups admitted to the tenant; at least one, never *.
-	Access Access   `koanf:"access" yaml:"access"` // Access control within the tenant, same shape as the top-level access; empty means no admins and no rules.
+	Access Access   `koanf:"access" yaml:"access"` // Access control within the tenant, same shape as the top-level access; an empty block falls back to the top-level access block.
 }
 
 // Local is the identity used by local, unauthenticated commands.
