@@ -32,7 +32,8 @@ func newServeCmd(deps *rootDeps) *cobra.Command {
 		Use:   "serve",
 		Short: "Run the HTTP service (API and queue worker, per server.roles)",
 		Long: "Serve the HTTP API and run queue workers, as selected by server.roles.\n\n" +
-			"With auth.oidc.issuer set every API request needs a bearer token from that issuer. Without it every client acts as the local principal, so a listen address that is not loopback is refused unless --insecure is given.",
+			"With auth.oidc.issuer set every API request needs a bearer token from that issuer. Without it every client acts as the local principal, so a listen address that is not loopback is refused unless --insecure is given.\n\n" +
+			"A local tenant (--tenant or ANY_RAG_TENANT) also applies to serve: it becomes the server's default tenant and selects the per-tenant sqlite file.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			cfg, err := loadConfig(cmd)

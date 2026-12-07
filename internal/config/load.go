@@ -17,6 +17,8 @@ import (
 	"github.com/knadh/koanf/providers/structs"
 	"github.com/knadh/koanf/v2"
 	"gopkg.in/yaml.v3"
+
+	"github.com/szymonrychu/any-rag/internal/rag"
 )
 
 const (
@@ -24,7 +26,9 @@ const (
 	envPath   = "ANY_RAG_CONFIG"
 	// envSessionKey is a documented non-key variable read as a ${VAR} source.
 	envSessionKey = "ANY_RAG_UI_SESSION_KEY"
-	fileName      = "any-rag.yaml"
+	// TenantEnv names the variable that sets the local tenant; it is not a config key.
+	TenantEnv = "ANY_RAG_TENANT"
+	fileName  = "any-rag.yaml"
 )
 
 // Options controls Load.
@@ -33,6 +37,40 @@ type Options struct {
 	Path string
 	// Flags holds the command-line overrides keyed by flag name, see FlagKeys.
 	Flags map[string]string
+	// Tenant is the local tenant (see ResolveTenant); empty keeps the user-level default.
+	Tenant string
+}
+
+// ResolveTenant is the local tenant: ANY_RAG_TENANT wins over the --tenant
+// flag value, deliberately, so a shell or CI environment pins the tenant of
+// every command whatever flags a wrapper script passes.
+func ResolveTenant(flag string) string {
+	if v := os.Getenv(TenantEnv); v != "" {
+		return v
+	}
+	return flag
+}
+
+// TenantDatabasePath is the SQLite file of a local tenant: <data_dir>/tenants/<tenant>.db.
+func TenantDatabasePath(tenant string) string {
+	return filepath.Join(dataDir(), "tenants", tenant+".db")
+}
+
+// applyTenant makes tenant the identity of the local principal and, with the
+// sqlite driver, moves the store to the tenant's own file. Everything else
+// stays as configured.
+func (c *Config) applyTenant(tenant string) error {
+	if tenant == "" {
+		return nil
+	}
+	if !rag.TenantID(tenant).Valid() {
+		return fmt.Errorf("tenant %q: must match [a-z0-9_-]{1,64}: %w", tenant, ErrInvalid)
+	}
+	c.Tenancy.DefaultTenant = tenant
+	if c.Database.Driver == "sqlite" {
+		c.Database.URL = "file:" + TenantDatabasePath(tenant)
+	}
+	return nil
 }
 
 // FlagKeys maps override flag names to config key paths.
@@ -94,6 +132,9 @@ func Load(opts Options) (*Config, []string, error) {
 	if len(md.Unused) > 0 {
 		unused := slices.Sorted(slices.Values(md.Unused))
 		return nil, nil, fmt.Errorf("decode config: unknown config key(s): %s", strings.Join(unused, ", "))
+	}
+	if err := cfg.applyTenant(opts.Tenant); err != nil {
+		return nil, nil, err
 	}
 	if err := cfg.Validate(); err != nil {
 		return nil, nil, err
@@ -170,7 +211,7 @@ func envOverrides(environ []string, sources map[string]bool) (map[string]any, []
 			continue
 		}
 		if !strings.Contains(name, "__") {
-			if name != envPath && name != envSessionKey && !sources[name] {
+			if name != envPath && name != envSessionKey && name != TenantEnv && !sources[name] {
 				ignored = append(ignored, name)
 			}
 			continue

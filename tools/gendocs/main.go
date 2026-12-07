@@ -192,7 +192,9 @@ func renderConfig(comments map[string]string) (string, error) {
 	b.WriteString("Load order: defaults, YAML file (`--config`, `ANY_RAG_CONFIG`, `./any-rag.yaml`, user config dir), ")
 	b.WriteString("ENV, flags. ENV names are `ANY_RAG_` plus the key path upper-cased with `__` between levels. ")
 	b.WriteString("List values from ENV are comma-separated. Keys under a map (`<name>`) or inside a list (`[]`) ")
-	b.WriteString("cannot be set from ENV; use YAML. `${VAR}` and `${VAR:-default}` expand in YAML strings.\n\n")
+	b.WriteString("cannot be set from ENV; use YAML. `${VAR}` and `${VAR:-default}` expand in YAML strings. ")
+	b.WriteString("The local tenant identity comes from `ANY_RAG_TENANT` over `--tenant` over `tenancy.default_tenant`; ")
+	b.WriteString("a set local tenant with the sqlite driver uses `<data_dir>/tenants/<tenant>.db`.\n\n")
 	b.WriteString("| Key | ENV | Type | Default | Description |\n|---|---|---|---|---|\n")
 	for _, r := range rows {
 		env := "`" + r.env + "`"

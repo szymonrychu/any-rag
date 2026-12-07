@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Local tenant: `--tenant` and `ANY_RAG_TENANT` (the variable wins over the flag) set the tenant of the local principal; everything else stays user-level config. With the sqlite driver the store is then `<data_dir>/tenants/<tenant>.db` (directory mode 0700), so tenants never share a file; unset keeps `any-rag.db`. An invalid name is a config error (exit 78). `whoami` also prints the local `database` file. In remote client mode the tenant is sent as `X-Any-Rag-Tenant` on every request (selection only; the server validates it).
 - Added `tenancy.tenants` to the config: tenants declared in config, each with groups and an optional access block (multitenancy config only; behaviour arrives in later PRs of S-270).
 - Access rules are per tenant: a tenant in `tenancy.tenants` with its own `access` block uses it for admins, write checks, stamping and the ACL restamp (hash compared per tenant, so changing one tenant restamps only that tenant); an empty block uses the global `access`.
 - With `tenancy.tenants` set, `/api`, `/mcp` and the web UI map the caller's groups (after `groups_prefix` and `groups_map`) to the tenants they grant: one grant is that tenant; several need the `X-Any-Rag-Tenant` request header naming one of them; no grant, no selection among several, or a selection that is not granted is 403. Without tenants the header is ignored.
