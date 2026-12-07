@@ -87,7 +87,7 @@ func runServe(ctx context.Context, cmd *cobra.Command, cfg *config.Config, deps 
 		if cfg.Server.Has(config.RoleUI) {
 			login, err = web.NewOIDC(ctx, web.OIDCConfig{
 				Issuer: iss, ClientID: cfg.Auth.OIDC.ClientID, RedirectURL: strings.TrimRight(cfg.Server.PublicURL, "/") + "/auth/callback",
-				SessionKey: cfg.UI.SessionKey, SigningAlgs: auth.SigningAlgs, Map: v.MapClaims, Resolve: e.Resolve,
+				SessionKey: cfg.UI.SessionKey, SigningAlgs: auth.SigningAlgs, Map: v.MapClaims, Select: v.Select, Resolve: e.Resolve,
 			})
 			if err != nil {
 				return err

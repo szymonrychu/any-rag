@@ -5,6 +5,7 @@ info:
   description: >-
     Hand-maintained; internal/api tests check that it documents exactly the routes
     the server registers and validate real requests and responses against it. Errors are JSON objects with an "error" string.
+    With tenancy.tenants set, a caller whose groups grant several tenants names one in the X-Any-Rag-Tenant request header.
 paths:
   /healthz:
     get:
@@ -232,7 +233,7 @@ components:
   responses:
     E400: {description: Invalid request, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
     E401: {description: Unauthenticated, headers: {WWW-Authenticate: {description: 'With token authentication: Bearer resource_metadata="<server.public_url>/.well-known/oauth-protected-resource"', schema: {type: string}}}, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
-    E403: {description: "Forbidden: missing write group, or a required tenant claim is absent", content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+    E403: {description: "Forbidden: missing write group, a required tenant claim is absent, or no tenant is granted or selected (X-Any-Rag-Tenant)", content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
     E404: {description: Not found, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
     E409: {description: Already exists, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
     E413: {description: Request body too large, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}

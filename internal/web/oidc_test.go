@@ -51,14 +51,16 @@ type loginEnv struct {
 }
 
 // startLogin mounts the UI with OIDC login against an in-test issuer; the
-// client plays the browser (cookie jar, no automatic redirects).
-func startLogin(t *testing.T, now func() time.Time) *loginEnv {
+// client plays the browser (cookie jar, no automatic redirects). tenancy
+// defaults to the default tenant only.
+func startLogin(t *testing.T, now func() time.Time, tenancy ...config.Tenancy) *loginEnv {
 	t.Helper()
 	iss := authtest.New(t)
 	iss.SetLogin(map[string]any{"sub": "alice", "groups": []string{"eng"}})
 	ctx := context.Background()
+	tenancy = append(tenancy, config.Tenancy{DefaultTenant: "default"})
 	v, err := auth.New(ctx, config.Auth{OIDC: config.OIDC{Issuer: iss.URL, Audience: authtest.Audience}, Claims: config.Claims{Groups: "groups"}},
-		config.Tenancy{DefaultTenant: "default"}, func(p rag.Principal) rag.Principal { return p })
+		tenancy[0], func(p rag.Principal) rag.Principal { return p })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,7 +69,7 @@ func startLogin(t *testing.T, now func() time.Time) *loginEnv {
 	ts := httptest.NewUnstartedServer(nil)
 	cfg := web.OIDCConfig{
 		Issuer: iss.URL, ClientID: testClientID, RedirectURL: "http://" + ts.Listener.Addr().String() + "/auth/callback",
-		SessionKey: testKey, SigningAlgs: auth.SigningAlgs, Map: v.MapClaims, Resolve: func(p rag.Principal) rag.Principal { return p }, Now: now,
+		SessionKey: testKey, SigningAlgs: auth.SigningAlgs, Map: v.MapClaims, Select: v.Select, Resolve: func(p rag.Principal) rag.Principal { return p }, Now: now,
 	}
 	login, err := web.NewOIDC(ctx, cfg)
 	if err != nil {
@@ -130,6 +132,28 @@ func TestLoginRoundTripGivesThePrincipalFromTheSession(t *testing.T) {
 	// The session carries the next request: no second trip to the issuer.
 	if resp, _ := get(t, e.client, e.base+"/collections"); resp.StatusCode != http.StatusOK {
 		t.Errorf("second request = %d, want 200", resp.StatusCode)
+	}
+}
+
+func TestSessionTenantComesFromGroupsAndTheSelectionHeader(t *testing.T) {
+	e := startLogin(t, nil, config.Tenancy{DefaultTenant: "default", Tenants: []config.TenantConfig{
+		{Name: "acme", Groups: []string{"eng"}}, {Name: "beta", Groups: []string{"ops"}},
+	}})
+	e.login(t)
+	if p := e.svc.principal(); p.TenantID != "acme" {
+		t.Errorf("principal = %+v, want tenant acme", p)
+	}
+	for header, want := range map[string]int{"acme": http.StatusOK, "beta": http.StatusForbidden} {
+		req, _ := http.NewRequest("GET", e.base+"/collections", nil)
+		req.Header.Set(rag.TenantHeader, header)
+		resp, err := e.client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != want {
+			t.Errorf("%s = %d, want %d", header, resp.StatusCode, want)
+		}
 	}
 }
 

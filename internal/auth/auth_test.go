@@ -355,3 +355,75 @@ func TestKeyRefetchesAreFlooredPerInterval(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestTenantsAreGrantedByGroupsAndSelectedByHeader(t *testing.T) {
+	iss := authtest.New(t)
+	ctx := context.Background()
+	a := config.Auth{
+		OIDC:   config.OIDC{Issuer: iss.URL, Audience: authtest.Audience},
+		Claims: config.Claims{Groups: "groups", GroupsPrefix: "/", GroupsMap: map[string]string{"idp-acme": "acme-users"}},
+	}
+	tenancy := config.Tenancy{DefaultTenant: "default", Tenants: []config.TenantConfig{
+		{Name: "acme", Groups: []string{"acme-users", "acme-admins"}},
+		{Name: "beta", Groups: []string{"beta-users"}},
+	}}
+	resolve := func(p rag.Principal) rag.Principal { return p }
+	multi, err := auth.New(ctx, a, tenancy, resolve)
+	if err != nil {
+		t.Fatal(err)
+	}
+	single, err := auth.New(ctx, a, config.Tenancy{DefaultTenant: "default"}, resolve)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name    string
+		v       *auth.Verifier
+		groups  []any
+		header  string
+		tenant  rag.TenantID
+		granted []rag.TenantID
+	}{
+		{name: "one grant, mapped group", v: multi, groups: []any{"/idp-acme"}, tenant: "acme", granted: []rag.TenantID{"acme"}},
+		{name: "one grant, selected", v: multi, groups: []any{"beta-users"}, header: "beta", tenant: "beta", granted: []rag.TenantID{"beta"}},
+		{name: "two grants, selected", v: multi, groups: []any{"acme-admins", "beta-users"}, header: "beta", tenant: "beta", granted: []rag.TenantID{"acme", "beta"}},
+		{name: "two grants, no selection", v: multi, groups: []any{"acme-admins", "beta-users"}, granted: []rag.TenantID{"acme", "beta"}},
+		{name: "selection not granted", v: multi, groups: []any{"acme-users"}, header: "beta", granted: []rag.TenantID{"acme"}},
+		{name: "selection not declared", v: multi, groups: []any{"acme-users"}, header: "default", granted: []rag.TenantID{"acme"}},
+		{name: "no grant", v: multi, groups: []any{"others"}},
+		{name: "no tenants: header ignored", v: single, groups: []any{"beta-users"}, header: "beta", tenant: "default"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, _ := http.NewRequest("GET", "http://example.com/", nil)
+			r.Header.Set("Authorization", "Bearer "+iss.Token(t, map[string]any{"sub": "alice", "groups": tc.groups}))
+			if tc.header != "" {
+				r.Header.Set(rag.TenantHeader, tc.header)
+			}
+			p, err := tc.v.Authenticate(r)
+			if tc.tenant == "" {
+				if !errors.Is(err, rag.ErrForbidden) {
+					t.Fatalf("err = %v, want ErrForbidden", err)
+				}
+			} else if err != nil || p.TenantID != tc.tenant {
+				t.Fatalf("principal = %+v, %v; want tenant %q", p, err, tc.tenant)
+			}
+			mapped, err := tc.v.MapClaims(map[string]any{"groups": tc.groups}, "alice")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := tc.v.Tenants(mapped.Groups); !slices.Equal(got, tc.granted) {
+				t.Fatalf("Tenants = %v, want %v", got, tc.granted)
+			}
+		})
+	}
+}
+
+func TestSelectRefusesAnEmptyTenant(t *testing.T) {
+	v, err := auth.New(context.Background(), config.Auth{OIDC: config.OIDC{Issuer: authtest.New(t).URL, Audience: authtest.Audience}}, config.Tenancy{}, func(p rag.Principal) rag.Principal { return p })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := v.Select(rag.Principal{Subject: "s"}, ""); !errors.Is(err, rag.ErrForbidden) {
+		t.Fatalf("empty tenant err = %v, want ErrForbidden", err)
+	}
+}
