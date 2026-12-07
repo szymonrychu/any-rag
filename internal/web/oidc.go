@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -26,11 +27,13 @@ import (
 const (
 	sessionCookie = "anyrag_session"
 	loginCookie   = "anyrag_login"
+	tenantCookie  = "anyrag_tenant"
 	loginTTL      = 10 * time.Minute
 	httpTimeout   = 10 * time.Second
 	loginPath     = "/auth/login"
 	callbackPath  = "/auth/callback"
 	logoutPath    = "/auth/logout"
+	tenantPath    = "/auth/tenant"
 	defaultNext   = "/collections"
 )
 
@@ -50,6 +53,9 @@ type OIDCConfig struct {
 	Map     func(claims map[string]any, subject string) (rag.Principal, error)
 	Select  func(p rag.Principal, selected string) (rag.Principal, error)
 	Resolve func(rag.Principal) rag.Principal
+	// Tenants lists the tenants a user's groups grant (nil without
+	// tenancy.tenants); with several the UI shows a picker.
+	Tenants func(groups []string) []rag.TenantID
 	Now     func() time.Time // time.Now when nil
 }
 
@@ -114,6 +120,14 @@ type session struct {
 	Expiry  int64    `json:"e"`
 }
 
+// tenantChoice is the picker cookie payload: the tenant a user chose, bound to
+// the subject and ending with the session.
+type tenantChoice struct {
+	Subject string `json:"s"`
+	Tenant  string `json:"t"`
+	Expiry  int64  `json:"e"`
+}
+
 // pending is the state of a login in progress.
 type pending struct {
 	State    string `json:"s"`
@@ -170,14 +184,15 @@ func (o *OIDC) setCookie(w http.ResponseWriter, name, value string, expires time
 // cookie, rag.ErrUnauthenticated when it is missing, forged or expired, and
 // the rag.ErrForbidden of Select when no tenant can be set.
 func (o *OIDC) Authenticate(r *http.Request) (rag.Principal, error) {
-	var s session
-	if err := o.open("session", r, sessionCookie, &s); err != nil {
-		return rag.Principal{}, rag.Unauthenticated{Reason: "no session"}
+	s, err := o.session(r)
+	if err != nil {
+		return rag.Principal{}, err
 	}
-	if s.Subject == "" || !o.c.Now().Before(time.Unix(s.Expiry, 0)) {
-		return rag.Principal{}, rag.Unauthenticated{Reason: "session expired"}
+	selected := r.Header.Get(rag.TenantHeader)
+	if selected == "" {
+		selected = o.chosen(r, s)
 	}
-	p, err := o.c.Select(rag.Principal{Subject: s.Subject, TenantID: rag.TenantID(s.Tenant), Groups: s.Groups}, r.Header.Get(rag.TenantHeader))
+	p, err := o.c.Select(rag.Principal{Subject: s.Subject, TenantID: rag.TenantID(s.Tenant), Groups: s.Groups}, selected)
 	if err != nil {
 		return rag.Principal{}, err
 	}
@@ -185,6 +200,66 @@ func (o *OIDC) Authenticate(r *http.Request) (rag.Principal, error) {
 		return rag.Principal{}, fmt.Errorf("%w: no tenant", rag.ErrForbidden)
 	}
 	return o.c.Resolve(p), nil
+}
+
+// session reads the live session of a request: rag.Unauthenticated when it
+// is missing, forged or expired.
+func (o *OIDC) session(r *http.Request) (session, error) {
+	var s session
+	if err := o.open("session", r, sessionCookie, &s); err != nil {
+		return session{}, rag.Unauthenticated{Reason: "no session"}
+	}
+	if s.Subject == "" || !o.c.Now().Before(time.Unix(s.Expiry, 0)) {
+		return session{}, rag.Unauthenticated{Reason: "session expired"}
+	}
+	return s, nil
+}
+
+// chosen is the tenant the picker stored for this session ("" when none). It
+// is not checked here: Select rejects a choice the user is no longer granted.
+func (o *OIDC) chosen(r *http.Request, s session) string {
+	var c tenantChoice
+	if o.open("tenant", r, tenantCookie, &c) != nil || c.Subject != s.Subject || !o.c.Now().Before(time.Unix(c.Expiry, 0)) {
+		return ""
+	}
+	return c.Tenant
+}
+
+// picker returns the tenants to offer and the one in force; nil unless the
+// session's groups grant several.
+func (o *OIDC) picker(r *http.Request) (granted []rag.TenantID, current string) {
+	s, err := o.session(r)
+	if err != nil || o.c.Tenants == nil {
+		return nil, ""
+	}
+	if granted = o.c.Tenants(s.Groups); len(granted) < 2 {
+		return nil, ""
+	}
+	current = o.chosen(r, s)
+	if !slices.Contains(granted, rag.TenantID(current)) {
+		current = ""
+	}
+	return granted, current
+}
+
+// choose stores the picked tenant; a tenant the session's groups do not grant
+// is rag.ErrForbidden and nothing is stored.
+func (o *OIDC) choose(w http.ResponseWriter, r *http.Request) error {
+	s, err := o.session(r)
+	if err != nil {
+		return err
+	}
+	t := r.PostFormValue("tenant")
+	if o.c.Tenants == nil || !slices.Contains(o.c.Tenants(s.Groups), rag.TenantID(t)) {
+		return fmt.Errorf("%w: tenant is not granted", rag.ErrForbidden)
+	}
+	v, err := o.seal("tenant", tenantChoice{Subject: s.Subject, Tenant: t, Expiry: s.Expiry})
+	if err != nil {
+		return err
+	}
+	o.setCookie(w, tenantCookie, v, time.Unix(s.Expiry, 0))
+	http.Redirect(w, r, safeNext(r.PostFormValue("next")), http.StatusSeeOther)
+	return nil
 }
 
 // authenticator is Authenticate, with requests that carry an Authorization
@@ -224,12 +299,22 @@ func (o *OIDC) routes(mux *http.ServeMux, h *handler) {
 			h.fail(w, r, errLogin)
 		}
 	})
+	mux.HandleFunc("POST "+tenantPath, func(w http.ResponseWriter, r *http.Request) {
+		err := h.checkCSRF(r)
+		if err == nil {
+			err = o.choose(w, r)
+		}
+		if err != nil {
+			h.fail(w, r, err)
+		}
+	})
 	mux.HandleFunc("POST "+logoutPath, func(w http.ResponseWriter, r *http.Request) {
 		if err := h.checkCSRF(r); err != nil {
 			h.fail(w, r, err)
 			return
 		}
 		o.setCookie(w, sessionCookie, "", time.Time{})
+		o.setCookie(w, tenantCookie, "", time.Time{})
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 	})
 }
@@ -284,6 +369,7 @@ func (o *OIDC) callback(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	o.setCookie(w, sessionCookie, v, id.Expiry)
+	o.setCookie(w, tenantCookie, "", time.Time{}) // a new login starts without a stored choice
 	http.Redirect(w, r, p.Next, http.StatusSeeOther)
 	return nil
 }
