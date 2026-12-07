@@ -97,8 +97,16 @@ type Claims struct {
 
 // Tenancy configures tenant derivation.
 type Tenancy struct {
-	DefaultTenant string `koanf:"default_tenant" yaml:"default_tenant"` // Tenant used when no tenant claim is mapped.
-	RequireClaim  bool   `koanf:"require_claim" yaml:"require_claim"`   // Reject tokens that lack the tenant claim.
+	DefaultTenant string         `koanf:"default_tenant" yaml:"default_tenant"` // Tenant used when no tenant claim is mapped.
+	RequireClaim  bool           `koanf:"require_claim" yaml:"require_claim"`   // Reject tokens that lack the tenant claim.
+	Tenants       []TenantConfig `koanf:"tenants" yaml:"tenants"`               // Tenants declared in config; a caller selects one of those its groups admit. Mutually exclusive with auth.claims.tenant and tenancy.require_claim.
+}
+
+// TenantConfig declares one tenant and the groups admitted to it.
+type TenantConfig struct {
+	Name   string   `koanf:"name" yaml:"name"`     // Tenant id: lowercase letters, digits, - and _, at most 64 characters; unique.
+	Groups []string `koanf:"groups" yaml:"groups"` // Token groups admitted to the tenant; at least one, never *.
+	Access Access   `koanf:"access" yaml:"access"` // Access control within the tenant, same shape as the top-level access; an empty block falls back to the top-level access block.
 }
 
 // Local is the identity used by local, unauthenticated commands.

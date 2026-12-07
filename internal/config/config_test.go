@@ -551,3 +551,40 @@ func TestValidateRejectsMalformedDefaultTenant(t *testing.T) {
 		t.Fatalf("64-character default tenant: %v", err)
 	}
 }
+
+func TestValidateTenancyTenants(t *testing.T) {
+	ok := func() config.Config {
+		cfg := config.Default()
+		cfg.Tenancy.Tenants = []config.TenantConfig{
+			{Name: "acme", Groups: []string{"acme-staff"}},
+			{Name: "globex", Groups: []string{"g1", "g2"}, Access: config.Access{Admins: []string{"g1"}}},
+		}
+		return cfg
+	}
+	if err := ok().Validate(); err != nil {
+		t.Fatalf("valid tenants: %v", err)
+	}
+	for name, tc := range map[string]struct {
+		mutate func(*config.Config)
+		want   string
+	}{
+		"bad name":       {func(c *config.Config) { c.Tenancy.Tenants[0].Name = "Acme" }, "tenancy.tenants[0].name"},
+		"duplicate name": {func(c *config.Config) { c.Tenancy.Tenants[1].Name = "acme" }, "tenancy.tenants[1].name"},
+		"no groups":      {func(c *config.Config) { c.Tenancy.Tenants[0].Groups = nil }, "tenancy.tenants[0].groups"},
+		"wildcard group": {func(c *config.Config) { c.Tenancy.Tenants[1].Groups = []string{"g1", "*"} }, "tenancy.tenants[1].groups"},
+		"claim tenant":   {func(c *config.Config) { c.Auth.Claims.Tenant = "org" }, "auth.claims.tenant"},
+		"require claim":  {func(c *config.Config) { c.Tenancy.RequireClaim = true }, "tenancy.require_claim"},
+		"bad access": {func(c *config.Config) {
+			c.Tenancy.Tenants[1].Access.Rules = []config.AccessRule{{Collection: "*", Path: "docs/[x"}}
+		}, "tenancy.tenants[1].access"},
+		"wildcard admin": {func(c *config.Config) { c.Tenancy.Tenants[0].Access.Admins = []string{"*"} }, "tenancy.tenants[0].access"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg := ok()
+			tc.mutate(&cfg)
+			if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("error %v, want mention of %s", err, tc.want)
+			}
+		})
+	}
+}

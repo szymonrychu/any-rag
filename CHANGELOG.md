@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added `tenancy.tenants` to the config: tenants declared in config, each with groups and an optional access block (multitenancy config only; behaviour arrives in later PRs of S-270).
+
 ## v0.4.0 - 2026-12-06
 
 Typed links between documents (S-250): a fixed relation set, a graph search method, a graph map in every surface and links in sync.

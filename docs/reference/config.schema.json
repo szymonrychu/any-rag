@@ -487,11 +487,40 @@
         "require_claim": {
           "type": "boolean",
           "description": "Reject tokens that lack the tenant claim."
+        },
+        "tenants": {
+          "items": {
+            "$ref": "#/$defs/TenantConfig"
+          },
+          "type": "array",
+          "description": "Tenants declared in config; a caller selects one of those its groups admit. Mutually exclusive with auth.claims.tenant and tenancy.require_claim."
         }
       },
       "additionalProperties": false,
       "type": "object",
       "description": "Tenancy configures tenant derivation."
+    },
+    "TenantConfig": {
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Tenant id: lowercase letters, digits, - and _, at most 64 characters; unique."
+        },
+        "groups": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "Token groups admitted to the tenant; at least one, never *."
+        },
+        "access": {
+          "$ref": "#/$defs/Access",
+          "description": "Access control within the tenant, same shape as the top-level access; an empty block falls back to the top-level access block."
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "description": "TenantConfig declares one tenant and the groups admitted to it."
     },
     "UI": {
       "properties": {
