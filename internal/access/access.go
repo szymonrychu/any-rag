@@ -144,6 +144,3 @@ func (s *Set) For(t rag.TenantID) *Rules {
 	}
 	return s.global
 }
-
-// Global returns the global rules.
-func (s *Set) Global() *Rules { return s.global }
