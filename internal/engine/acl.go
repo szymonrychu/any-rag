@@ -35,14 +35,16 @@ func EnqueueRestamp(ctx context.Context, st store.Store, rules *access.Rules, p 
 }
 
 // RestampHandler runs restamp_acl jobs: it rewrites the groups of the tenant's
-// stale documents from rules. A job queued for another rules hash (an older
-// config) completes as a no-op: the current config enqueues its own.
-func RestampHandler(st store.Store, rules *access.Rules) queue.Handler {
+// stale documents from the rules of the job's tenant. A job queued for another
+// rules hash (an older config) completes as a no-op: the current config
+// enqueues its own.
+func RestampHandler(st store.Store, set *access.Set) queue.Handler {
 	return func(ctx context.Context, j queue.Claimed) error {
 		var pl restampPayload
 		if err := json.Unmarshal(j.Payload, &pl); err != nil {
 			return queue.Permanent(fmt.Errorf("restamp_acl payload: %w", err))
 		}
+		rules := set.For(j.TenantID)
 		if pl.Hash != rules.Hash() {
 			return nil
 		}

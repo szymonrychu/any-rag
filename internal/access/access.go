@@ -109,3 +109,38 @@ func globMatch(pat, segs []string) bool {
 	}
 	return globMatch(pat[1:], segs[1:])
 }
+
+// Set holds the global rules and one rule set per declared tenant.
+type Set struct {
+	global  *Rules
+	tenants map[rag.TenantID]*Rules
+}
+
+// NewSet compiles the global access block and each tenant's own. A tenant
+// whose block is empty (no admins, no rules) uses the global rules.
+func NewSet(global config.Access, tenants []config.TenantConfig) (*Set, error) {
+	g, err := New(global)
+	if err != nil {
+		return nil, err
+	}
+	s := &Set{global: g, tenants: map[rag.TenantID]*Rules{}}
+	for _, t := range tenants {
+		if len(t.Access.Admins) == 0 && len(t.Access.Rules) == 0 {
+			continue
+		}
+		r, err := New(t.Access)
+		if err != nil {
+			return nil, fmt.Errorf("tenancy.tenants %q: %w", t.Name, err)
+		}
+		s.tenants[rag.TenantID(t.Name)] = r
+	}
+	return s, nil
+}
+
+// For returns the rules of a tenant: its own block, else the global one.
+func (s *Set) For(t rag.TenantID) *Rules {
+	if r, ok := s.tenants[t]; ok {
+		return r
+	}
+	return s.global
+}

@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Added `tenancy.tenants` to the config: tenants declared in config, each with groups and an optional access block (multitenancy config only; behaviour arrives in later PRs of S-270).
+- Access rules are per tenant: a tenant in `tenancy.tenants` with its own `access` block uses it for admins, write checks, stamping and the ACL restamp (hash compared per tenant, so changing one tenant restamps only that tenant); an empty block uses the global `access`.
 
 ## v0.4.0 - 2026-12-06
 

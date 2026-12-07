@@ -137,7 +137,8 @@ func (e *Engine) waitEmbedded(ctx context.Context, p rag.Principal, id rag.JobID
 // ingestFile writes one file and reports whether its content changed; source
 // names the pull that wrote it (” for a local write).
 func (e *Engine) ingestFile(ctx context.Context, p rag.Principal, ref rag.DocRef, content []byte, source string) (bool, error) {
-	stamp, err := e.rules.AuthorizeWrite(p, ref)
+	rules := e.rules.For(p.TenantID)
+	stamp, err := rules.AuthorizeWrite(p, ref)
 	if err != nil {
 		return false, err
 	}
@@ -171,7 +172,7 @@ func (e *Engine) ingestFile(ctx context.Context, p rag.Principal, ref rag.DocRef
 	}
 	_, err = e.st.PutDocument(ctx, p, store.DocumentWrite{Ref: ref, ContentHash: hash, ParentHash: prev.ContentHash,
 		OriginInstanceID: origin, SizeBytes: int64(len(src)), Content: string(src), SyncSource: source, FrontMatter: doc.FrontMatter,
-		ACLRuleID: stamp.RuleID, ACLConfigHash: e.rules.Hash(), ReadGroups: stamp.Read, WriteGroups: stamp.Write, Chunks: chunks})
+		ACLRuleID: stamp.RuleID, ACLConfigHash: rules.Hash(), ReadGroups: stamp.Read, WriteGroups: stamp.Write, Chunks: chunks})
 	return err == nil, err
 }
 
@@ -297,7 +298,7 @@ func (e *Engine) GetDocument(ctx context.Context, p rag.Principal, ref rag.DocRe
 
 // DeleteDocument tombstones a document the principal may write.
 func (e *Engine) DeleteDocument(ctx context.Context, p rag.Principal, ref rag.DocRef) error {
-	if _, err := e.rules.AuthorizeWrite(p, ref); err != nil {
+	if _, err := e.rules.For(p.TenantID).AuthorizeWrite(p, ref); err != nil {
 		return err
 	}
 	return e.st.DeleteDocument(ctx, p, ref)

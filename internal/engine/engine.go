@@ -27,7 +27,7 @@ import (
 // access rules and the queue worker that embeds and restamps.
 type Engine struct {
 	st        store.Store
-	rules     *access.Rules
+	rules     *access.Set
 	embedders *embed.Registry
 	spaces    map[rag.SpaceID]embed.Embedder
 	byName    map[string]rag.SpaceID
@@ -75,14 +75,15 @@ func WithLocalFactory(f func(config.Embedder) (embed.Embedder, error)) Option {
 	return func(o *options) { o.local = f }
 }
 
-func resolveLocal(rules *access.Rules, cfg *config.Config) rag.Principal {
-	return rules.Resolve(access.LocalPrincipal(cfg.Local.Principal, rag.TenantID(cfg.Tenancy.DefaultTenant)))
+func resolveLocal(rules *access.Set, cfg *config.Config) rag.Principal {
+	p := access.LocalPrincipal(cfg.Local.Principal, rag.TenantID(cfg.Tenancy.DefaultTenant))
+	return rules.For(p.TenantID).Resolve(p)
 }
 
 // ResolveLocalPrincipal is the principal New gives local commands, computed
 // from config alone: no store is opened, migrated or created.
 func ResolveLocalPrincipal(cfg *config.Config) (rag.Principal, error) {
-	rules, err := access.New(cfg.Access)
+	rules, err := access.NewSet(cfg.Access, cfg.Tenancy.Tenants)
 	if err != nil {
 		return rag.Principal{}, fmt.Errorf("%w: %w", config.ErrInvalid, err)
 	}
@@ -104,7 +105,7 @@ func New(ctx context.Context, cfg *config.Config, opts ...Option) (*Engine, erro
 	for _, f := range opts {
 		f(&o)
 	}
-	rules, err := access.New(cfg.Access)
+	rules, err := access.NewSet(cfg.Access, cfg.Tenancy.Tenants)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", config.ErrInvalid, err)
 	}
@@ -197,8 +198,14 @@ func (e *Engine) start(ctx context.Context, cfg *config.Config, noReconcile bool
 			return err
 		}
 	}
-	if _, _, err = EnqueueRestamp(ctx, e.st, e.rules, sys); err != nil {
-		return err
+	tenants := []rag.TenantID{sys.TenantID}
+	for _, t := range cfg.Tenancy.Tenants {
+		tenants = append(tenants, rag.TenantID(t.Name))
+	}
+	for _, t := range tenants {
+		if _, _, err = EnqueueRestamp(ctx, e.st, e.rules.For(t), system(t)); err != nil {
+			return err
+		}
 	}
 	if err := e.enqueueGC(ctx); err != nil {
 		return err
@@ -294,7 +301,7 @@ func (e *Engine) LocalPrincipal() rag.Principal { return e.principal }
 
 // Resolve sets Admin on a principal from another source (a verified token)
 // from access.admins.
-func (e *Engine) Resolve(p rag.Principal) rag.Principal { return e.rules.Resolve(p) }
+func (e *Engine) Resolve(p rag.Principal) rag.Principal { return e.rules.For(p.TenantID).Resolve(p) }
 
 // Close releases the store.
 func (e *Engine) Close() error { return e.st.Close() }
