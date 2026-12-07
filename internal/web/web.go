@@ -245,6 +245,10 @@ func (h *handler) render(w http.ResponseWriter, r *http.Request, code int, name 
 		data["Subject"] = ""
 	}
 	data["Logout"] = h.o.OIDC != nil
+	if h.o.OIDC != nil {
+		data["Tenants"], data["Tenant"] = h.o.OIDC.picker(r)
+		data["Next"] = r.URL.RequestURI()
+	}
 	if _, ok := data["CSRF"]; !ok {
 		data["CSRF"] = csrfToken(w, r)
 	}

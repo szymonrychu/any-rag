@@ -69,7 +69,7 @@ func startLogin(t *testing.T, now func() time.Time, tenancy ...config.Tenancy) *
 	ts := httptest.NewUnstartedServer(nil)
 	cfg := web.OIDCConfig{
 		Issuer: iss.URL, ClientID: testClientID, RedirectURL: "http://" + ts.Listener.Addr().String() + "/auth/callback",
-		SessionKey: testKey, SigningAlgs: auth.SigningAlgs, Map: v.MapClaims, Select: v.Select, Resolve: func(p rag.Principal) rag.Principal { return p }, Now: now,
+		SessionKey: testKey, SigningAlgs: auth.SigningAlgs, Map: v.MapClaims, Select: v.Select, Tenants: v.Tenants, Resolve: func(p rag.Principal) rag.Principal { return p }, Now: now,
 	}
 	login, err := web.NewOIDC(ctx, cfg)
 	if err != nil {
@@ -111,16 +111,23 @@ func (e *loginEnv) login(t *testing.T) {
 	}
 }
 
-func (e *loginEnv) sessionCookie(t *testing.T) *http.Cookie {
+func (e *loginEnv) sessionCookie(t *testing.T) *http.Cookie { return e.cookie(t, "anyrag_session") }
+
+func (e *loginEnv) cookie(t *testing.T, name string) *http.Cookie {
 	t.Helper()
 	u, _ := url.Parse(e.base)
 	for _, c := range e.client.Jar.Cookies(u) {
-		if c.Name == "anyrag_session" {
+		if c.Name == name {
 			return c
 		}
 	}
-	t.Fatal("no session cookie")
+	t.Fatalf("no %s cookie", name)
 	return nil
+}
+
+func (e *loginEnv) setCookie(value string) {
+	u, _ := url.Parse(e.base)
+	e.client.Jar.SetCookies(u, []*http.Cookie{{Name: "anyrag_tenant", Value: value, Path: "/"}})
 }
 
 func TestLoginRoundTripGivesThePrincipalFromTheSession(t *testing.T) {
@@ -360,5 +367,167 @@ func TestBearerHeaderStillAuthenticatesUIRoutes(t *testing.T) {
 	}
 	if p := e.svc.principal(); p.Subject != "bob" {
 		t.Errorf("principal = %+v", p)
+	}
+}
+
+func (e *loginEnv) csrf(t *testing.T) string {
+	t.Helper()
+	u, _ := url.Parse(e.base)
+	for _, c := range e.client.Jar.Cookies(u) {
+		if c.Name == "anyrag_csrf" {
+			return c.Value
+		}
+	}
+	t.Fatal("no csrf cookie issued")
+	return ""
+}
+
+func (e *loginEnv) pick(t *testing.T, tenant string) int {
+	t.Helper()
+	resp, err := e.client.PostForm(e.base+"/auth/tenant", url.Values{"csrf": {e.csrf(t)}, "tenant": {tenant}, "next": {"/collections"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	return resp.StatusCode
+}
+
+func TestTenantPickerShowsOnlyWhenSeveralTenantsAreGranted(t *testing.T) {
+	one := startLogin(t, nil, config.Tenancy{DefaultTenant: "default", Tenants: []config.TenantConfig{
+		{Name: "acme", Groups: []string{"eng"}}, {Name: "beta", Groups: []string{"ops"}},
+	}})
+	one.login(t)
+	if _, body := get(t, one.client, one.base+"/collections"); strings.Contains(body, `name="tenant"`) {
+		t.Errorf("picker shown to a user with one tenant: %s", body)
+	}
+	plain := startLogin(t, nil)
+	plain.login(t)
+	if _, body := get(t, plain.client, plain.base+"/collections"); strings.Contains(body, `name="tenant"`) {
+		t.Errorf("picker shown without tenancy.tenants: %s", body)
+	}
+	many := startLogin(t, nil, config.Tenancy{DefaultTenant: "default", Tenants: []config.TenantConfig{
+		{Name: "acme", Groups: []string{"eng"}}, {Name: "beta", Groups: []string{"eng"}}, {Name: "gamma", Groups: []string{"ops"}},
+	}})
+	resp, body := many.follow(t, many.base+"/collections")
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("several tenants without a choice = %d, want 403", resp.StatusCode)
+	}
+	for _, want := range []string{`name="tenant"`, `value="acme"`, `value="beta"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("picker lacks %s: %s", want, body)
+		}
+	}
+	if strings.Contains(body, `value="gamma"`) {
+		t.Errorf("picker offers a tenant the user is not granted: %s", body)
+	}
+}
+
+func TestTenantPickerChoiceSelectsTheTenantOfEveryRequest(t *testing.T) {
+	e := startLogin(t, nil, config.Tenancy{DefaultTenant: "default", Tenants: []config.TenantConfig{
+		{Name: "acme", Groups: []string{"eng"}}, {Name: "beta", Groups: []string{"eng"}}, {Name: "gamma", Groups: []string{"ops"}},
+	}})
+	e.follow(t, e.base+"/collections") // log in; 403 until a tenant is picked
+	if code := e.pick(t, "beta"); code != http.StatusSeeOther {
+		t.Fatalf("pick beta = %d, want 303", code)
+	}
+	if resp, body := get(t, e.client, e.base+"/collections"); resp.StatusCode != http.StatusOK || !strings.Contains(body, `<option value="beta" selected>`) {
+		t.Fatalf("after pick = %d: %s", resp.StatusCode, body)
+	}
+	if p := e.svc.principal(); p.TenantID != "beta" {
+		t.Errorf("tenant = %q, want beta", p.TenantID)
+	}
+	if code := e.pick(t, "acme"); code != http.StatusSeeOther {
+		t.Fatalf("pick acme = %d, want 303", code)
+	}
+	get(t, e.client, e.base+"/collections")
+	if p := e.svc.principal(); p.TenantID != "acme" {
+		t.Errorf("tenant = %q, want acme", p.TenantID)
+	}
+}
+
+func TestTenantPickerRejectsATenantThatIsNotGranted(t *testing.T) {
+	e := startLogin(t, nil, config.Tenancy{DefaultTenant: "default", Tenants: []config.TenantConfig{
+		{Name: "acme", Groups: []string{"eng"}}, {Name: "beta", Groups: []string{"eng"}}, {Name: "gamma", Groups: []string{"ops"}},
+	}})
+	e.follow(t, e.base+"/collections")
+	e.pick(t, "acme")
+	if code := e.pick(t, "gamma"); code != http.StatusForbidden {
+		t.Errorf("pick gamma = %d, want 403", code)
+	}
+	if resp, _ := get(t, e.client, e.base+"/collections"); resp.StatusCode != http.StatusOK || e.svc.principal().TenantID != "acme" {
+		t.Errorf("a refused pick changed the tenant: %d %+v", resp.StatusCode, e.svc.principal())
+	}
+}
+
+func TestTenantPickerNeedsTheCSRFToken(t *testing.T) {
+	e := startLogin(t, nil, config.Tenancy{DefaultTenant: "default", Tenants: []config.TenantConfig{
+		{Name: "acme", Groups: []string{"eng"}}, {Name: "beta", Groups: []string{"eng"}},
+	}})
+	e.follow(t, e.base+"/collections")
+	resp, err := e.client.PostForm(e.base+"/auth/tenant", url.Values{"csrf": {"wrong"}, "tenant": {"acme"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Errorf("pick without the csrf token = %d, want 403", resp.StatusCode)
+	}
+}
+
+var multiTenancy = config.Tenancy{DefaultTenant: "default", Tenants: []config.TenantConfig{
+	{Name: "acme", Groups: []string{"eng"}}, {Name: "beta", Groups: []string{"eng"}},
+}}
+
+func TestUnusableTenantCookieIsIgnored(t *testing.T) {
+	cases := map[string]func(t *testing.T) *loginEnv{
+		"sealed for another subject": func(t *testing.T) *loginEnv {
+			alice := startLogin(t, nil, multiTenancy)
+			alice.follow(t, alice.base+"/collections")
+			alice.pick(t, "beta")
+			bob := startLogin(t, nil, multiTenancy)
+			bob.issuer.SetLogin(map[string]any{"sub": "bob", "groups": []string{"eng"}})
+			bob.follow(t, bob.base+"/collections")
+			bob.setCookie(alice.cookie(t, "anyrag_tenant").Value)
+			return bob
+		},
+		"garbage": func(t *testing.T) *loginEnv {
+			e := startLogin(t, nil, multiTenancy)
+			e.follow(t, e.base+"/collections")
+			e.setCookie("not-a-choice")
+			return e
+		},
+		"expired": func(t *testing.T) *loginEnv {
+			clock := time.Now()
+			e := startLogin(t, func() time.Time { return clock }, multiTenancy)
+			e.issuer.SetLogin(map[string]any{"sub": "alice", "groups": []string{"eng"}, "exp": clock.Add(10 * time.Minute).Unix()})
+			e.follow(t, e.base+"/collections")
+			e.pick(t, "beta")
+			old := e.cookie(t, "anyrag_tenant").Value
+			clock = clock.Add(20 * time.Minute) // the first session and its choice have ended
+			e.issuer.SetLogin(map[string]any{"sub": "alice", "groups": []string{"eng"}, "exp": clock.Add(time.Hour).Unix()})
+			e.follow(t, e.base+"/collections") // logs in again
+			e.setCookie(old)
+			return e
+		},
+	}
+	for name, setup := range cases {
+		t.Run(name, func(t *testing.T) {
+			e := setup(t)
+			if resp, _ := get(t, e.client, e.base+"/collections"); resp.StatusCode != http.StatusForbidden {
+				t.Errorf("GET /collections = %d, want 403 (cookie ignored)", resp.StatusCode)
+			}
+		})
+	}
+}
+
+func TestSelectionHeaderWinsOverTheTenantCookie(t *testing.T) {
+	e := startLogin(t, nil, multiTenancy)
+	e.follow(t, e.base+"/collections")
+	e.pick(t, "beta")
+	if resp, _ := get(t, e.client, e.base+"/collections", rag.TenantHeader, "acme"); resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET with header = %d, want 200", resp.StatusCode)
+	}
+	if p := e.svc.principal(); p.TenantID != "acme" {
+		t.Errorf("tenant = %q, want acme (header over cookie)", p.TenantID)
 	}
 }
