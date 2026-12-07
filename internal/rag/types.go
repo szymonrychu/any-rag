@@ -353,6 +353,10 @@ const TenantPattern = "[a-z0-9_-]{1,64}"
 // Valid reports whether t has the tenant id shape, TenantPattern.
 func (t TenantID) Valid() bool { return tenantRe.MatchString(string(t)) }
 
+// TenantHeader is the request header that selects one of the tenants a
+// caller's groups grant (tenancy.tenants); servers ignore it otherwise.
+const TenantHeader = "X-Any-Rag-Tenant"
+
 // Link is a directed, typed edge between two documents. Callers set From, To
 // and Relation (empty means relates_to); Origin, CreatedBy and CreatedAt are
 // filled on read.

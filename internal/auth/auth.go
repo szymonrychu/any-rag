@@ -154,14 +154,21 @@ func (v *Verifier) Authenticate(r *http.Request) (rag.Principal, error) {
 	if err != nil {
 		return rag.Principal{}, err
 	}
+	if p, err = v.Select(p, r.Header.Get(rag.TenantHeader)); err != nil {
+		return rag.Principal{}, err
+	}
 	return v.resolve(p), nil
 }
 
 // MapClaims maps verified token claims to a principal (tenant and groups) per
 // auth.claims and tenancy, before access.admins resolve. The caller has
 // verified the token that carries claims; this is the one mapping the bearer
-// authenticator and the web login share.
+// authenticator and the web login share. With tenancy.tenants the tenant is
+// left empty: Select sets it per request.
 func (v *Verifier) MapClaims(claims map[string]any, subject string) (rag.Principal, error) {
+	if len(v.tenancy.Tenants) > 0 {
+		return rag.Principal{Subject: subject, Groups: v.groups(claims)}, nil
+	}
 	tenant := v.tenancy.DefaultTenant
 	if v.claims.Tenant != "" {
 		c := lookup(claims, v.claims.Tenant)
@@ -176,6 +183,43 @@ func (v *Verifier) MapClaims(claims map[string]any, subject string) (rag.Princip
 	}
 	// AllGroups stays false: only the local loader grants the wildcard.
 	return rag.Principal{Subject: subject, TenantID: rag.TenantID(tenant), Groups: v.groups(claims)}, nil
+}
+
+// Tenants lists, in config order, the tenants of tenancy.tenants that groups
+// (mapped, as in a principal) grant; nil without tenancy.tenants.
+func (v *Verifier) Tenants(groups []string) []rag.TenantID {
+	var out []rag.TenantID
+	for _, t := range v.tenancy.Tenants {
+		if slices.ContainsFunc(t.Groups, func(g string) bool { return slices.Contains(groups, g) }) {
+			out = append(out, rag.TenantID(t.Name))
+		}
+	}
+	return out
+}
+
+// Select sets the tenant of a principal from MapClaims for one request: the
+// one tenant its groups grant, else the granted tenant selected names (the
+// rag.TenantHeader value). No grant, several without a selection, or a
+// selection that is not granted is rag.ErrForbidden. Without tenancy.tenants
+// p is returned as is and selected ignored.
+func (v *Verifier) Select(p rag.Principal, selected string) (rag.Principal, error) {
+	if len(v.tenancy.Tenants) == 0 {
+		return p, nil
+	}
+	granted := v.Tenants(p.Groups)
+	switch {
+	case selected != "" && slices.Contains(granted, rag.TenantID(selected)):
+		p.TenantID = rag.TenantID(selected)
+	case selected != "":
+		return rag.Principal{}, fmt.Errorf("%w: selected tenant is not granted", rag.ErrForbidden)
+	case len(granted) == 1:
+		p.TenantID = granted[0]
+	case len(granted) == 0:
+		return rag.Principal{}, fmt.Errorf("%w: no tenant granted", rag.ErrForbidden)
+	default:
+		return rag.Principal{}, fmt.Errorf("%w: several tenants granted, select one with %s", rag.ErrForbidden, rag.TenantHeader)
+	}
+	return p, nil
 }
 
 // reason names why Verify rejected a token with these (unverified) claims.

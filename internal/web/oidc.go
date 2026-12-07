@@ -44,8 +44,11 @@ type OIDCConfig struct {
 	SessionKey  string
 	SigningAlgs []string
 	// Map turns the claims of the verified ID token into a principal (tenant,
-	// groups); Resolve then applies the admin rules on every request.
+	// groups); Select then sets the request's tenant from the session and the
+	// rag.TenantHeader value (nil keeps the session tenant) and Resolve
+	// applies the admin rules, both on every request.
 	Map     func(claims map[string]any, subject string) (rag.Principal, error)
+	Select  func(p rag.Principal, selected string) (rag.Principal, error)
 	Resolve func(rag.Principal) rag.Principal
 	Now     func() time.Time // time.Now when nil
 }
@@ -70,6 +73,9 @@ func NewOIDC(ctx context.Context, c OIDCConfig) (*OIDC, error) {
 	}
 	if c.Resolve == nil {
 		c.Resolve = func(p rag.Principal) rag.Principal { return p }
+	}
+	if c.Select == nil {
+		c.Select = func(p rag.Principal, _ string) (rag.Principal, error) { return p, nil }
 	}
 	client := &http.Client{Timeout: httpTimeout}
 	p, err := oidc.NewProvider(oidc.ClientContext(ctx, client), c.Issuer)
@@ -161,7 +167,8 @@ func (o *OIDC) setCookie(w http.ResponseWriter, name, value string, expires time
 }
 
 // Authenticate is the UI's api.Authenticator: the principal of the session
-// cookie, rag.ErrUnauthenticated when it is missing, forged or expired.
+// cookie, rag.ErrUnauthenticated when it is missing, forged or expired, and
+// the rag.ErrForbidden of Select when no tenant can be set.
 func (o *OIDC) Authenticate(r *http.Request) (rag.Principal, error) {
 	var s session
 	if err := o.open("session", r, sessionCookie, &s); err != nil {
@@ -170,7 +177,11 @@ func (o *OIDC) Authenticate(r *http.Request) (rag.Principal, error) {
 	if s.Subject == "" || !o.c.Now().Before(time.Unix(s.Expiry, 0)) {
 		return rag.Principal{}, rag.Unauthenticated{Reason: "session expired"}
 	}
-	return o.c.Resolve(rag.Principal{Subject: s.Subject, TenantID: rag.TenantID(s.Tenant), Groups: s.Groups}), nil
+	p, err := o.c.Select(rag.Principal{Subject: s.Subject, TenantID: rag.TenantID(s.Tenant), Groups: s.Groups}, r.Header.Get(rag.TenantHeader))
+	if err != nil {
+		return rag.Principal{}, err
+	}
+	return o.c.Resolve(p), nil
 }
 
 // authenticator is Authenticate, with requests that carry an Authorization
