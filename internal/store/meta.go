@@ -45,6 +45,13 @@ type MetaDialect struct {
 	// alias d) as text, NULL when absent; it takes one argument, KeyArg(key).
 	Get    func(col string) string
 	KeyArg func(key string) string
+	// Lock is appended to the document lookup of SetMeta to lock the document
+	// row for the transaction (postgres: FOR UPDATE OF d; sqlite: empty, its
+	// write transaction is already exclusive).
+	Lock string
+	// Collate is put after a text column of FindByMeta's ordering and keyset
+	// comparison so every dialect sorts by bytes (postgres: COLLATE "C").
+	Collate string
 }
 
 // MetaSQL implements Meta over database/sql for both stores.
@@ -67,7 +74,7 @@ func metaColumn(internal bool) string {
 
 // SetMeta implements Meta.
 func (m *MetaSQL) SetMeta(ctx context.Context, p rag.Principal, c rag.MetaChange) (changed bool, err error) {
-	if _, err := rag.MergeMeta(nil, c.Set, c.Unset); err != nil {
+	if err := rag.ValidateMetaChange(c.Set, c.Unset); err != nil {
 		return false, err
 	}
 	col := metaColumn(c.Internal)
@@ -77,7 +84,7 @@ func (m *MetaSQL) SetMeta(ctx context.Context, p rag.Principal, c rag.MetaChange
 	}
 	find := `SELECT d.id, d.collection_id, d.version, d.content_hash, ` + m.d.Text(col) + `, ` + acl("d", "write") + `, ` + acl("d", "read") + `
 		FROM documents d JOIN collections c ON c.tenant_id = d.tenant_id AND c.id = d.collection_id
-		WHERE d.tenant_id = ? AND c.name = ? AND d.path = ? AND d.deleted_at IS NULL`
+		WHERE d.tenant_id = ? AND c.name = ? AND d.path = ? AND d.deleted_at IS NULL` + m.d.Lock
 	err = withTx(ctx, m.rw, func(tx *sql.Tx) error {
 		var r graphDocRow
 		var cur string
@@ -136,10 +143,10 @@ func (m *MetaSQL) FindByMeta(ctx context.Context, p rag.Principal, f MetaFind) (
 		args = append(args, m.d.KeyArg(f.Key), *f.Value)
 	}
 	if f.After != (rag.DocRef{}) {
-		q += ` AND (c.name > ? OR c.name = ? AND d.path > ?)`
+		q += ` AND (c.name ` + m.d.Collate + ` > ? OR c.name = ? AND d.path ` + m.d.Collate + ` > ?)`
 		args = append(args, f.After.Collection, f.After.Collection, f.After.Path)
 	}
-	q += ` ORDER BY c.name, d.path`
+	q += ` ORDER BY c.name ` + m.d.Collate + `, d.path ` + m.d.Collate
 	if f.Limit > 0 {
 		q += ` LIMIT ?`
 		args = append(args, f.Limit)

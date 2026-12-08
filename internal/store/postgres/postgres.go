@@ -53,6 +53,8 @@ var metaDialect = store.MetaDialect{
 	Text:      func(col string) string { return "d." + col + "::text" },
 	Get:       func(col string) string { return "(d." + col + " ->> CAST(? AS text))" },
 	KeyArg:    func(key string) string { return key },
+	Lock:      " FOR UPDATE OF d",
+	Collate:   ` COLLATE "C"`,
 }
 
 // Close closes the connection pool.

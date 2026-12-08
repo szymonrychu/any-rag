@@ -98,6 +98,9 @@ func (e *Engine) ingestWithLinks(ctx context.Context, p rag.Principal, ref rag.D
 	if err := checkIngestMeta(ref, f); err != nil {
 		return false, err
 	}
+	if err := e.checkIngestMetaCount(ctx, p, ref, f); err != nil {
+		return false, err
+	}
 	ok, err := e.ingestFile(ctx, p, ref, f.Content, "")
 	if err != nil {
 		return false, err

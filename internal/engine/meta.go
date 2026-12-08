@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -67,6 +68,24 @@ func (e *Engine) FindByMeta(ctx context.Context, p rag.Principal, q rag.MetaQuer
 func checkIngestMeta(ref rag.DocRef, f rag.IngestFile) error {
 	for _, set := range []map[string]string{f.Meta, f.InternalMeta} {
 		if err := rag.ValidateMetaSet(set); err != nil {
+			return fmt.Errorf("%s/%s: %w", ref.Collection, ref.Path, err)
+		}
+	}
+	return nil
+}
+
+// checkIngestMetaCount fails before the content is written when merging the
+// file's meta into the stored maps would exceed the key cap.
+func (e *Engine) checkIngestMetaCount(ctx context.Context, p rag.Principal, ref rag.DocRef, f rag.IngestFile) error {
+	if len(f.Meta) == 0 && len(f.InternalMeta) == 0 {
+		return nil
+	}
+	d, err := e.st.GetDocument(ctx, p, ref)
+	if err != nil && !errors.Is(err, rag.ErrNotFound) {
+		return err
+	}
+	for _, m := range []struct{ cur, set map[string]string }{{d.Meta, f.Meta}, {d.InternalMeta, f.InternalMeta}} {
+		if _, err := rag.MergeMeta(m.cur, m.set, nil); err != nil {
 			return fmt.Errorf("%s/%s: %w", ref.Collection, ref.Path, err)
 		}
 	}

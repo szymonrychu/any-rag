@@ -9,6 +9,7 @@
 ### Changed
 
 - `./any-rag.yaml` is no longer discovered; use `./.any-rag/config.yaml`.
+- Document meta (S-272): per-document `meta` and `internal_meta` string maps (at most 64 keys), set at ingest or with SetMeta, and FindByMeta paging documents by key and value in byte order of collection and path. A meta change stamps `meta_updated_at` and reaches pullers. On Postgres SetMeta locks the document row.
 
 ## v0.5.0 - 2026-12-07
 

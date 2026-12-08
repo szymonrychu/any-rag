@@ -50,7 +50,7 @@ type MetaPage struct {
 func ValidateMetaSet(set map[string]string) error {
 	for k, v := range set {
 		if !ValidMetaKey(k) {
-			return fmt.Errorf("meta key %q must be 1-%d characters of a-z, 0-9, _, . or -: %w", k, MetaMaxKeyLen, ErrInvalid)
+			return errMetaKey(k)
 		}
 		if len(v) > MetaMaxValueBytes {
 			return fmt.Errorf("meta value of %q is %d bytes, at most %d: %w", k, len(v), MetaMaxValueBytes, ErrInvalid)
@@ -59,10 +59,28 @@ func ValidateMetaSet(set map[string]string) error {
 	return nil
 }
 
+func errMetaKey(k string) error {
+	return fmt.Errorf("meta key %q must be 1-%d characters of a-z, 0-9, _, . or -: %w", k, MetaMaxKeyLen, ErrInvalid)
+}
+
+// ValidateMetaChange checks the set (keys and values) and the unset keys;
+// ErrInvalid otherwise. It does not check the key count of the merged map.
+func ValidateMetaChange(set map[string]string, unset []string) error {
+	if err := ValidateMetaSet(set); err != nil {
+		return err
+	}
+	for _, k := range unset {
+		if !ValidMetaKey(k) {
+			return errMetaKey(k)
+		}
+	}
+	return nil
+}
+
 // MergeMeta returns cur without the unset keys and with set applied (cur is
 // not modified); ErrInvalid for a bad key or value or more than MetaMaxKeys keys.
 func MergeMeta(cur, set map[string]string, unset []string) (map[string]string, error) {
-	if err := ValidateMetaSet(set); err != nil {
+	if err := ValidateMetaChange(set, unset); err != nil {
 		return nil, err
 	}
 	out := maps.Clone(cur)
@@ -70,9 +88,6 @@ func MergeMeta(cur, set map[string]string, unset []string) (map[string]string, e
 		out = map[string]string{}
 	}
 	for _, k := range unset {
-		if !ValidMetaKey(k) {
-			return nil, fmt.Errorf("meta key %q must be 1-%d characters of a-z, 0-9, _, . or -: %w", k, MetaMaxKeyLen, ErrInvalid)
-		}
 		delete(out, k)
 	}
 	maps.Copy(out, set)
