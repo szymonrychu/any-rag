@@ -3,6 +3,7 @@ package engine_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -88,6 +89,215 @@ func TestExportImportRoundTrip(t *testing.T) {
 			})
 		}
 	}
+}
+
+// metaNode is one instance of a meta sync test.
+type metaNode struct {
+	t *testing.T
+	e *engine.Engine
+	p rag.Principal
+}
+
+var catsRef = rag.DocRef{Collection: "docs", Path: "cats.md"}
+
+// newMetaNodes opens n sqlite instances; the first holds the corpus and every
+// other one has pulled it, so the next change is meta-only.
+func newMetaNodes(t *testing.T, n int) []*metaNode {
+	t.Helper()
+	var emb atomic.Int64
+	var nodes []*metaNode
+	for range n {
+		e := open(t, stubConfig(databases(t)["sqlite"](t), "a"), &emb)
+		nodes = append(nodes, &metaNode{t: t, e: e, p: e.LocalPrincipal()})
+	}
+	if _, err := nodes[0].e.Ingest(context.Background(), nodes[0].p, rag.IngestRequest{Collection: "docs", Files: corpus, Wait: true}); err != nil {
+		t.Fatal(err)
+	}
+	for i := 1; i < n; i++ {
+		nodes[i].pull(exportAll(t, nodes[i-1].e), false)
+	}
+	return nodes
+}
+
+func (n *metaNode) pull(feed []byte, dry bool) rag.ApplyReport {
+	n.t.Helper()
+	rep, err := n.e.Apply(context.Background(), n.p, io.NopCloser(bytes.NewReader(feed)), rag.ApplyOptions{Collection: "docs", Wait: true, DryRun: dry})
+	if err != nil {
+		n.t.Fatal(err)
+	}
+	return rep
+}
+
+func (n *metaNode) setMeta(c rag.MetaChange) {
+	n.t.Helper()
+	c.Ref = catsRef
+	if _, err := n.e.SetMeta(context.Background(), n.p, c); err != nil {
+		n.t.Fatal(err)
+	}
+}
+
+func (n *metaNode) feed() []byte { n.t.Helper(); return exportAll(n.t, n.e) }
+
+func (n *metaNode) wantMeta(m, im map[string]string) {
+	n.t.Helper()
+	d, err := n.e.GetDocument(context.Background(), n.p, catsRef)
+	if err != nil {
+		n.t.Fatal(err)
+	}
+	if !maps.Equal(d.Meta, m) || !maps.Equal(d.InternalMeta, im) {
+		n.t.Fatalf("meta %v internal %v, want %v %v", d.Meta, d.InternalMeta, m, im)
+	}
+}
+
+// stamped rewrites the meta_updated_at of every record of feed that has one,
+// so a test sets the sender's time instead of waiting for the clock.
+func stamped(t *testing.T, feed []byte, at time.Time) []byte {
+	t.Helper()
+	var out bytes.Buffer
+	for _, line := range bytes.Split(bytes.TrimSpace(feed), []byte("\n")) {
+		var rec map[string]json.RawMessage
+		if err := json.Unmarshal(line, &rec); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := rec["meta_updated_at"]; ok {
+			rec["meta_updated_at"], _ = json.Marshal(at.UTC())
+		}
+		b, err := json.Marshal(rec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out.Write(append(b, '\n'))
+	}
+	return out.Bytes()
+}
+
+var (
+	longAgo   = time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)
+	farFuture = time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC)
+)
+
+// metaOnlyFeed is a feed from a sender whose only change since the receiver's
+// last pull is meta (the content hash matches).
+func metaOnlyFeed(t *testing.T, a *metaNode) []byte {
+	t.Helper()
+	a.setMeta(rag.MetaChange{Set: map[string]string{"source": "from-a"}})
+	a.setMeta(rag.MetaChange{Set: map[string]string{"uid": "1"}, Internal: true})
+	return stamped(t, a.feed(), farFuture)
+}
+
+// TestSyncMetaInvalidRecordFailsApply: a document record whose meta breaks the
+// key or value limits fails the apply with ErrInvalid and writes nothing.
+func TestSyncMetaInvalidRecordFailsApply(t *testing.T) {
+	for name, meta := range map[string]map[string]string{
+		"bad key":    {"Bad Key": "v"},
+		"long value": {"source": strings.Repeat("x", rag.MetaMaxValueBytes+1)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			n := newMetaNodes(t, 2)
+			var out bytes.Buffer
+			for _, line := range bytes.Split(bytes.TrimSpace(metaOnlyFeed(t, n[0])), []byte("\n")) {
+				var rec map[string]json.RawMessage
+				if err := json.Unmarshal(line, &rec); err != nil {
+					t.Fatal(err)
+				}
+				if _, ok := rec["meta_updated_at"]; ok {
+					rec["meta"], _ = json.Marshal(meta)
+				}
+				b, err := json.Marshal(rec)
+				if err != nil {
+					t.Fatal(err)
+				}
+				out.Write(append(b, '\n'))
+			}
+			_, err := n[1].e.Apply(context.Background(), n[1].p, io.NopCloser(&out), rag.ApplyOptions{Collection: "docs", Wait: true})
+			if !errors.Is(err, rag.ErrInvalid) {
+				t.Fatalf("err = %v, want ErrInvalid", err)
+			}
+			n[1].wantMeta(nil, nil)
+		})
+	}
+}
+
+func TestSyncMetaDryRunWritesNothing(t *testing.T) {
+	n := newMetaNodes(t, 2)
+	rep := n[1].pull(metaOnlyFeed(t, n[0]), true)
+	if rep.Applied != 1 || rep.Skipped != 1 {
+		t.Fatalf("dry run = %+v, want the meta change counted as 1 applied", rep)
+	}
+	n[1].wantMeta(nil, nil)
+}
+
+func TestSyncMetaOnlyChangeAppliesBothMaps(t *testing.T) {
+	n := newMetaNodes(t, 2)
+	rep := n[1].pull(metaOnlyFeed(t, n[0]), false)
+	if rep.Applied != 1 || rep.Skipped != 1 {
+		t.Fatalf("apply = %+v, want 1 applied (meta) and 1 skipped (unchanged content)", rep)
+	}
+	n[1].wantMeta(map[string]string{"source": "from-a"}, map[string]string{"uid": "1"})
+}
+
+func TestSyncMetaReapplyAppliesNothing(t *testing.T) {
+	n := newMetaNodes(t, 2)
+	feed := metaOnlyFeed(t, n[0])
+	n[1].pull(feed, false)
+	if rep := n[1].pull(feed, false); rep.Applied != 0 {
+		t.Fatalf("re-apply = %+v, want nothing applied", rep)
+	}
+}
+
+// A sender's meta replaces the receiver's only when its time is newer, and a
+// newer one carries an unset.
+func TestSyncMetaLastWriterWins(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		senderAt time.Time
+		unset    bool
+		applied  int
+		wantMeta map[string]string
+	}{
+		{"older sender loses", longAgo, false, 0, map[string]string{"source": "from-b"}},
+		{"newer sender wins", farFuture, false, 1, map[string]string{"source": "from-a"}},
+		{"newer sender's unset travels", farFuture, true, 1, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			n := newMetaNodes(t, 2)
+			a, b := n[0], n[1]
+			a.setMeta(rag.MetaChange{Set: map[string]string{"source": "from-a"}})
+			if tc.unset {
+				a.setMeta(rag.MetaChange{Unset: []string{"source"}})
+			}
+			b.setMeta(rag.MetaChange{Set: map[string]string{"source": "from-b"}})
+			if rep := b.pull(stamped(t, a.feed(), tc.senderAt), false); rep.Applied != tc.applied {
+				t.Fatalf("apply = %+v, want %d applied", rep, tc.applied)
+			}
+			b.wantMeta(tc.wantMeta, nil)
+		})
+	}
+}
+
+// A meta-only change travels A to B to C: B re-exports it with the sender's
+// time, so C accepts it.
+func TestSyncMetaTravelsAcrossThreeInstances(t *testing.T) {
+	n := newMetaNodes(t, 3)
+	n[0].setMeta(rag.MetaChange{Set: map[string]string{"source": "from-a"}})
+	n[1].pull(n[0].feed(), false)
+	n[2].pull(n[1].feed(), false)
+	n[2].wantMeta(map[string]string{"source": "from-a"}, nil)
+}
+
+// A meta-only change travels through the export and import bundle.
+func TestSyncMetaTravelsThroughTheBundle(t *testing.T) {
+	ctx := context.Background()
+	n := newMetaNodes(t, 2)
+	n[0].setMeta(rag.MetaChange{Set: map[string]string{"source": "from-a"}})
+	var bundle bytes.Buffer
+	if _, err := n[0].e.ExportBundle(ctx, n[0].p, &bundle, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := n[1].e.ImportBundle(ctx, n[1].p, &bundle, rag.ApplyOptions{Wait: true}); err != nil {
+		t.Fatal(err)
+	}
+	n[1].wantMeta(map[string]string{"source": "from-a"}, nil)
 }
 
 func TestApplyTombstoneDeletesAndRerunIsIdempotent(t *testing.T) {

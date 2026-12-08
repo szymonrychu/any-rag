@@ -185,7 +185,11 @@ func (e *Engine) writeDocument(ctx context.Context, p rag.Principal, w io.Writer
 	}
 	rec := sync.Record{Type: sync.TypeDocument, Path: ref.Path, DocumentID: string(doc.ID), Version: doc.Version,
 		ContentHash: doc.ContentHash, ParentHash: doc.ParentHash, Ancestors: hist, Origin: doc.OriginInstanceID, UpdatedAt: &at,
-		FrontMatter: doc.FrontMatter, Content: content, ReadGroups: doc.ReadGroups, WriteGroups: doc.WriteGroups}
+		FrontMatter: doc.FrontMatter, Content: content, ReadGroups: doc.ReadGroups, WriteGroups: doc.WriteGroups,
+		Meta: doc.Meta, InternalMeta: doc.InternalMeta}
+	if !doc.MetaUpdatedAt.IsZero() {
+		rec.MetaUpdatedAt = &doc.MetaUpdatedAt
+	}
 	if err := sync.Encode(w, rec); err != nil {
 		return written{Type: sync.TypeDocument}, err
 	}
@@ -321,6 +325,9 @@ func (e *Engine) apply(ctx context.Context, p rag.Principal, recs io.ReadCloser,
 			ok, err := e.applyRecord(ctx, p, &rep, ref, r, hash, opt, func() (bool, error) { return e.ingestFile(ctx, p, ref, []byte(r.Content), source) })
 			linkable[r.Path] = rep.Applied+rep.Skipped > before
 			refused[r.Path] = !linkable[r.Path]
+			if err == nil && linkable[r.Path] {
+				err = e.applyMeta(ctx, p, &rep, ref, r, ok, !opt.DryRun)
+			}
 			switch {
 			case err != nil:
 				return rep, err
@@ -418,6 +425,32 @@ func (e *Engine) applyRecord(ctx context.Context, p rag.Principal, rep *rag.Appl
 	}
 	rep.Applied++
 	return true, nil
+}
+
+// applyMeta replaces the document's meta and internal_meta with the record's
+// when the record's meta_updated_at is newer than the local one, whether or not
+// the content changed (a meta-only change arrives as a content-hash match). A
+// document whose content was skipped but whose meta changed counts as applied.
+// Without write nothing is written; a document the stream would create is not
+// here yet and is left alone.
+func (e *Engine) applyMeta(ctx context.Context, p rag.Principal, rep *rag.ApplyReport, ref rag.DocRef, r sync.Record, contentApplied, write bool) error {
+	if r.MetaUpdatedAt == nil {
+		return nil
+	}
+	changed, err := e.st.ApplyMeta(ctx, p, store.MetaApply{Ref: ref, Meta: r.Meta, InternalMeta: r.InternalMeta, At: *r.MetaUpdatedAt}, !write)
+	switch {
+	case errors.Is(err, rag.ErrForbidden) || isNotFound(err): // checked by applyRecord, or not created yet (dry run)
+		return nil
+	case errors.Is(err, rag.ErrInvalid):
+		return invalidf("document record %q: %v", r.Path, err)
+	case err != nil:
+		return err
+	}
+	if changed && !contentApplied {
+		rep.Skipped--
+		rep.Applied++
+	}
+	return nil
 }
 
 func (e *Engine) chunkHashes(ctx context.Context, p rag.Principal, ref rag.DocRef) (map[string]bool, error) {

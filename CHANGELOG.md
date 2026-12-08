@@ -6,6 +6,7 @@
 
 - Layered config discovery (S-272): the user-level file, then every `.any-rag/config.yaml` plus `.any-rag/*.config.yaml` (alphabetical) from `$HOME` down to the working directory, then the `.any-rag` directory in `ANY_RAG_DIR` (warns on stderr when it holds nothing), then `--config` or `ANY_RAG_CONFIG`, merge before the single load. Lists of maps with a string `name` (collections, access rules, tenants) merge by name; `enabled: false` removes an item. `config show` lists the merged files on stderr; decode errors name them. `access.rules[].name` is new and optional.
 - Document meta (S-272): per-document `meta` and `internal_meta` string maps (at most 64 keys), set at ingest or with SetMeta, and FindByMeta paging documents by key and value in byte order of collection and path. A meta change stamps `meta_updated_at` and reaches pullers. On Postgres SetMeta locks the document row.
+- Meta sync (S-272): export, import and peer pull carry `meta`, `internal_meta` and `meta_updated_at`; the receiver replaces both maps when the incoming time is newer (last writer wins), also when the content is unchanged.
 
 ### Changed
 
