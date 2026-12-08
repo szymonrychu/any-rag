@@ -61,6 +61,31 @@ func TestConfigShowRedactsSecrets(t *testing.T) {
 	}
 }
 
+func TestConfigShowListsMergedFilesOnStderr(t *testing.T) {
+	extra := t.TempDir()
+	if err := os.WriteFile(filepath.Join(extra, "config.yaml"), []byte("log:\n  level: warn\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("ANY_RAG_DIR", extra)
+	explicit := cfgFile(t, "log:\n  format: json\n")
+	var stdout, stderr bytes.Buffer
+	root := cli.NewRootCmd()
+	root.SetOut(&stdout)
+	root.SetErr(&stderr)
+	root.SetArgs([]string{"config", "show", "--config", explicit})
+	if err := root.Execute(); err != nil {
+		t.Fatalf("show: %v", err)
+	}
+	for _, p := range []string{filepath.Join(extra, "config.yaml"), explicit} {
+		if !strings.Contains(stderr.String(), "config file: "+p) {
+			t.Errorf("stderr should list %s: %q", p, stderr.String())
+		}
+	}
+	if strings.Contains(stdout.String(), "config file:") {
+		t.Errorf("file list must stay off stdout: %q", stdout.String())
+	}
+}
+
 func TestFlagOverridesConfigFile(t *testing.T) {
 	out, err := runCLI(t, "config", "show", "--config", cfgFile(t, "log:\n  level: warn\n"), "--log-level", "error")
 	if err != nil {

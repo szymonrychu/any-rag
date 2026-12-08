@@ -155,8 +155,8 @@ func mergeLayers(layers []layer) map[string]any {
 	for _, l := range layers {
 		mergeMap(out, l.doc)
 	}
-	finalize(out)
-	return out
+	merged, _ := finalize(out).(map[string]any)
+	return merged
 }
 
 func mergeMap(dst, src map[string]any) {

@@ -20,99 +20,157 @@ func put(t *testing.T, path, body string) string {
 	return path
 }
 
-// layerTree builds user config, home, parent and project .any-rag dirs, an
-// ANY_RAG_DIR and an explicit file, and returns the options that load them.
-func layerTree(t *testing.T) (config.Options, string) {
+// isolate points the user config at an empty dir and clears the config env.
+func isolate(t *testing.T) string {
 	t.Helper()
 	root := t.TempDir()
-	home := filepath.Join(root, "home")
-	project := filepath.Join(home, "parent", "project")
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(root, "xdg"))
 	t.Setenv("ANY_RAG_CONFIG", "")
 	t.Setenv("ANY_RAG_DIR", "")
-	put(t, filepath.Join(root, "xdg", "any-rag", "any-rag.yaml"), `
-log: {level: error, format: text}
-queue: {workers: 1}
-embedders: {m: {kind: openai, model: m, dimensions: 2}}
-`)
-	put(t, filepath.Join(home, ".any-rag", "config.yaml"), `
-log: {level: warn}
-collections:
-  - {name: a, embedder: m}
-  - {name: b, embedder: m, fts_language: simple}
-access:
-  admins: [x, y]
-  rules:
-    - {name: open, collection: "*", path: "**", read: [users], write: [users]}
-    - {name: docs, collection: "*", path: "docs/**", read: [users]}
-`)
-	put(t, filepath.Join(home, "parent", ".any-rag", "config.yaml"), `
-queue: {workers: 2}
-collections:
-  - {name: b, fts_language: english}
-  - {name: c, embedder: m}
-access: {admins: [z]}
-`)
-	put(t, filepath.Join(project, ".any-rag", "config.yaml"), `
-log: {level: info}
-queue: {workers: 3}
-`)
-	put(t, filepath.Join(project, ".any-rag", "z.config.yaml"), "queue: {workers: 5}\n")
-	put(t, filepath.Join(project, ".any-rag", "a.config.yaml"), "queue: {workers: 4}\n")
-	extra := filepath.Join(root, "extra", ".any-rag")
-	put(t, filepath.Join(extra, "config.yaml"), `
-log: {format: json}
-collections: [{name: a, enabled: false}]
-access:
-  rules:
-    - {name: docs, write: [editors]}
-    - {name: extra, collection: "*", path: "x/**", read: [users]}
-`)
-	t.Setenv("ANY_RAG_DIR", extra)
-	explicit := put(t, filepath.Join(root, "explicit.yaml"), "log: {level: debug}\n")
-	return config.Options{Dir: project, Home: home, Path: explicit}, root
+	return root
 }
 
-func TestLoadLayeredDiscovery(t *testing.T) {
-	opts, _ := layerTree(t)
-	var files []string
-	opts.OnFile = func(p string) { files = append(files, p) }
+func loadOK(t *testing.T, opts config.Options) *config.Config {
+	t.Helper()
 	cfg, _, err := config.Load(opts)
 	if err != nil {
 		t.Fatalf("load: %v", err)
 	}
-	names := func() (out []string) {
-		for _, c := range cfg.Collections {
-			out = append(out, c.Name+":"+c.FTSLanguage)
-		}
-		return out
-	}()
-	rules := func() (out []string) {
-		for _, r := range cfg.Access.Rules {
-			out = append(out, r.Name+":"+strings.Join(r.Read, ",")+"/"+strings.Join(r.Write, ","))
-		}
-		return out
-	}()
+	return cfg
+}
+
+func TestLoadLayerPrecedence(t *testing.T) {
+	root := isolate(t)
+	home := filepath.Join(root, "home")
+	project := filepath.Join(home, "parent", "project")
+	extra := filepath.Join(root, "extra")
+	explicit := filepath.Join(root, "explicit.yaml")
 	tests := []struct {
-		name string
-		got  any
-		want any
+		name  string
+		files map[string]string
+		dir   bool
+		path  bool
+		want  string
 	}{
-		{"explicit file beats every layer", cfg.Log.Level, "debug"},
-		{"ANY_RAG_DIR beats user file", cfg.Log.Format, "json"},
-		{"later dotted file in a dir wins, alphabetical", cfg.Queue.Workers, 5},
-		{"named list: merge by name, append new, enabled false removes", strings.Join(names, " "), "b:english c:"},
-		{"named access rules merge deeply and append", strings.Join(rules, " "), "open:users/users docs:users/editors extra:users/"},
-		{"plain list is replaced", strings.Join(cfg.Access.Admins, ","), "z"},
-		{"file count", len(files), 8},
+		{"user file loses to home dir", map[string]string{
+			filepath.Join(root, "xdg", "any-rag", "any-rag.yaml"): "log: {level: error}\n",
+			filepath.Join(home, ".any-rag", "config.yaml"):        "log: {level: warn}\n",
+		}, false, false, "warn"},
+		{"project dir beats parent and home", map[string]string{
+			filepath.Join(home, ".any-rag", "config.yaml"):           "log: {level: warn}\n",
+			filepath.Join(home, "parent", ".any-rag", "config.yaml"): "log: {level: error}\n",
+			filepath.Join(project, ".any-rag", "config.yaml"):        "log: {level: info}\n",
+		}, false, false, "info"},
+		{"ANY_RAG_DIR beats project dir", map[string]string{
+			filepath.Join(project, ".any-rag", "config.yaml"): "log: {level: info}\n",
+			filepath.Join(extra, "config.yaml"):               "log: {level: warn}\n",
+		}, true, false, "warn"},
+		{"explicit file beats ANY_RAG_DIR", map[string]string{
+			filepath.Join(extra, "config.yaml"): "log: {level: warn}\n",
+			explicit:                            "log: {level: debug}\n",
+		}, true, true, "debug"},
 	}
 	for _, tt := range tests {
-		if tt.got != tt.want {
-			t.Errorf("%s: got %v, want %v", tt.name, tt.got, tt.want)
-		}
+		t.Run(tt.name, func(t *testing.T) {
+			for p, body := range tt.files {
+				put(t, p, body)
+				t.Cleanup(func() { _ = os.Remove(p) })
+			}
+			if tt.dir {
+				t.Setenv("ANY_RAG_DIR", extra)
+			}
+			opts := config.Options{Dir: project, Home: home}
+			if tt.path {
+				opts.Path = explicit
+			}
+			if got := loadOK(t, opts).Log.Level; got != tt.want {
+				t.Errorf("log.level = %q, want %q", got, tt.want)
+			}
+		})
 	}
-	if !strings.HasSuffix(files[len(files)-1], "explicit.yaml") {
-		t.Errorf("explicit file must load last: %v", files)
+}
+
+func TestLoadDirReadsDotConfigFilesAlphabetically(t *testing.T) {
+	root := isolate(t)
+	dir := filepath.Join(root, ".any-rag")
+	put(t, filepath.Join(dir, "config.yaml"), "queue: {workers: 3}\n")
+	put(t, filepath.Join(dir, "z.config.yaml"), "queue: {workers: 5}\n")
+	put(t, filepath.Join(dir, "a.config.yaml"), "queue: {workers: 4}\n")
+	if got := loadOK(t, config.Options{Dir: root, Home: root}).Queue.Workers; got != 5 {
+		t.Errorf("workers = %d, want 5 (config.yaml, then a, then z)", got)
+	}
+}
+
+func TestLoadNamedListMergesByNameAppendsAndDropsDisabled(t *testing.T) {
+	root := isolate(t)
+	put(t, filepath.Join(root, ".any-rag", "config.yaml"), `
+embedders: {m: {kind: openai, model: m, dimensions: 2}}
+collections:
+  - {name: a, embedder: m}
+  - {name: b, embedder: m, fts_language: simple}
+`)
+	put(t, filepath.Join(root, "work", ".any-rag", "config.yaml"), `
+collections:
+  - {name: a, enabled: false}
+  - {name: b, fts_language: english}
+  - {name: c, embedder: m}
+`)
+	cfg := loadOK(t, config.Options{Dir: filepath.Join(root, "work"), Home: root})
+	var got []string
+	for _, c := range cfg.Collections {
+		got = append(got, c.Name+":"+c.Embedder+":"+c.FTSLanguage)
+	}
+	if want := "b:m:english c:m:"; strings.Join(got, " ") != want {
+		t.Errorf("collections = %q, want %q", strings.Join(got, " "), want)
+	}
+}
+
+func TestLoadNamedAccessRulesMergeDeeply(t *testing.T) {
+	root := isolate(t)
+	put(t, filepath.Join(root, ".any-rag", "config.yaml"), `
+access:
+  rules:
+    - {name: docs, collection: "*", path: "docs/**", read: [users]}
+`)
+	put(t, filepath.Join(root, "work", ".any-rag", "config.yaml"), `
+access:
+  rules:
+    - {name: docs, write: [editors]}
+`)
+	cfg := loadOK(t, config.Options{Dir: filepath.Join(root, "work"), Home: root})
+	if len(cfg.Access.Rules) != 1 {
+		t.Fatalf("rules = %+v, want one merged rule", cfg.Access.Rules)
+	}
+	r := cfg.Access.Rules[0]
+	if r.Path != "docs/**" || strings.Join(r.Read, ",") != "users" || strings.Join(r.Write, ",") != "editors" {
+		t.Errorf("rule = %+v, want path and read kept, write added", r)
+	}
+}
+
+func TestLoadPlainListIsReplaced(t *testing.T) {
+	root := isolate(t)
+	put(t, filepath.Join(root, ".any-rag", "config.yaml"), "access: {admins: [x, y]}\n")
+	put(t, filepath.Join(root, "work", ".any-rag", "config.yaml"), "access: {admins: [z]}\n")
+	cfg := loadOK(t, config.Options{Dir: filepath.Join(root, "work"), Home: root})
+	if got := strings.Join(cfg.Access.Admins, ","); got != "z" {
+		t.Errorf("admins = %q, want z", got)
+	}
+}
+
+func TestLoadVariableSourcesAreUnionedAcrossFiles(t *testing.T) {
+	root := isolate(t)
+	t.Setenv("ANY_RAG_LEVEL_VAR", "warn")
+	put(t, filepath.Join(root, ".any-rag", "config.yaml"), "log: {level: \"${ANY_RAG_LEVEL_VAR}\"}\n")
+	put(t, filepath.Join(root, "work", ".any-rag", "config.yaml"), "queue: {workers: 2}\n")
+	cfg, ignored, err := config.Load(config.Options{Dir: filepath.Join(root, "work"), Home: root})
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if cfg.Log.Level != "warn" {
+		t.Errorf("log.level = %q, want the variable expanded from the lower layer", cfg.Log.Level)
+	}
+	if len(ignored) != 0 {
+		t.Errorf("a variable referenced in a lower layer is not an unknown ENV name: %v", ignored)
 	}
 }
 
@@ -148,10 +206,10 @@ func TestLoadEmptyAnyRagDirWarnsAndContinues(t *testing.T) {
 }
 
 func TestLoadDecodeErrorNamesMergedFiles(t *testing.T) {
-	opts, root := layerTree(t)
+	root := isolate(t)
+	put(t, filepath.Join(root, ".any-rag", "config.yaml"), "queue: {workers: 2}\n")
 	put(t, filepath.Join(root, "bad.yaml"), "bogus: 1\n")
-	opts.Path = filepath.Join(root, "bad.yaml")
-	_, _, err := config.Load(opts)
+	_, _, err := config.Load(config.Options{Dir: root, Home: root, Path: filepath.Join(root, "bad.yaml")})
 	if err == nil || !strings.Contains(err.Error(), "bad.yaml") || !strings.Contains(err.Error(), "bogus") {
 		t.Errorf("error should name the merged files and the key: %v", err)
 	}
