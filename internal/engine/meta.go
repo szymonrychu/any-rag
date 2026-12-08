@@ -30,6 +30,9 @@ func (e *Engine) SetMeta(ctx context.Context, p rag.Principal, c rag.MetaChange)
 // FindByMeta pages the readable documents holding a meta key (and value). The
 // cursor is the "collection/path" of the last document of the previous page.
 func (e *Engine) FindByMeta(ctx context.Context, p rag.Principal, q rag.MetaQuery) (rag.MetaPage, error) {
+	if q.Value != nil && *q.Value == "" {
+		return rag.MetaPage{}, fmt.Errorf("meta value is empty: %w", rag.ErrInvalid)
+	}
 	limit := q.Limit
 	if limit < 1 {
 		limit = defaultMetaLimit

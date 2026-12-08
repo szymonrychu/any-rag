@@ -154,6 +154,19 @@ func escape(p string) string {
 	return strings.Join(parts, "/")
 }
 
+// escapeValue escapes a meta value as one path segment: "/" becomes %2F, and
+// the dot segments "." and ".." are written as %2E so the server mux does not
+// clean the path or redirect.
+func escapeValue(v string) string {
+	switch v {
+	case ".":
+		return "%2E"
+	case "..":
+		return "%2E%2E"
+	}
+	return url.PathEscape(v)
+}
+
 // request sends one call and returns the open response of a 2xx answer; any
 // other status is mapped to a service error and the body closed.
 func (s *Service) request(ctx context.Context, method, path string, q url.Values, body io.Reader, ctype string) (*http.Response, error) {
@@ -333,6 +346,16 @@ func (s *Service) Ingest(ctx context.Context, p rag.Principal, req rag.IngestReq
 		}
 		if _, err := w.Write(f.Content); err != nil {
 			return res, err
+		}
+		for _, m := range []struct {
+			field string
+			kv    map[string]string
+		}{{"meta", f.Meta}, {"internal_meta", f.InternalMeta}} {
+			for k, v := range m.kv {
+				if err := mw.WriteField(m.field, k+"="+v); err != nil {
+					return res, err
+				}
+			}
 		}
 		for _, l := range f.Links {
 			if err := mw.WriteField("link", l.To.Collection+"/"+l.To.Path); err != nil {
@@ -522,12 +545,35 @@ func (s *Service) ImportBundle(ctx context.Context, p rag.Principal, r io.Reader
 
 var _ rag.Service = (*Service)(nil)
 
-// SetMeta implements rag.Service; the HTTP route lands in a later step.
-func (s *Service) SetMeta(context.Context, rag.Principal, rag.MetaChange) (rag.Document, error) {
-	return rag.Document{}, fmt.Errorf("set meta over HTTP: %w", rag.ErrNotImplemented)
+// SetMeta implements rag.Service.
+func (s *Service) SetMeta(ctx context.Context, _ rag.Principal, c rag.MetaChange) (d rag.Document, err error) {
+	body := struct {
+		Set      map[string]string `json:"set,omitempty"`
+		Unset    []string          `json:"unset,omitempty"`
+		Internal bool              `json:"internal,omitempty"`
+	}{c.Set, c.Unset, c.Internal}
+	return d, s.call(ctx, http.MethodPatch, docPath(c.Ref), nil, body, &d)
 }
 
-// FindByMeta implements rag.Service; the HTTP route lands in a later step.
-func (s *Service) FindByMeta(context.Context, rag.Principal, rag.MetaQuery) (rag.MetaPage, error) {
-	return rag.MetaPage{}, fmt.Errorf("find by meta over HTTP: %w", rag.ErrNotImplemented)
+// FindByMeta implements rag.Service.
+func (s *Service) FindByMeta(ctx context.Context, _ rag.Principal, q rag.MetaQuery) (pg rag.MetaPage, err error) {
+	scope := "meta"
+	if q.Internal {
+		scope = "internal"
+	}
+	path := "/meta/" + scope + "/" + url.PathEscape(q.Key)
+	if q.Value != nil {
+		if *q.Value == "" {
+			return pg, fmt.Errorf("meta value is empty: %w", rag.ErrInvalid)
+		}
+		path += "/" + escapeValue(*q.Value)
+	}
+	v := url.Values{}
+	if q.Cursor != "" {
+		v.Set("cursor", q.Cursor)
+	}
+	if q.Limit > 0 {
+		v.Set("limit", strconv.Itoa(q.Limit))
+	}
+	return pg, s.call(ctx, http.MethodGet, path, v, nil, &pg)
 }
