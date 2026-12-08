@@ -248,6 +248,27 @@ func TestInvalidFieldErrorsNameDefinedKeysAndDescription(t *testing.T) {
 	}
 }
 
+func TestWarnMissingStillRejectsUnknownKeyAndPatternMismatch(t *testing.T) {
+	e, p := openFields(t)
+	for _, tc := range []struct {
+		name string
+		meta map[string]string
+	}{
+		{"unknown key", map[string]string{"task-uid": "T-1", "bogus": "x"}},
+		{"pattern mismatch", map[string]string{"task-uid": "nope"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := e.Ingest(context.Background(), p, rag.IngestRequest{Collection: "docs", WarnMissing: true, Files: []rag.IngestFile{{Path: "a.md", Content: []byte("# A\n"), InternalMeta: tc.meta}}})
+			if !errors.Is(err, rag.ErrInvalid) {
+				t.Fatalf("err = %v, want ErrInvalid", err)
+			}
+			if _, err := e.GetDocument(context.Background(), p, metaDocA); !errors.Is(err, rag.ErrNotFound) {
+				t.Fatalf("rejected document was written: %v", err)
+			}
+		})
+	}
+}
+
 func TestSyncApplyAcceptsInternalMetaNotMatchingLocalDefinitions(t *testing.T) {
 	ctx := context.Background()
 	var n atomic.Int64

@@ -260,7 +260,7 @@ components:
       type: object
       required: [job_ids]
       additionalProperties: false
-      properties: {job_ids: {type: array, items: {type: string}}}
+      properties: {job_ids: {type: array, items: {type: string}}, warnings: {type: array, items: {type: string}}}
     Job:
       type: object
       required: [id, kind, status, attempts, created_at, updated_at]
