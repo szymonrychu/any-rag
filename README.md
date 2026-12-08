@@ -31,8 +31,8 @@ Each directory has its own validated config: [local-cli](examples/local-cli), [m
 
 ## Documentation
 
-- [Concepts](docs/concepts.md): collections, paragraphs, spaces, jobs, links and the graph
-- Guides: [OIDC and access](docs/guides/oidc-and-access.md), [multitenancy](docs/guides/multitenancy.md), [sync](docs/guides/sync.md), [admin backup](docs/guides/admin-backup.md), [embedders](docs/guides/embedders.md), [operations](docs/guides/operations.md)
+- [Concepts](docs/concepts.md): collections, paragraphs, spaces, jobs, links, the graph, meta and layered config
+- Guides: [OIDC and access](docs/guides/oidc-and-access.md), [multitenancy](docs/guides/multitenancy.md), [sync](docs/guides/sync.md), [agents](docs/guides/agents.md), [admin backup](docs/guides/admin-backup.md), [embedders](docs/guides/embedders.md), [operations](docs/guides/operations.md)
 - [Configuration reference](docs/reference/config.md) and [JSON schema](docs/reference/config.schema.json)
 - [CLI reference](docs/reference/cli/any-rag.md), [HTTP API (OpenAPI)](docs/reference/openapi.yaml)
 

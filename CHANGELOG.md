@@ -1,21 +1,22 @@
 # Changelog
 
-## Unreleased
+## v0.6.0 - 2026-12-08
+
+Node meta, field definitions, skills and layered config (S-272). Breaking: `./any-rag.yaml` is no longer discovered.
 
 ### Added
 
 - Layered config discovery (S-272): the user-level file, then every `.any-rag/config.yaml` plus `.any-rag/*.config.yaml` (alphabetical) from `$HOME` down to the working directory, then the `.any-rag` directory in `ANY_RAG_DIR` (warns on stderr when it holds nothing), then `--config` or `ANY_RAG_CONFIG`, merge before the single load. Lists of maps with a string `name` (collections, access rules, tenants) merge by name; `enabled: false` removes an item. `config show` lists the merged files on stderr; decode errors name them. `access.rules[].name` is new and optional.
 - Document meta (S-272): per-document `meta` and `internal_meta` string maps (at most 64 keys), set at ingest or with SetMeta, and FindByMeta paging documents by key and value in byte order of collection and path. A meta change stamps `meta_updated_at` and reaches pullers. On Postgres SetMeta locks the document row.
 - Meta sync (S-272): export, import and peer pull carry `meta`, `internal_meta` and `meta_updated_at`; the receiver replaces both maps when the incoming time is newer (last writer wins), also when the content is unchanged.
-
 - Meta over HTTP (S-272): `PATCH /api/v1/collections/{c}/documents/{path}` sets and unsets meta (or internal_meta), `GET /api/v1/meta/{scope}/{key}[/{value}]` (scope `meta` or `internal`) pages documents by key and value with `cursor` and `limit`; multipart ingest takes `meta` and `internal_meta` `key=value` fields. The remote client implements SetMeta and FindByMeta.
 - Meta on the other surfaces (S-272): MCP gains `set_meta` and `find_by_meta`, and `ingest` takes `meta` and `internal_meta`. CLI: `any-rag meta set|unset|find`, `ingest --meta/--internal-meta`, `get` prints both maps. The web document page shows public meta only.
 - Meta field definitions (S-272): `meta.fields` (name, description, pattern, required, collections) defines the internal_meta keys; an undefined key or a pattern mismatch is rejected on every write, a new document missing a required field is rejected over the API and MCP and only warned about by local `ingest`. `GET /api/v1/meta/fields`, `any-rag meta fields`, `Service.MetaFields`, and MCP `ingest` and `set_meta` descriptions list the definitions. Sync apply does not validate against local definitions.
-- Skills (S-272): an embedded any-rag skill, `skills` config (items merged by name across layers, a same-named item overrides the built-in body, `enabled: false` disables, a bare `{name: any-rag, enabled: true}` re-enables), `any-rag skills show|install`, and MCP server instructions rendered from the enabled skills (`skills.instructions: false` turns them off).
+- Skills (S-272): an embedded any-rag skill, `skills` config (items merged by name across layers, a same-named item overrides the built-in body, `enabled: false` disables, a bare `{name: any-rag, enabled: true}` re-enables), `any-rag skills show|install`, and MCP server instructions rendered from the enabled skills (`skills.instructions: false` turns them off); see the [agents guide](docs/guides/agents.md).
 
 ### Changed
 
-- `./any-rag.yaml` is no longer discovered; use `./.any-rag/config.yaml`.
+- Breaking: `./any-rag.yaml` is no longer discovered; move it to `./.any-rag/config.yaml`.
 
 ## v0.5.0 - 2026-12-07
 
@@ -57,7 +58,6 @@ Search quality round (S-254): wider candidate pool, lexical OR fallback, multi-q
 
 ### Changed
 - Search accepts `queries` (extra phrasings; HTTP JSON field and MCP array): every query runs the same retrieval and all ranked lists fuse in one RRF. Hits carry `similarity` (best cosine over the vector lists) and `lexical_matched`. The MCP `search` output drops the snippet and internal ids and caps each text at 4000 bytes on a UTF-8 boundary; fetch a whole document with `get_document`.
-
 - Search accepts `context` (0 to 3, `--context` on the CLI): each hit lists the neighbouring chunks of its document with their own line ranges. The MCP `search` tool defaults to 1, HTTP and CLI to 0. Hits are loaded with one `GetChunks` query instead of one query per hit.
 
 - Embedding windows: openai embedders default `max_tokens` to 8000, the token estimate is one per three bytes, and `doc_prefix` is subtracted from the window budget, so large tables no longer exceed the provider limit. `max_tokens` is not in the space key, so nothing is re-embedded by this change alone.
