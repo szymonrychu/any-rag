@@ -32,6 +32,7 @@ RAG service, CLI and MCP server in a single binary
 * [any-rag logout](any-rag_logout.md)	 - Forget the cached token of the remote instance
 * [any-rag mcp](any-rag_mcp.md)	 - Run the MCP server over stdio (proxies to the remote when remote.url is set)
 * [any-rag meta](any-rag_meta.md)	 - Set, unset and find document meta (and internal meta)
+* [any-rag migrate](any-rag_migrate.md)	 - Migrate the local database to the latest schema and exit
 * [any-rag models](any-rag_models.md)	 - Manage the local embedding model cache
 * [any-rag pull](any-rag_pull.md)	 - Apply a remote's changes of a collection to the local database (the remote wins)
 * [any-rag push](any-rag_push.md)	 - Send the local changes of a collection to a remote
