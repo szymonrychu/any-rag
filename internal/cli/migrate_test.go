@@ -110,7 +110,10 @@ func TestMigratePostgres(t *testing.T) {
 	if err != nil {
 		t.Fatalf("migrate: %v (%s)", err, out)
 	}
-	want, _ := migrations.Latest(migrations.Postgres)
+	want, err := migrations.Latest(migrations.Postgres)
+	if err != nil {
+		t.Fatal(err)
+	}
 	var got migrateOut
 	if err := json.Unmarshal([]byte(out), &got); err != nil {
 		t.Fatal(err)
