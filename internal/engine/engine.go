@@ -36,6 +36,7 @@ type Engine struct {
 	retention time.Duration
 	metrics   *metrics.Metrics
 	spoolDir  string
+	fields    []rag.MetaField
 }
 
 var _ rag.Service = (*Engine)(nil)
@@ -122,7 +123,7 @@ func New(ctx context.Context, cfg *config.Config, opts ...Option) (*Engine, erro
 	}
 	e := &Engine{st: st, rules: rules, embedders: reg, spaces: map[rag.SpaceID]embed.Embedder{}, byName: map[string]rag.SpaceID{},
 		principal: resolveLocal(rules, cfg),
-		retention: cfg.Sync.TombstoneRetention, metrics: o.metrics, spoolDir: o.spoolDir}
+		retention: cfg.Sync.TombstoneRetention, metrics: o.metrics, spoolDir: o.spoolDir, fields: metaFields(cfg.Meta)}
 	handlers := map[rag.JobKind]queue.Handler{
 		rag.JobEmbedDocument:     e.embedHandler,
 		rag.JobReembedCollection: e.embedHandler,

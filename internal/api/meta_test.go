@@ -6,11 +6,13 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/szymonrychu/any-rag/internal/client"
+	"github.com/szymonrychu/any-rag/internal/config"
 	"github.com/szymonrychu/any-rag/internal/rag"
 )
 
@@ -198,3 +200,32 @@ type roundTripFunc func(*http.Request) (*http.Response, error)
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func ptr[T any](v T) *T { return &v }
+
+var fieldsCfg = []config.MetaField{
+	{Name: "task-uid", Description: "uid of the task", Pattern: `T-\d+`, Required: true},
+	{Name: "note", Collections: []string{"other"}},
+}
+
+func TestRemoteMetaFieldsEqualServerConfigAndRejectsOverHTTP(t *testing.T) {
+	gate := make(chan struct{})
+	close(gate)
+	e := newEngineWith(t, gate, func(c *config.Config) { c.Meta.Fields = fieldsCfg })
+	tenant := e.LocalPrincipal().TenantID
+	ts := newTestServer(t, e, func(r *http.Request) (rag.Principal, error) {
+		return e.Resolve(rag.Principal{Subject: "u", TenantID: tenant, Groups: []string{"w", "r"}}), nil
+	})
+	ctx := context.Background()
+	rem := remote(t, ts.URL, "w r")
+	p := e.LocalPrincipal()
+	got, err := rem.MetaFields(ctx, p)
+	want := []rag.MetaField{{Name: "task-uid", Description: "uid of the task", Pattern: `T-\d+`, Required: true}, {Name: "note", Collections: []string{"other"}}}
+	if err != nil || !slices.EqualFunc(got, want, func(a, b rag.MetaField) bool {
+		return a.Name == b.Name && a.Description == b.Description && a.Pattern == b.Pattern && a.Required == b.Required && slices.Equal(a.Collections, b.Collections)
+	}) {
+		t.Fatalf("MetaFields = %+v, %v; want %+v", got, err, want)
+	}
+	_, err = rem.Ingest(ctx, p, rag.IngestRequest{Collection: "docs", Files: []rag.IngestFile{{Path: "n.md", Content: []byte("# N\n")}}})
+	if !errors.Is(err, rag.ErrInvalid) || !strings.Contains(err.Error(), "task-uid") {
+		t.Fatalf("ingest of a new document without the required field: err = %v, want ErrInvalid naming it", err)
+	}
+}

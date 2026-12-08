@@ -22,6 +22,7 @@ Set, unset and find document meta (and internal meta)
 ### SEE ALSO
 
 * [any-rag](any-rag.md)	 - RAG service, CLI and MCP server in a single binary
+* [any-rag meta fields](any-rag_meta_fields.md)	 - List the internal_meta field definitions of the config or the remote instance
 * [any-rag meta find](any-rag_meta_find.md)	 - List the readable documents holding a meta key, optionally with an exact value
 * [any-rag meta set](any-rag_meta_set.md)	 - Set meta keys of a document (needs a write group)
 * [any-rag meta unset](any-rag_meta_unset.md)	 - Remove meta keys of a document (needs a write group)

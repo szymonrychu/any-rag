@@ -269,3 +269,67 @@ func TestIngestToolPassesMetaToService(t *testing.T) {
 		t.Errorf("ingest meta reached the service as %+v", spy.ingest)
 	}
 }
+
+func (nilService) MetaFields(context.Context, rag.Principal) ([]rag.MetaField, error) {
+	return nil, nil
+}
+
+func (*searchSpy) MetaFields(context.Context, rag.Principal) ([]rag.MetaField, error) {
+	return nil, nil
+}
+
+func (hitSpy) MetaFields(context.Context, rag.Principal) ([]rag.MetaField, error) { return nil, nil }
+
+// fieldSpy serves field definitions.
+type fieldSpy struct{ rag.Service }
+
+func (fieldSpy) MetaFields(context.Context, rag.Principal) ([]rag.MetaField, error) {
+	return []rag.MetaField{{Name: "task-uid", Description: "uid of the owning task", Pattern: `T-\d+`, Required: true}}, nil
+}
+
+func (s *linkSpy) MetaFields(context.Context, rag.Principal) ([]rag.MetaField, error) {
+	return nil, nil
+}
+
+func TestToolDescriptionsListTheConfiguredFields(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	srv := mcpserver.New(fieldSpy{}, mcpserver.Fixed(rag.Principal{}), slog.New(slog.NewTextHandler(io.Discard, nil)), mcpserver.Options{})
+	ct, st := mcp.NewInMemoryTransports()
+	ss, err := srv.Connect(ctx, st, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ss.Close() }()
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil).Connect(ctx, ct, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = cs.Close() }()
+	list, err := cs.ListTools(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for tool, prop := range map[string]string{"ingest": "internal_meta", "set_meta": "set"} {
+		found := false
+		for _, tl := range list.Tools {
+			if tl.Name != tool {
+				continue
+			}
+			b, _ := json.Marshal(tl.InputSchema)
+			var sc struct {
+				Properties map[string]struct {
+					Description string `json:"description"`
+				} `json:"properties"`
+			}
+			if err := json.Unmarshal(b, &sc); err != nil {
+				t.Fatal(err)
+			}
+			d := sc.Properties[prop].Description
+			found = strings.Contains(d, "task-uid") && strings.Contains(d, "required") && strings.Contains(d, `T-\d+`) && strings.Contains(d, "uid of the owning task")
+		}
+		if !found {
+			t.Errorf("%s.%s description lacks the field definition", tool, prop)
+		}
+	}
+}

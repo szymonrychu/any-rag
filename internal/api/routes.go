@@ -57,6 +57,7 @@ func (s *Server) routes() []route {
 		api("GET /api/v1/collections/{c}/documents/{path...}", (*Server).getDocument),
 		api("PATCH /api/v1/collections/{c}/documents/{path...}", (*Server).patchMeta),
 		api("DELETE /api/v1/collections/{c}/documents/{path...}", (*Server).deleteDocument),
+		api("GET /api/v1/meta/fields", (*Server).metaFields),
 		api("GET /api/v1/meta/{scope}/{key}", (*Server).findByMeta),
 		api("GET /api/v1/meta/{scope}/{key}/{value...}", (*Server).findByMeta),
 		api("GET /api/v1/collections/{c}/links/{path...}", (*Server).links),
@@ -97,6 +98,7 @@ func (e badRequest) Error() string { return e.msg }
 // message of our own input validation (badRequest).
 func (s *Server) fail(w http.ResponseWriter, err error) {
 	var br badRequest
+	var mf *rag.MetaFieldError
 	var tooBig *http.MaxBytesError
 	var code int
 	var msg string
@@ -109,6 +111,8 @@ func (s *Server) fail(w http.ResponseWriter, err error) {
 		code, msg = http.StatusNotFound, "not found"
 	case errors.Is(err, rag.ErrExists):
 		code, msg = http.StatusConflict, "already exists"
+	case errors.As(err, &mf):
+		code, msg = http.StatusBadRequest, mf.Msg
 	case errors.Is(err, rag.ErrInvalid):
 		code, msg = http.StatusBadRequest, "invalid input"
 	case errors.Is(err, rag.ErrCursorExpired):
@@ -430,6 +434,16 @@ func (s *Server) patchMeta(p rag.Principal, w http.ResponseWriter, r *http.Reque
 		return err
 	}
 	writeJSON(w, http.StatusOK, d)
+	return nil
+}
+
+// metaFields returns the internal_meta field definitions.
+func (s *Server) metaFields(p rag.Principal, w http.ResponseWriter, r *http.Request) error {
+	fs, err := s.o.Service.MetaFields(r.Context(), p)
+	if err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, nonNil(fs))
 	return nil
 }
 

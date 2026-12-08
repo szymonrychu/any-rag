@@ -221,6 +221,10 @@ type IngestRequest struct {
 	Collection string       `json:"collection"`
 	Files      []IngestFile `json:"files"`
 	Wait       bool         `json:"wait,omitempty"`
+	// WarnMissing makes the local engine warn (IngestResult.Warnings) about a
+	// new document lacking required internal_meta fields instead of rejecting
+	// it. It never travels over HTTP, so the service and MCP always reject.
+	WarnMissing bool `json:"-"`
 }
 
 // IngestFile is one file of an ingest request.
@@ -241,6 +245,9 @@ type IngestFile struct {
 type IngestResult struct {
 	JobIDs    []JobID  `json:"job_ids"`
 	Unchanged []string `json:"unchanged,omitempty"`
+	// Warnings name new documents lacking required internal_meta fields
+	// (only with IngestRequest.WarnMissing).
+	Warnings []string `json:"warnings,omitempty"`
 }
 
 // SearchMethod is one way a search finds chunks.

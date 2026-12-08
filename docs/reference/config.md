@@ -24,6 +24,11 @@ Load order: defaults, merged YAML layers (lowest first: the user config dir file
 | `collections[].name` | YAML only | string |  | Collection name; lowercase letters, digits, - and _. |
 | `collections[].embedder` | YAML only | string |  | Name of the embedder (key under embedders) used by the collection. |
 | `collections[].fts_language` | YAML only | string |  | Full-text search language; simple when empty. |
+| `meta.fields[].name` | YAML only | string |  | Key; 1-64 characters of a-z, 0-9, _, . or -. |
+| `meta.fields[].description` | YAML only | string |  | What the key holds; shown in MCP tool descriptions and meta fields. |
+| `meta.fields[].pattern` | YAML only | string |  | RE2 expression the value must fully match; any value when empty. |
+| `meta.fields[].required` | YAML only | bool |  | A new document ingested over the API or MCP must set it; the local CLI only warns. |
+| `meta.fields[].collections` | YAML only | list of string |  | Collection name globs the key applies to; all collections when empty. |
 | `access.admins` | `ANY_RAG_ACCESS__ADMINS` | list of string |  | Groups with full access to every collection. |
 | `access.rules[].name` | YAML only | string |  | Optional rule name; a layer's rule with the same name merges over the earlier one, enabled: false removes it. |
 | `access.rules[].collection` | YAML only | string |  | Collection glob the rule applies to; * matches all. Case-sensitive. |

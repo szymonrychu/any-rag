@@ -57,7 +57,10 @@ func (e *Engine) Ingest(ctx context.Context, p rag.Principal, req rag.IngestRequ
 	var changed []rag.DocRef
 	for _, f := range req.Files {
 		ref := rag.DocRef{Collection: req.Collection, Path: f.Path}
-		ok, err := e.ingestWithLinks(ctx, p, ref, f)
+		ok, warn, err := e.ingestWithLinks(ctx, p, ref, f, req.WarnMissing)
+		if warn != "" {
+			res.Warnings = append(res.Warnings, warn)
+		}
 		if ok {
 			changed = append(changed, ref)
 		}
@@ -91,26 +94,27 @@ func (e *Engine) Ingest(ctx context.Context, p rag.Principal, req rag.IngestRequ
 // ingestWithLinks writes the file and then its meta and links; every link target is
 // checked first, so a bad link writes nothing. Links are added also when the
 // content is unchanged.
-func (e *Engine) ingestWithLinks(ctx context.Context, p rag.Principal, ref rag.DocRef, f rag.IngestFile) (bool, error) {
+func (e *Engine) ingestWithLinks(ctx context.Context, p rag.Principal, ref rag.DocRef, f rag.IngestFile, warnMissing bool) (bool, string, error) {
 	if err := e.checkIngestLinks(ctx, p, ref, f.Links); err != nil {
-		return false, err
+		return false, "", err
 	}
-	if err := checkIngestMeta(ref, f); err != nil {
-		return false, err
+	if err := e.checkIngestMeta(ref, f); err != nil {
+		return false, "", err
 	}
-	if err := e.checkIngestMetaCount(ctx, p, ref, f); err != nil {
-		return false, err
+	warn, err := e.checkIngestMetaCount(ctx, p, ref, f, warnMissing)
+	if err != nil {
+		return false, "", err
 	}
 	ok, err := e.ingestFile(ctx, p, ref, f.Content, "")
 	if err != nil {
-		return false, err
+		return false, "", err
 	}
 	// A written file is reported even when meta or linking then fails, so it
 	// is still enqueued for embedding.
 	if err := e.metaIngested(ctx, p, ref, f); err != nil {
-		return ok, err
+		return ok, warn, err
 	}
-	return ok, e.linkIngested(ctx, p, ref, f.Links)
+	return ok, warn, e.linkIngested(ctx, p, ref, f.Links)
 }
 
 // waitEmbedded waits for job id, then until none of refs is pending: a

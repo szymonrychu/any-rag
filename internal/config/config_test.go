@@ -472,6 +472,10 @@ func TestValidateRejectsInvalidSettings(t *testing.T) {
 		}, "auth.oidc.issuer"},
 		"groups_map to the wildcard":   {func(c *config.Config) { c.Auth.Claims.GroupsMap = map[string]string{"idp-all": "*"} }, "auth.claims.groups_map"},
 		"groups_map to an empty group": {func(c *config.Config) { c.Auth.Claims.GroupsMap = map[string]string{"idp-x": ""} }, "auth.claims.groups_map"},
+		"meta field bad name":          {func(c *config.Config) { c.Meta.Fields = []config.MetaField{{Name: "Bad Name"}} }, "meta.fields[0].name"},
+		"meta field duplicate":         {func(c *config.Config) { c.Meta.Fields = []config.MetaField{{Name: "a"}, {Name: "a"}} }, "meta.fields[1].name"},
+		"meta field bad pattern":       {func(c *config.Config) { c.Meta.Fields = []config.MetaField{{Name: "a", Pattern: "("}} }, "meta.fields[0].pattern"},
+		"meta field bad collection":    {func(c *config.Config) { c.Meta.Fields = []config.MetaField{{Name: "a", Collections: []string{"["}}} }, "meta.fields[0].collections"},
 		"zero tombstone retention":     {func(c *config.Config) { c.Sync.TombstoneRetention = 0 }, "sync.tombstone_retention"},
 		"negative tombstone retention": {func(c *config.Config) { c.Sync.TombstoneRetention = -time.Hour }, "sync.tombstone_retention"},
 	} {

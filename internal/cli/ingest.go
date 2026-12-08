@@ -55,15 +55,19 @@ leaves its document in the database; remove it with "any-rag delete".`,
 				return usagef("no markdown files match %s", strings.Join(args, " "))
 			}
 			return serve(cmd, func(ctx context.Context, svc rag.Service, p rag.Principal) (result, error) {
-				res, err := svc.Ingest(ctx, p, rag.IngestRequest{Collection: col, Files: files, Wait: wait})
+				res, err := svc.Ingest(ctx, p, rag.IngestRequest{Collection: col, Files: files, Wait: wait, WarnMissing: true})
 				if err != nil {
 					return result{}, err
+				}
+				for _, w := range res.Warnings {
+					_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "warning: %s\n", w)
 				}
 				out := struct {
 					Files     int         `json:"files"`
 					JobIDs    []rag.JobID `json:"job_ids"`
 					Unchanged []string    `json:"unchanged,omitempty"`
-				}{len(files), res.JobIDs, res.Unchanged}
+					Warnings  []string    `json:"warnings,omitempty"`
+				}{len(files), res.JobIDs, res.Unchanged, res.Warnings}
 				return result{out, func(w io.Writer) error {
 					if _, err := fmt.Fprintf(w, "ingested %d files into %s, %d jobs\n", len(files), col, len(res.JobIDs)); err != nil {
 						return err

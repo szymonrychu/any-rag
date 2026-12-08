@@ -545,6 +545,11 @@ func (s *Service) ImportBundle(ctx context.Context, p rag.Principal, r io.Reader
 
 var _ rag.Service = (*Service)(nil)
 
+// MetaFields implements rag.Service.
+func (s *Service) MetaFields(ctx context.Context, _ rag.Principal) (out []rag.MetaField, err error) {
+	return out, s.call(ctx, http.MethodGet, "/meta/fields", nil, nil, &out)
+}
+
 // SetMeta implements rag.Service.
 func (s *Service) SetMeta(ctx context.Context, _ rag.Principal, c rag.MetaChange) (d rag.Document, err error) {
 	body := struct {

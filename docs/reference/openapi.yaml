@@ -51,6 +51,10 @@ paths:
     delete:
       summary: Delete a document
       responses: {"204": {description: Deleted}, "401": {$ref: "#/components/responses/E401"}, "403": {$ref: "#/components/responses/E403"}, "404": {$ref: "#/components/responses/E404"}}
+  /api/v1/meta/fields:
+    get:
+      summary: The configured internal_meta field definitions
+      responses: {"200": {description: Array of definitions (empty when none is configured), content: {application/json: {schema: {type: array, items: {$ref: "#/components/schemas/MetaField"}}}}}, "401": {$ref: "#/components/responses/E401"}, "403": {$ref: "#/components/responses/E403"}}
   /api/v1/meta/{scope}/{key}:
     parameters: [{name: scope, in: path, required: true, description: "meta (user and agent facing) or internal (owned by an integration)", schema: {type: string, enum: [meta, internal]}}, {name: key, in: path, required: true, schema: {type: string}}]
     get:
@@ -183,6 +187,16 @@ components:
         set: {$ref: "#/components/schemas/MetaMap"}
         unset: {type: array, items: {type: string}, description: "Applied before set"}
         internal: {type: boolean, description: "Change internal_meta instead of meta"}
+    MetaField:
+      type: object
+      required: [name]
+      additionalProperties: false
+      properties:
+        name: {type: string}
+        description: {type: string}
+        pattern: {type: string, description: "RE2 expression the value must fully match"}
+        required: {type: boolean, description: "A new document ingested over the API must set it"}
+        collections: {type: array, items: {type: string}, description: "Collection name globs; all when absent"}
     MetaPage:
       type: object
       required: [documents]
