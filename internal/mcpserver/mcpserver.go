@@ -109,11 +109,13 @@ type (
 		Collections []rag.Collection `json:"collections"`
 	}
 	ingestIn struct {
-		Collection string   `json:"collection" jsonschema:"collection name"`
-		Path       string   `json:"path" jsonschema:"document path inside the collection"`
-		Content    string   `json:"content" jsonschema:"the markdown text"`
-		Wait       bool     `json:"wait,omitempty" jsonschema:"wait until the document is embedded"`
-		Links      []linkTo `json:"links,omitempty" jsonschema:"links from this document to existing documents, created with it"`
+		Collection   string            `json:"collection" jsonschema:"collection name"`
+		Path         string            `json:"path" jsonschema:"document path inside the collection"`
+		Content      string            `json:"content" jsonschema:"the markdown text"`
+		Wait         bool              `json:"wait,omitempty" jsonschema:"wait until the document is embedded"`
+		Links        []linkTo          `json:"links,omitempty" jsonschema:"links from this document to existing documents, created with it"`
+		Meta         map[string]string `json:"meta,omitempty" jsonschema:"meta keys to set on the document (user and agent facing); keys 1-64 of a-z 0-9 _ . -"`
+		InternalMeta map[string]string `json:"internal_meta,omitempty" jsonschema:"internal_meta keys to set (owned by an integration, for lookups)"`
 	}
 	linkTo struct {
 		Collection string `json:"collection" jsonschema:"collection of the target document"`
@@ -134,6 +136,20 @@ type (
 	graphIn struct {
 		Collections []string `json:"collections,omitempty" jsonschema:"collections to include; all readable when empty"`
 		Limit       int      `json:"limit,omitempty" jsonschema:"maximum number of documents, 1 to 200 (default 50)"`
+	}
+	setMetaIn struct {
+		Collection string            `json:"collection" jsonschema:"collection name"`
+		Path       string            `json:"path" jsonschema:"document path inside the collection"`
+		Set        map[string]string `json:"set,omitempty" jsonschema:"keys to set; keys 1-64 of a-z 0-9 _ . -, values at most 2048 bytes"`
+		Unset      []string          `json:"unset,omitempty" jsonschema:"keys to remove, applied before set"`
+		Internal   bool              `json:"internal,omitempty" jsonschema:"change internal_meta instead of meta"`
+	}
+	findByMetaIn struct {
+		Key      string  `json:"key" jsonschema:"the meta key"`
+		Value    *string `json:"value,omitempty" jsonschema:"exact value; any value when absent"`
+		Internal bool    `json:"internal,omitempty" jsonschema:"look in internal_meta instead of meta"`
+		Cursor   string  `json:"cursor,omitempty" jsonschema:"next_cursor of the previous page"`
+		Limit    int     `json:"limit,omitempty" jsonschema:"page size, 1 to 200 (default 50)"`
 	}
 	deletedOut struct {
 		Deleted bool `json:"deleted"`
@@ -159,6 +175,8 @@ func New(svc rag.Service, principal PrincipalFunc, log *slog.Logger, opts Option
 	mcp.AddTool(s, &mcp.Tool{Name: "unlink", Description: "Remove the links from one document to another (needs a write group on the source)."}, run(t, t.unlink))
 	mcp.AddTool(s, &mcp.Tool{Name: "links", Description: "List the readable links of a document, both directions.", Annotations: ro}, run(t, t.links))
 	mcp.AddTool(s, &mcp.Tool{Name: "graph", Description: "Show the most linked readable documents and the links among them.", Annotations: ro}, run(t, t.graph))
+	mcp.AddTool(s, &mcp.Tool{Name: "set_meta", Description: "Set and unset meta keys of one document, or its internal_meta with internal (needs a write group)."}, run(t, t.setMeta))
+	mcp.AddTool(s, &mcp.Tool{Name: "find_by_meta", Description: "List the readable documents holding a meta (or internal_meta) key, optionally with an exact value; paged by cursor.", Annotations: ro}, run(t, t.findByMeta))
 	mcp.AddTool(s, &mcp.Tool{Name: "job_status", Description: "Get the status of an ingestion job by id.", Annotations: ro}, run(t, t.jobStatus))
 	return s
 }
@@ -328,6 +346,9 @@ func (t tools) ingest(ctx context.Context, p rag.Principal, in ingestIn) (rag.In
 	if err := errors.Join(checkDoc(docIn{in.Collection, in.Path}), check("content", in.Content, int(t.maxContent))); err != nil {
 		return rag.IngestResult{}, err
 	}
+	if err := errors.Join(rag.ValidateMetaSet(in.Meta), rag.ValidateMetaSet(in.InternalMeta)); err != nil {
+		return rag.IngestResult{}, invalid{err.Error()}
+	}
 	var links []rag.Link
 	for _, l := range in.Links {
 		rel, err := relation(l.Relation)
@@ -340,9 +361,28 @@ func (t tools) ingest(ctx context.Context, p rag.Principal, in ingestIn) (rag.In
 		links = append(links, rag.Link{To: rag.DocRef{Collection: l.Collection, Path: l.Path}, Relation: rel})
 	}
 	res, err := t.svc.Ingest(ctx, p, rag.IngestRequest{Collection: in.Collection, Wait: in.Wait,
-		Files: []rag.IngestFile{{Path: in.Path, Content: []byte(in.Content), Links: links}}})
+		Files: []rag.IngestFile{{Path: in.Path, Content: []byte(in.Content), Links: links, Meta: in.Meta, InternalMeta: in.InternalMeta}}})
 	res.JobIDs = nonNil(res.JobIDs)
 	return res, err
+}
+
+func (t tools) setMeta(ctx context.Context, p rag.Principal, in setMetaIn) (rag.Document, error) {
+	if err := checkDoc(docIn{in.Collection, in.Path}); err != nil {
+		return rag.Document{}, err
+	}
+	if err := rag.ValidateMetaChange(in.Set, in.Unset); err != nil {
+		return rag.Document{}, invalid{err.Error()}
+	}
+	return t.svc.SetMeta(ctx, p, rag.MetaChange{Ref: rag.DocRef{Collection: in.Collection, Path: in.Path}, Set: in.Set, Unset: in.Unset, Internal: in.Internal})
+}
+
+func (t tools) findByMeta(ctx context.Context, p rag.Principal, in findByMetaIn) (rag.MetaPage, error) {
+	if err := check("key", in.Key, rag.MetaMaxKeyLen); err != nil {
+		return rag.MetaPage{}, err
+	}
+	pg, err := t.svc.FindByMeta(ctx, p, rag.MetaQuery{Internal: in.Internal, Key: in.Key, Value: in.Value, Cursor: in.Cursor, Limit: in.Limit})
+	pg.Documents = nonNil(pg.Documents)
+	return pg, err
 }
 
 func (t tools) deleteDocument(ctx context.Context, p rag.Principal, in docIn) (deletedOut, error) {

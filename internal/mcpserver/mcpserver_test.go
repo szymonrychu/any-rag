@@ -153,6 +153,8 @@ type linkSpy struct {
 	rag.Service
 	linked []rag.Link
 	ingest rag.IngestRequest
+	meta   []rag.MetaChange
+	query  *rag.MetaQuery
 }
 
 func (s *linkSpy) Link(_ context.Context, _ rag.Principal, l rag.Link) error {
@@ -218,5 +220,52 @@ func TestIngestToolPassesLinksToService(t *testing.T) {
 	if call("ingest", map[string]any{"collection": "c", "path": "a.md", "content": "# A", "links": []any{map[string]any{"collection": "c", "path": "b.md", "relation": "see_also"}}}) ||
 		len(spy.ingest.Files) != 1 || len(spy.ingest.Files[0].Links) != 1 || spy.ingest.Files[0].Links[0].Relation != rag.RelationSeeAlso {
 		t.Errorf("ingest links reached the service as %+v", spy.ingest)
+	}
+}
+
+func (s *linkSpy) SetMeta(_ context.Context, _ rag.Principal, c rag.MetaChange) (rag.Document, error) {
+	s.meta = append(s.meta, c)
+	return rag.Document{Collection: c.Ref.Collection, Path: c.Ref.Path, Meta: c.Set}, nil
+}
+
+func (s *linkSpy) FindByMeta(_ context.Context, _ rag.Principal, q rag.MetaQuery) (rag.MetaPage, error) {
+	s.query = &q
+	return rag.MetaPage{}, nil
+}
+
+func TestSetMetaToolPassesChangeToService(t *testing.T) {
+	spy, call := linkClient(t)
+	if call("set_meta", map[string]any{"collection": "c", "path": "a.md", "set": map[string]any{"k": "v"}, "unset": []any{"old"}, "internal": true}) || len(spy.meta) != 1 {
+		t.Fatalf("set_meta reached the service as %+v", spy.meta)
+	}
+	got := spy.meta[0]
+	if got.Ref != (rag.DocRef{Collection: "c", Path: "a.md"}) || got.Set["k"] != "v" || len(got.Unset) != 1 || !got.Internal {
+		t.Errorf("change = %+v", got)
+	}
+}
+
+func TestSetMetaToolRejectsBadKey(t *testing.T) {
+	spy, call := linkClient(t)
+	if !call("set_meta", map[string]any{"collection": "c", "path": "a.md", "set": map[string]any{"Bad Key": "v"}}) || len(spy.meta) != 0 {
+		t.Errorf("bad key: want a tool error and no service call, got %+v", spy.meta)
+	}
+}
+
+func TestFindByMetaToolPassesQueryToService(t *testing.T) {
+	spy, call := linkClient(t)
+	if call("find_by_meta", map[string]any{"key": "task-uid", "value": "u1", "internal": true, "cursor": "c/a.md", "limit": 7}) || spy.query == nil {
+		t.Fatal("find_by_meta did not reach the service")
+	}
+	q := spy.query
+	if q.Key != "task-uid" || q.Value == nil || *q.Value != "u1" || !q.Internal || q.Cursor != "c/a.md" || q.Limit != 7 {
+		t.Errorf("query = %+v", q)
+	}
+}
+
+func TestIngestToolPassesMetaToService(t *testing.T) {
+	spy, call := linkClient(t)
+	if call("ingest", map[string]any{"collection": "c", "path": "a.md", "content": "# A", "meta": map[string]any{"k": "v"}, "internal_meta": map[string]any{"uid": "1"}}) ||
+		len(spy.ingest.Files) != 1 || spy.ingest.Files[0].Meta["k"] != "v" || spy.ingest.Files[0].InternalMeta["uid"] != "1" {
+		t.Errorf("ingest meta reached the service as %+v", spy.ingest)
 	}
 }

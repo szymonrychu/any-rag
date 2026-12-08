@@ -48,7 +48,8 @@ func (f *fakeService) GetDocument(_ context.Context, _ rag.Principal, ref rag.Do
 	if ref.Path != "dir/a b.md" {
 		return rag.Document{}, rag.ErrNotFound
 	}
-	return rag.Document{ID: "d1", Collection: ref.Collection, Path: ref.Path, Status: rag.DocReady, UpdatedAt: time.Now()}, nil
+	return rag.Document{ID: "d1", Collection: ref.Collection, Path: ref.Path, Status: rag.DocReady, UpdatedAt: time.Now(),
+		Meta: map[string]string{"topic": "<b>x</b>"}, InternalMeta: map[string]string{"task-uid": "secret-uid"}}, nil
 }
 
 func (f *fakeService) GetChunk(_ context.Context, _ rag.Principal, id rag.ChunkID) (rag.Chunk, error) {
@@ -178,6 +179,17 @@ func TestDocumentViewMarksADeletedDocument(t *testing.T) {
 	_, body = get(t, c, base+"/documents/docs/dir/a%20b.md")
 	if strings.Contains(body, "deleted") {
 		t.Errorf("live document marked deleted: %s", body)
+	}
+}
+
+func TestDocumentViewShowsPublicMetaNotInternal(t *testing.T) {
+	base, c := start(t, &fakeService{}, local(), 0)
+	_, body := get(t, c, base+"/documents/docs/dir/a%20b.md")
+	if !strings.Contains(body, "topic") || !strings.Contains(body, "&lt;b&gt;x&lt;/b&gt;") {
+		t.Errorf("public meta not shown escaped: %s", body)
+	}
+	if strings.Contains(body, "task-uid") || strings.Contains(body, "secret-uid") {
+		t.Errorf("internal meta leaked into the page: %s", body)
 	}
 }
 
