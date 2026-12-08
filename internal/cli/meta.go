@@ -118,7 +118,25 @@ func newMetaCmd() *cobra.Command {
 	find.Flags().Bool("internal", false, "look in internal_meta instead of meta")
 	find.Flags().Int("limit", 0, "page size (0 for the default)")
 	find.Flags().String("cursor", "", "next cursor of the previous page")
-	cmd.AddCommand(set, unset, find)
+	fields := &cobra.Command{
+		Use:   "fields",
+		Short: "List the internal_meta field definitions of the config or the remote instance",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return serve(cmd, func(ctx context.Context, svc rag.Service, p rag.Principal) (result, error) {
+				fs, err := svc.MetaFields(ctx, p)
+				if err != nil {
+					return result{}, err
+				}
+				fs = nonNil(fs)
+				return result{fs, func(w io.Writer) error {
+					_, err := io.WriteString(w, rag.DescribeMetaFields(fs))
+					return err
+				}}, nil
+			})
+		},
+	}
+	cmd.AddCommand(set, unset, find, fields)
 	return cmd
 }
 

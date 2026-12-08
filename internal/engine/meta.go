@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
+	"github.com/szymonrychu/any-rag/internal/config"
 	"github.com/szymonrychu/any-rag/internal/rag"
 	"github.com/szymonrychu/any-rag/internal/store"
 )
@@ -16,10 +18,28 @@ const (
 	maxMetaLimit     = 200
 )
 
+func metaFields(m config.Meta) []rag.MetaField {
+	out := make([]rag.MetaField, len(m.Fields))
+	for i, f := range m.Fields {
+		out[i] = rag.MetaField{Name: f.Name, Description: f.Description, Pattern: f.Pattern, Required: f.Required, Collections: f.Collections}
+	}
+	return out
+}
+
+// MetaFields returns the configured internal_meta definitions.
+func (e *Engine) MetaFields(context.Context, rag.Principal) ([]rag.MetaField, error) {
+	return slices.Clone(e.fields), nil
+}
+
 // SetMeta sets and unsets meta keys of a document the principal may write.
 func (e *Engine) SetMeta(ctx context.Context, p rag.Principal, c rag.MetaChange) (rag.Document, error) {
 	if _, err := e.rules.For(p.TenantID).AuthorizeWrite(p, c.Ref); err != nil {
 		return rag.Document{}, err
+	}
+	if c.Internal {
+		if err := rag.CheckInternalMeta(e.fields, c.Ref, c.Set); err != nil {
+			return rag.Document{}, err
+		}
 	}
 	if _, err := e.st.SetMeta(ctx, p, c); err != nil {
 		return rag.Document{}, err
@@ -67,32 +87,46 @@ func (e *Engine) FindByMeta(ctx context.Context, p rag.Principal, q rag.MetaQuer
 }
 
 // checkIngestMeta fails before anything is written when the file's meta has a
-// bad key or value.
-func checkIngestMeta(ref rag.DocRef, f rag.IngestFile) error {
+// bad key or value, or its internal_meta breaks a field definition.
+func (e *Engine) checkIngestMeta(ref rag.DocRef, f rag.IngestFile) error {
 	for _, set := range []map[string]string{f.Meta, f.InternalMeta} {
 		if err := rag.ValidateMetaSet(set); err != nil {
 			return fmt.Errorf("%s/%s: %w", ref.Collection, ref.Path, err)
 		}
 	}
-	return nil
+	return rag.CheckInternalMeta(e.fields, ref, f.InternalMeta)
 }
 
-// checkIngestMetaCount fails before the content is written when merging the
-// file's meta into the stored maps would exceed the key cap.
-func (e *Engine) checkIngestMetaCount(ctx context.Context, p rag.Principal, ref rag.DocRef, f rag.IngestFile) error {
-	if len(f.Meta) == 0 && len(f.InternalMeta) == 0 {
-		return nil
+// precheckIngestMeta fails before the content is written when merging the
+// file's meta into the stored maps would exceed the key cap, or when a new
+// document lacks a required internal_meta field. With warn the missing fields
+// are returned as a warning instead of failing.
+func (e *Engine) precheckIngestMeta(ctx context.Context, p rag.Principal, ref rag.DocRef, f rag.IngestFile, warn bool) (string, error) {
+	needRequired := len(e.fields) > 0
+	if len(f.Meta) == 0 && len(f.InternalMeta) == 0 && !needRequired {
+		return "", nil
 	}
 	d, err := e.st.GetDocument(ctx, p, ref)
 	if err != nil && !errors.Is(err, rag.ErrNotFound) {
-		return err
+		return "", err
 	}
 	for _, m := range []struct{ cur, set map[string]string }{{d.Meta, f.Meta}, {d.InternalMeta, f.InternalMeta}} {
 		if _, err := rag.MergeMeta(m.cur, m.set, nil); err != nil {
-			return fmt.Errorf("%s/%s: %w", ref.Collection, ref.Path, err)
+			return "", fmt.Errorf("%s/%s: %w", ref.Collection, ref.Path, err)
 		}
 	}
-	return nil
+	if err == nil && !d.Deleted {
+		return "", nil
+	}
+	missing := rag.MissingRequired(e.fields, ref.Collection, f.InternalMeta)
+	if len(missing) == 0 {
+		return "", nil
+	}
+	err = rag.MissingRequiredError(ref, missing)
+	if warn {
+		return err.Error(), nil
+	}
+	return "", err
 }
 
 // metaIngested merges the file's meta and internal_meta into the document.

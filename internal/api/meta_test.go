@@ -6,11 +6,13 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/szymonrychu/any-rag/internal/client"
+	"github.com/szymonrychu/any-rag/internal/config"
 	"github.com/szymonrychu/any-rag/internal/rag"
 )
 
@@ -198,3 +200,53 @@ type roundTripFunc func(*http.Request) (*http.Response, error)
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func ptr[T any](v T) *T { return &v }
+
+var fieldsCfg = []config.MetaField{
+	{Name: "task-uid", Description: "uid of the task", Pattern: `T-\d+`, Required: true},
+	{Name: "note", Collections: []string{"other"}},
+}
+
+func fieldsRemote(t *testing.T) (context.Context, rag.Service, rag.Principal) {
+	t.Helper()
+	gate := make(chan struct{})
+	close(gate)
+	e := newEngineWith(t, gate, func(c *config.Config) { c.Meta.Fields = fieldsCfg })
+	tenant := e.LocalPrincipal().TenantID
+	ts := newTestServer(t, e, func(r *http.Request) (rag.Principal, error) {
+		return e.Resolve(rag.Principal{Subject: "u", TenantID: tenant, Groups: []string{"w", "r"}}), nil
+	})
+	return context.Background(), remote(t, ts.URL, "w r"), e.LocalPrincipal()
+}
+
+func TestRemoteMetaFieldsEqualServerConfig(t *testing.T) {
+	ctx, rem, p := fieldsRemote(t)
+	got, err := rem.MetaFields(ctx, p)
+	want := []rag.MetaField{{Name: "task-uid", Description: "uid of the task", Pattern: `T-\d+`, Required: true}, {Name: "note", Collections: []string{"other"}}}
+	if err != nil || !slices.EqualFunc(got, want, func(a, b rag.MetaField) bool {
+		return a.Name == b.Name && a.Description == b.Description && a.Pattern == b.Pattern && a.Required == b.Required && slices.Equal(a.Collections, b.Collections)
+	}) {
+		t.Fatalf("MetaFields = %+v, %v; want %+v", got, err, want)
+	}
+}
+
+func TestRemoteIngestWithoutWarnMissingRejectsNewDocumentWithoutRequiredField(t *testing.T) {
+	ctx, rem, p := fieldsRemote(t)
+	_, err := rem.Ingest(ctx, p, rag.IngestRequest{Collection: "docs", Files: []rag.IngestFile{{Path: "n.md", Content: []byte("# N\n")}}})
+	if !errors.Is(err, rag.ErrInvalid) || !strings.Contains(err.Error(), "task-uid") {
+		t.Fatalf("err = %v, want ErrInvalid naming task-uid", err)
+	}
+	if _, err := rem.GetDocument(ctx, p, rag.DocRef{Collection: "docs", Path: "n.md"}); !errors.Is(err, rag.ErrNotFound) {
+		t.Fatalf("rejected document was written: %v", err)
+	}
+}
+
+func TestRemoteIngestWithWarnMissingWritesDocumentAndReturnsWarning(t *testing.T) {
+	ctx, rem, p := fieldsRemote(t)
+	res, err := rem.Ingest(ctx, p, rag.IngestRequest{Collection: "docs", WarnMissing: true, Files: []rag.IngestFile{{Path: "n.md", Content: []byte("# N\n")}}})
+	if err != nil || len(res.Warnings) != 1 || !strings.Contains(res.Warnings[0], "task-uid") {
+		t.Fatalf("ingest = %+v, %v; want one warning naming task-uid", res, err)
+	}
+	if _, err := rem.GetDocument(ctx, p, rag.DocRef{Collection: "docs", Path: "n.md"}); err != nil {
+		t.Fatalf("document not written: %v", err)
+	}
+}

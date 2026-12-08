@@ -127,6 +127,7 @@ func TestOpenAPIContractHoldsForEveryRoute(t *testing.T) {
 	c.call("PATCH", "/api/v1/collections/notes/documents/a.md", js, []byte(`{"set":{"k":"v"},"unset":["x"]}`), 200)
 	c.call("PATCH", "/api/v1/collections/notes/documents/a.md", js, []byte(`{"set":{"Bad Key":"v"}}`), 400)
 	c.call("PATCH", "/api/v1/collections/notes/documents/a.md", js, []byte(`{"set":{"uid":"u1"},"internal":true}`), 200)
+	c.call("GET", "/api/v1/meta/fields", "", nil, 200)
 	c.call("GET", "/api/v1/meta/meta/k", "", nil, 200)
 	c.call("GET", "/api/v1/meta/internal/uid/u1?limit=5", "", nil, 200)
 

@@ -48,11 +48,20 @@ func (s slowEmbedder) EmbedDocuments(ctx context.Context, ts []string) ([][]floa
 // a running worker.
 func newEngine(t *testing.T, gate chan struct{}) *engine.Engine {
 	t.Helper()
+	return newEngineWith(t, gate, nil)
+}
+
+// newEngineWith is newEngine after tune changed the config.
+func newEngineWith(t *testing.T, gate chan struct{}, tune func(*config.Config)) *engine.Engine {
+	t.Helper()
 	cfg := config.Default()
 	cfg.Database = config.Database{Driver: "sqlite", URL: "file:" + filepath.Join(t.TempDir(), "a.db")}
 	cfg.Embedders = map[string]config.Embedder{"e": {Kind: config.EmbedderKindLocal, Model: "m"}}
 	cfg.Collections = []config.Collection{{Name: "docs", Embedder: "e"}}
 	cfg.Access.Rules = []config.AccessRule{{Collection: "*", Path: "**", Read: []string{"r"}, Write: []string{"w"}}}
+	if tune != nil {
+		tune(&cfg)
+	}
 	e, err := engine.New(context.Background(), &cfg, engine.WithLocalFactory(func(config.Embedder) (embed.Embedder, error) {
 		return slowEmbedder{gate}, nil
 	}))

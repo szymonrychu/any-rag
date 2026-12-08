@@ -14,6 +14,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/szymonrychu/any-rag/internal/rag"
@@ -163,22 +164,49 @@ func New(svc rag.Service, principal PrincipalFunc, log *slog.Logger, opts Option
 		log = slog.Default()
 	}
 	s := mcp.NewServer(&mcp.Implementation{Name: "any-rag", Version: version.Version}, &mcp.ServerOptions{Logger: log})
+	fields, err := svc.MetaFields(context.Background(), rag.Principal{})
+	if err != nil {
+		log.Warn("meta field definitions unavailable, tool descriptions are generic", "error", err)
+	}
 	t := tools{svc: svc, principal: principal, log: log, maxContent: opts.maxContent()}
 	ro := &mcp.ToolAnnotations{ReadOnlyHint: true}
 	mcp.AddTool(s, &mcp.Tool{Name: "search", Description: "Search the readable documents; returns ranked paragraphs with their citation.", Annotations: ro}, run(t, t.search))
 	mcp.AddTool(s, &mcp.Tool{Name: "get_document", Description: "Get a document's metadata and status by collection and path.", Annotations: ro}, run(t, t.getDocument))
 	mcp.AddTool(s, &mcp.Tool{Name: "get_chunk", Description: "Get one paragraph by chunk id.", Annotations: ro}, run(t, t.getChunk))
 	mcp.AddTool(s, &mcp.Tool{Name: "list_collections", Description: "List the collections of the caller's tenant.", Annotations: ro}, run(t, t.listCollections))
-	mcp.AddTool(s, &mcp.Tool{Name: "ingest", Description: "Store or update one markdown document (needs a write group)."}, run(t, t.ingest))
+	addTool(s, &mcp.Tool{Name: "ingest", Description: "Store or update one markdown document (needs a write group)."}, run(t, t.ingest), fieldDescriptions[ingestIn](fields, "internal_meta"))
 	mcp.AddTool(s, &mcp.Tool{Name: "delete_document", Description: "Delete one document (needs a write group)."}, run(t, t.deleteDocument))
 	mcp.AddTool(s, &mcp.Tool{Name: "link", Description: "Link one document to another existing one with a typed relation (needs a write group on the source)."}, run(t, t.link))
 	mcp.AddTool(s, &mcp.Tool{Name: "unlink", Description: "Remove the links from one document to another (needs a write group on the source)."}, run(t, t.unlink))
 	mcp.AddTool(s, &mcp.Tool{Name: "links", Description: "List the readable links of a document, both directions.", Annotations: ro}, run(t, t.links))
 	mcp.AddTool(s, &mcp.Tool{Name: "graph", Description: "Show the most linked readable documents and the links among them.", Annotations: ro}, run(t, t.graph))
-	mcp.AddTool(s, &mcp.Tool{Name: "set_meta", Description: "Set and unset meta keys of one document, or its internal_meta with internal (needs a write group)."}, run(t, t.setMeta))
+	addTool(s, &mcp.Tool{Name: "set_meta", Description: "Set and unset meta keys of one document, or its internal_meta with internal (needs a write group)."}, run(t, t.setMeta), fieldDescriptions[setMetaIn](fields, "set"))
 	mcp.AddTool(s, &mcp.Tool{Name: "find_by_meta", Description: "List the readable documents holding a meta (or internal_meta) key, optionally with an exact value; paged by cursor.", Annotations: ro}, run(t, t.findByMeta))
 	mcp.AddTool(s, &mcp.Tool{Name: "job_status", Description: "Get the status of an ingestion job by id.", Annotations: ro}, run(t, t.jobStatus))
 	return s
+}
+
+// fieldDescriptions returns the input schema of In with the description of
+// property prop extended by the internal_meta definitions (nil without any,
+// which keeps the schema the SDK infers).
+func fieldDescriptions[In any](fields []rag.MetaField, prop string) *jsonschema.Schema {
+	if len(fields) == 0 {
+		return nil
+	}
+	sc, err := jsonschema.For[In](nil)
+	if err != nil || sc.Properties[prop] == nil {
+		return nil
+	}
+	sc.Properties[prop].Description += "; internal_meta keys are limited to these definitions (a value must fully match its pattern; a new document must set the required ones):\n" + rag.DescribeMetaFields(fields)
+	return sc
+}
+
+// addTool registers h; a non-nil schema replaces the inferred input schema.
+func addTool[In, Out any](s *mcp.Server, tool *mcp.Tool, h mcp.ToolHandlerFor[In, Out], schema *jsonschema.Schema) {
+	if schema != nil {
+		tool.InputSchema = schema
+	}
+	mcp.AddTool(s, tool, h)
 }
 
 // Handler serves the tools over stateless streamable HTTP: no session state,

@@ -138,6 +138,10 @@
           "type": "array",
           "description": "Declared collections."
         },
+        "meta": {
+          "$ref": "#/$defs/Meta",
+          "description": "Document meta definitions."
+        },
         "access": {
           "$ref": "#/$defs/Access",
           "description": "Access control."
@@ -308,6 +312,50 @@
       "additionalProperties": false,
       "type": "object",
       "description": "Log configures the stderr logger."
+    },
+    "Meta": {
+      "properties": {
+        "fields": {
+          "items": {
+            "$ref": "#/$defs/MetaField"
+          },
+          "type": "array",
+          "description": "Defined internal_meta keys, merged by name across config layers; with any defined, other keys are rejected."
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "description": "Meta defines the internal_meta keys of documents."
+    },
+    "MetaField": {
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Key; 1-64 characters of a-z, 0-9, _, . or -."
+        },
+        "description": {
+          "type": "string",
+          "description": "What the key holds; shown in MCP tool descriptions and meta fields."
+        },
+        "pattern": {
+          "type": "string",
+          "description": "RE2 expression the value must fully match; any value when empty."
+        },
+        "required": {
+          "type": "boolean",
+          "description": "A new document ingested over the API or MCP must set it; the local CLI only warns."
+        },
+        "collections": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "Collection name globs the key applies to; all collections when empty."
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "description": "MetaField defines one internal_meta key."
     },
     "Metrics": {
       "properties": {

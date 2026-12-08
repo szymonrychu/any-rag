@@ -17,6 +17,7 @@ type Config struct {
 	Database    Database            `koanf:"database" yaml:"database"`       // Store selection.
 	Embedders   map[string]Embedder `koanf:"embedders" yaml:"embedders"`     // Embedders by name.
 	Collections []Collection        `koanf:"collections" yaml:"collections"` // Declared collections.
+	Meta        Meta                `koanf:"meta" yaml:"meta"`               // Document meta definitions.
 	Access      Access              `koanf:"access" yaml:"access"`           // Access control.
 	Auth        Auth                `koanf:"auth" yaml:"auth"`               // Authentication.
 	Tenancy     Tenancy             `koanf:"tenancy" yaml:"tenancy"`         // Tenant derivation.
@@ -51,6 +52,20 @@ type Embedder struct {
 	QueryPrefix string         `koanf:"query_prefix" yaml:"query_prefix"` // Text prepended to every query before embedding; part of the embedding-space identity.
 	Normalise   bool           `koanf:"normalise" yaml:"normalise"`       // L2-normalise returned vectors; part of the embedding-space identity.
 	Revision    string         `koanf:"revision" yaml:"revision"`         // Model revision pin; part of the embedding-space identity.
+}
+
+// Meta defines the internal_meta keys of documents.
+type Meta struct {
+	Fields []MetaField `koanf:"fields" yaml:"fields"` // Defined internal_meta keys, merged by name across config layers; with any defined, other keys are rejected.
+}
+
+// MetaField defines one internal_meta key.
+type MetaField struct {
+	Name        string   `koanf:"name" yaml:"name"`               // Key; 1-64 characters of a-z, 0-9, _, . or -.
+	Description string   `koanf:"description" yaml:"description"` // What the key holds; shown in MCP tool descriptions and meta fields.
+	Pattern     string   `koanf:"pattern" yaml:"pattern"`         // RE2 expression the value must fully match; any value when empty.
+	Required    bool     `koanf:"required" yaml:"required"`       // A new document ingested over the API or MCP must set it; the local CLI only warns.
+	Collections []string `koanf:"collections" yaml:"collections"` // Collection name globs the key applies to; all collections when empty.
 }
 
 // Collection declares a named collection bound to an embedder.

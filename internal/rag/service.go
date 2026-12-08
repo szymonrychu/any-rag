@@ -102,6 +102,8 @@ type Service interface {
 	// FindByMeta pages the readable live documents holding the meta key (and
 	// value, when given), by collection and path.
 	FindByMeta(ctx context.Context, p Principal, q MetaQuery) (MetaPage, error)
+	// MetaFields returns the configured internal_meta field definitions.
+	MetaFields(ctx context.Context, p Principal) ([]MetaField, error)
 	// Ready reports whether the backing store is reachable (readiness probe).
 	Ready(ctx context.Context) error
 }

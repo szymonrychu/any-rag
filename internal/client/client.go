@@ -336,6 +336,11 @@ func (s *Service) Ready(ctx context.Context) error {
 func (s *Service) Ingest(ctx context.Context, p rag.Principal, req rag.IngestRequest) (res rag.IngestResult, err error) {
 	var buf bytes.Buffer
 	mw := multipart.NewWriter(&buf)
+	if req.WarnMissing {
+		if err := mw.WriteField("warn_missing", "true"); err != nil {
+			return res, err
+		}
+	}
 	for _, f := range req.Files {
 		h := textproto.MIMEHeader{}
 		h.Set("Content-Disposition", fmt.Sprintf(`form-data; name="file"; filename="%s"`, strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(f.Path)))
@@ -544,6 +549,11 @@ func (s *Service) ImportBundle(ctx context.Context, p rag.Principal, r io.Reader
 }
 
 var _ rag.Service = (*Service)(nil)
+
+// MetaFields implements rag.Service.
+func (s *Service) MetaFields(ctx context.Context, _ rag.Principal) (out []rag.MetaField, err error) {
+	return out, s.call(ctx, http.MethodGet, "/meta/fields", nil, nil, &out)
+}
 
 // SetMeta implements rag.Service.
 func (s *Service) SetMeta(ctx context.Context, _ rag.Principal, c rag.MetaChange) (d rag.Document, err error) {

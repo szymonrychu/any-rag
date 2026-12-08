@@ -10,6 +10,7 @@
 
 - Meta over HTTP (S-272): `PATCH /api/v1/collections/{c}/documents/{path}` sets and unsets meta (or internal_meta), `GET /api/v1/meta/{scope}/{key}[/{value}]` (scope `meta` or `internal`) pages documents by key and value with `cursor` and `limit`; multipart ingest takes `meta` and `internal_meta` `key=value` fields. The remote client implements SetMeta and FindByMeta.
 - Meta on the other surfaces (S-272): MCP gains `set_meta` and `find_by_meta`, and `ingest` takes `meta` and `internal_meta`. CLI: `any-rag meta set|unset|find`, `ingest --meta/--internal-meta`, `get` prints both maps. The web document page shows public meta only.
+- Meta field definitions (S-272): `meta.fields` (name, description, pattern, required, collections) defines the internal_meta keys; an undefined key or a pattern mismatch is rejected on every write, a new document missing a required field is rejected over the API and MCP and only warned about by local `ingest`. `GET /api/v1/meta/fields`, `any-rag meta fields`, `Service.MetaFields`, and MCP `ingest` and `set_meta` descriptions list the definitions. Sync apply does not validate against local definitions.
 
 ### Changed
 

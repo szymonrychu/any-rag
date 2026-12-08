@@ -82,6 +82,24 @@ func (c Config) Validate() error {
 			bad("collections[%d].embedder: %q is not a defined embedder", i, col.Embedder)
 		}
 	}
+	seenField := map[string]bool{}
+	for i, f := range c.Meta.Fields {
+		p := fmt.Sprintf("meta.fields[%d]", i)
+		if !rag.ValidMetaKey(f.Name) {
+			bad("%s.name: %q must be 1-%d characters of a-z, 0-9, _, . or -", p, f.Name, rag.MetaMaxKeyLen)
+		} else if seenField[f.Name] {
+			bad("%s.name: %q is duplicated", p, f.Name)
+		}
+		seenField[f.Name] = true
+		if _, err := regexp.Compile(f.Pattern); err != nil {
+			bad("%s.pattern: %v", p, err)
+		}
+		for _, g := range f.Collections {
+			if _, err := path.Match(g, ""); err != nil {
+				bad("%s.collections: %q is not a valid glob", p, g)
+			}
+		}
+	}
 	for i, r := range c.Server.Roles {
 		oneOf(fmt.Sprintf("server.roles[%d]", i), r, roles...)
 	}
