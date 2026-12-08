@@ -154,6 +154,19 @@ func escape(p string) string {
 	return strings.Join(parts, "/")
 }
 
+// escapeValue escapes a meta value as one path segment: "/" becomes %2F, and
+// the dot segments "." and ".." are written as %2E so the server mux does not
+// clean the path or redirect.
+func escapeValue(v string) string {
+	switch v {
+	case ".":
+		return "%2E"
+	case "..":
+		return "%2E%2E"
+	}
+	return url.PathEscape(v)
+}
+
 // request sends one call and returns the open response of a 2xx answer; any
 // other status is mapped to a service error and the body closed.
 func (s *Service) request(ctx context.Context, method, path string, q url.Values, body io.Reader, ctype string) (*http.Response, error) {
@@ -550,7 +563,10 @@ func (s *Service) FindByMeta(ctx context.Context, _ rag.Principal, q rag.MetaQue
 	}
 	path := "/meta/" + scope + "/" + url.PathEscape(q.Key)
 	if q.Value != nil {
-		path += "/" + escape(*q.Value)
+		if *q.Value == "" {
+			return pg, fmt.Errorf("meta value is empty: %w", rag.ErrInvalid)
+		}
+		path += "/" + escapeValue(*q.Value)
 	}
 	v := url.Values{}
 	if q.Cursor != "" {

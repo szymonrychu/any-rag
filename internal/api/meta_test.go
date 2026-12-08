@@ -3,6 +3,7 @@ package api_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"net/http"
 	"strings"
@@ -135,21 +136,60 @@ func TestRemoteSetMetaWithoutWriteIsForbidden(t *testing.T) {
 
 func TestMetaRoutesRejectBadInput(t *testing.T) {
 	_, _, _, base := metaFixture(t)
-	hdr := func(m, u, body string) int {
-		req, _ := http.NewRequest(m, base+u, strings.NewReader(body))
-		req.Header.Set("X-Groups", "w r")
-		resp, err := http.DefaultClient.Do(req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		_ = resp.Body.Close()
-		return resp.StatusCode
+	for _, tc := range []struct{ name, method, url, body string }{
+		{"bad scope", "GET", "/api/v1/meta/bogus/k", ""},
+		{"bad key", "PATCH", "/api/v1/collections/docs/documents/a.md", `{"set":{"Bad Key":"v"}}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req, _ := http.NewRequest(tc.method, base+tc.url, strings.NewReader(tc.body))
+			req.Header.Set("X-Groups", "w r")
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = resp.Body.Close()
+			if resp.StatusCode != 400 {
+				t.Errorf("status = %d, want 400", resp.StatusCode)
+			}
+		})
 	}
-	if c := hdr("GET", "/api/v1/meta/bogus/k", ""); c != 400 {
-		t.Errorf("bad scope = %d, want 400", c)
+}
+
+func TestRemoteFindByMetaOddValuesRoundTrip(t *testing.T) {
+	ctx, local, p, base := metaFixture(t)
+	rem := remote(t, base, "w r")
+	values := []string{"a/../b", "x/", "a//b", "/lead", ".", "..", "a.b", "50% off", "q?x#y"}
+	var files []rag.IngestFile
+	for i, v := range values {
+		files = append(files, rag.IngestFile{Path: fmt.Sprintf("d%d.md", i), Content: []byte("# D\n"), Meta: map[string]string{"k": v}})
 	}
-	if c := hdr("PATCH", "/api/v1/collections/docs/documents/a.md", `{"set":{"Bad Key":"v"}}`); c != 400 {
-		t.Errorf("bad key = %d, want 400", c)
+	if _, err := rem.Ingest(ctx, p, rag.IngestRequest{Collection: "docs", Files: files, Wait: true}); err != nil {
+		t.Fatal(err)
+	}
+	for i, v := range values {
+		t.Run(v, func(t *testing.T) {
+			q := rag.MetaQuery{Key: "k", Value: ptr(v)}
+			got, err := rem.FindByMeta(ctx, p, q)
+			want, lerr := local.FindByMeta(ctx, p, q)
+			if err != nil || lerr != nil {
+				t.Fatal(err, lerr)
+			}
+			if len(got.Documents) != 1 || got.Documents[0].Path != fmt.Sprintf("d%d.md", i) || len(want.Documents) != 1 || want.Documents[0].Path != got.Documents[0].Path {
+				t.Fatalf("remote %+v, local %+v", got.Documents, want.Documents)
+			}
+		})
+	}
+}
+
+func TestFindByMetaEmptyValueIsInvalid(t *testing.T) {
+	ctx, local, p, base := metaFixture(t)
+	rem := remote(t, base, "w r")
+	for name, svc := range map[string]rag.Service{"local": local, "remote": rem} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := svc.FindByMeta(ctx, p, rag.MetaQuery{Key: "k", Value: ptr("")}); !errors.Is(err, rag.ErrInvalid) {
+				t.Fatalf("FindByMeta empty value = %v, want ErrInvalid", err)
+			}
+		})
 	}
 }
 

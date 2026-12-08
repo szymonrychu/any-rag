@@ -58,7 +58,7 @@ paths:
       parameters: [{name: cursor, in: query, description: "next_cursor of the previous page", schema: {type: string}}, {name: limit, in: query, description: "Default 50, at most 200", schema: {type: integer, minimum: 1}}]
       responses: {"200": {description: One page, content: {application/json: {schema: {$ref: "#/components/schemas/MetaPage"}}}}, "400": {$ref: "#/components/responses/E400"}, "401": {$ref: "#/components/responses/E401"}, "403": {$ref: "#/components/responses/E403"}}
   /api/v1/meta/{scope}/{key}/{value}:
-    parameters: [{name: scope, in: path, required: true, schema: {type: string, enum: [meta, internal]}}, {name: key, in: path, required: true, schema: {type: string}}, {name: value, in: path, required: true, description: "Exact value; may contain slashes", schema: {type: string}}]
+    parameters: [{name: scope, in: path, required: true, schema: {type: string, enum: [meta, internal]}}, {name: key, in: path, required: true, schema: {type: string}}, {name: value, in: path, required: true, description: "Exact, non-empty value, percent-encoded as one path segment (a slash is %2F, the values . and .. are %2E and %2E%2E) so it is not cleaned or redirected; an empty value is 400", schema: {type: string}}]
     get:
       summary: The readable live documents holding the meta key with this exact value
       parameters: [{name: cursor, in: query, schema: {type: string}}, {name: limit, in: query, schema: {type: integer, minimum: 1}}]
