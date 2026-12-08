@@ -2,6 +2,7 @@
 <h1>{{.Doc.Path}}</h1>
 <p class="muted">Collection <a href="{{collectionURL .Doc.Collection}}">{{.Doc.Collection}}</a>, version {{.Doc.Version}}, status {{if .Doc.Deleted}}deleted{{else}}{{.Doc.Status}}{{end}}, {{.Doc.SizeBytes}} bytes, updated {{.Doc.UpdatedAt.Format "2006-01-02 15:04"}}</p>
 {{if .Doc.ReadGroups}}<p class="muted">Read groups: {{range .Doc.ReadGroups}}{{.}} {{end}}</p>{{end}}
+{{if .Doc.Meta}}<h2>Meta</h2><dl>{{range $k, $v := .Doc.Meta}}<dt>{{$k}}</dt><dd>{{$v}}</dd>{{end}}</dl>{{end}}
 {{if .Front}}<h2>Front matter</h2><pre>{{.Front}}</pre>{{end}}
 {{if .Chunk}}<h2>Matched passage</h2>
 <div class="chunk hit-chunk"><p class="muted">{{.Chunk.HeadingPath}} - lines {{.Chunk.StartLine}} to {{.Chunk.EndLine}}</p>

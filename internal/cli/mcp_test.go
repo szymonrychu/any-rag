@@ -72,7 +72,7 @@ func mcpScenario(t *testing.T, s *mcp.ClientSession, col string) {
 		names = append(names, tool.Name)
 	}
 	slices.Sort(names)
-	if want := []string{"delete_document", "get_chunk", "get_document", "graph", "ingest", "job_status", "link", "links", "list_collections", "search", "unlink"}; !slices.Equal(names, want) {
+	if want := []string{"delete_document", "find_by_meta", "get_chunk", "get_document", "graph", "ingest", "job_status", "link", "links", "list_collections", "search", "set_meta", "unlink"}; !slices.Equal(names, want) {
 		t.Fatalf("tools = %v, want %v", names, want)
 	}
 	var ing struct {

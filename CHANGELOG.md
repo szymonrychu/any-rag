@@ -9,6 +9,7 @@
 - Meta sync (S-272): export, import and peer pull carry `meta`, `internal_meta` and `meta_updated_at`; the receiver replaces both maps when the incoming time is newer (last writer wins), also when the content is unchanged.
 
 - Meta over HTTP (S-272): `PATCH /api/v1/collections/{c}/documents/{path}` sets and unsets meta (or internal_meta), `GET /api/v1/meta/{scope}/{key}[/{value}]` (scope `meta` or `internal`) pages documents by key and value with `cursor` and `limit`; multipart ingest takes `meta` and `internal_meta` `key=value` fields. The remote client implements SetMeta and FindByMeta.
+- Meta on the other surfaces (S-272): MCP gains `set_meta` and `find_by_meta`, and `ingest` takes `meta` and `internal_meta`. CLI: `any-rag meta set|unset|find`, `ingest --meta/--internal-meta`, `get` prints both maps. The web document page shows public meta only.
 
 ### Changed
 

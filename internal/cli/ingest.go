@@ -39,12 +39,17 @@ leaves its document in the database; remove it with "any-rag delete".`,
 			if err != nil {
 				return err
 			}
+			meta, internalMeta, err := metaFlags(cmd)
+			if err != nil {
+				return err
+			}
 			files, err := collectFiles(args, stdinPath, cmd.InOrStdin())
 			if err != nil {
 				return err
 			}
 			for i := range files {
 				files[i].Links = links
+				files[i].Meta, files[i].InternalMeta = meta, internalMeta
 			}
 			if len(files) == 0 {
 				return usagef("no markdown files match %s", strings.Join(args, " "))
@@ -77,6 +82,8 @@ leaves its document in the database; remove it with "any-rag delete".`,
 	cmd.Flags().Bool("wait", true, "wait until the documents are embedded (--wait=false only queues them)")
 	cmd.Flags().StringArray("link", nil, "link every ingested document to this existing <collection>/<path> (repeatable)")
 	cmd.Flags().String("relation", "", "relation of the --link links: "+relationHelp)
+	cmd.Flags().StringArray("meta", nil, "set meta key=value on every ingested document (repeatable)")
+	cmd.Flags().StringArray("internal-meta", nil, "set internal_meta key=value on every ingested document (repeatable)")
 	cmd.Flags().String("path", "stdin.md", "document path used for stdin (-)")
 	return cmd
 }
@@ -191,4 +198,28 @@ func linkFlags(cmd *cobra.Command) ([]rag.Link, error) {
 		links = append(links, rag.Link{To: to, Relation: rel})
 	}
 	return links, nil
+}
+
+// metaFlags reads --meta and --internal-meta and validates them.
+func metaFlags(cmd *cobra.Command) (meta, internal map[string]string, err error) {
+	if meta, err = metaFlag(cmd, "meta"); err != nil {
+		return nil, nil, err
+	}
+	if internal, err = metaFlag(cmd, "internal-meta"); err != nil {
+		return nil, nil, err
+	}
+	return meta, internal, nil
+}
+
+// metaFlag parses and validates one repeatable key=value flag.
+func metaFlag(cmd *cobra.Command, name string) (map[string]string, error) {
+	pairs, _ := cmd.Flags().GetStringArray(name)
+	m, err := parseMeta(pairs)
+	if err != nil {
+		return nil, err
+	}
+	if err := rag.ValidateMetaSet(m); err != nil {
+		return nil, usagef("--%s: %v", name, err)
+	}
+	return m, nil
 }

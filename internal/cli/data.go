@@ -189,8 +189,9 @@ func newGetCmd() *cobra.Command {
 					return result{}, err
 				}
 				const stamp = "2006-01-02T15:04:05Z07:00"
-				return line(d, "%s/%s\nstatus: %s\nversion: %d\nsize: %d\nhash: %s\nupdated: %s\n%s",
-					d.Collection, d.Path, statusOf(d), d.Version, d.SizeBytes, d.ContentHash, d.UpdatedAt.Format(stamp), deletedLine(d, stamp))
+				return line(d, "%s/%s\nstatus: %s\nversion: %d\nsize: %d\nhash: %s\nupdated: %s\n%s%s%s",
+					d.Collection, d.Path, statusOf(d), d.Version, d.SizeBytes, d.ContentHash, d.UpdatedAt.Format(stamp), deletedLine(d, stamp),
+					metaLine("meta", d.Meta), metaLine("internal_meta", d.InternalMeta))
 			})
 		},
 	}
