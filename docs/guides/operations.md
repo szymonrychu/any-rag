@@ -12,6 +12,10 @@ database:
 
 Keep the password out of the file: set `ANY_RAG_DATABASE__URL` to the full URL from a secret. `config show` masks it. Migrations are embedded and run at startup; they are forward-only, so take a backup before upgrading. CI runs the migrations and the store tests against pgvector Postgres.
 
+### Migrating ahead of startup
+
+`any-rag migrate` applies every pending migration to the configured local database (the SQLite file of the local tenant, or Postgres), prints `migrated <driver> to version N` (`-o json` gives `{driver, version}`) and exits 0. Run it as an init container or a CI step; it needs no embedder and is refused (exit 78) when `remote.url` is set. Startup migration is unchanged, so running it is optional, and running it twice is a no-op.
+
 ## Roles and workers
 
 `server.roles` picks what a process runs: `api`, `mcp`, `ui`, `worker`. A worker polls the job queue (embedding, restamping, tombstone collection); jobs are leased (`queue.lease`), retried up to `queue.max_attempts`, then marked `dead`. To scale, run several replicas against one Postgres: web replicas with `roles: [api, mcp, ui]` and worker replicas with `roles: [worker]`, and raise `queue.workers` for embedding throughput (bounded by your embedder's rate limits). Watch `any-rag jobs list --status dead` and `GET /readyz` (store reachable) and `GET /healthz`.

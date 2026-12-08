@@ -15,6 +15,7 @@ import (
 	"github.com/szymonrychu/any-rag/internal/embed"
 	"github.com/szymonrychu/any-rag/internal/embed/local"
 	"github.com/szymonrychu/any-rag/internal/metrics"
+	"github.com/szymonrychu/any-rag/internal/migrations"
 	"github.com/szymonrychu/any-rag/internal/models"
 	"github.com/szymonrychu/any-rag/internal/queue"
 	"github.com/szymonrychu/any-rag/internal/rag"
@@ -160,6 +161,20 @@ func openStore(ctx context.Context, db config.Database) (store.Store, error) {
 		}
 	}
 	return sqlite.Open(ctx, path)
+}
+
+// Migrate opens the database of db (which applies every pending migration),
+// closes it and returns the schema version now applied. It builds no engine,
+// so it needs no embedder.
+func Migrate(ctx context.Context, db config.Database) (int64, error) {
+	st, err := openStore(ctx, db)
+	if err != nil {
+		return 0, err
+	}
+	if err := st.Close(); err != nil {
+		return 0, err
+	}
+	return migrations.Latest(migrations.Driver(db.Driver))
 }
 
 func (e *Engine) start(ctx context.Context, cfg *config.Config, noReconcile bool) error {
