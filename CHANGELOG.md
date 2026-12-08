@@ -8,6 +8,8 @@
 - Document meta (S-272): per-document `meta` and `internal_meta` string maps (at most 64 keys), set at ingest or with SetMeta, and FindByMeta paging documents by key and value in byte order of collection and path. A meta change stamps `meta_updated_at` and reaches pullers. On Postgres SetMeta locks the document row.
 - Meta sync (S-272): export, import and peer pull carry `meta`, `internal_meta` and `meta_updated_at`; the receiver replaces both maps when the incoming time is newer (last writer wins), also when the content is unchanged.
 
+- Meta over HTTP (S-272): `PATCH /api/v1/collections/{c}/documents/{path}` sets and unsets meta (or internal_meta), `GET /api/v1/meta/{scope}/{key}[/{value}]` (scope `meta` or `internal`) pages documents by key and value with `cursor` and `limit`; multipart ingest takes `meta` and `internal_meta` `key=value` fields. The remote client implements SetMeta and FindByMeta.
+
 ### Changed
 
 - `./any-rag.yaml` is no longer discovered; use `./.any-rag/config.yaml`.

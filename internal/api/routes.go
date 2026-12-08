@@ -55,7 +55,10 @@ func (s *Server) routes() []route {
 		api("DELETE /api/v1/collections/{c}", (*Server).deleteCollection),
 		api("POST /api/v1/collections/{c}/documents", (*Server).upload),
 		api("GET /api/v1/collections/{c}/documents/{path...}", (*Server).getDocument),
+		api("PATCH /api/v1/collections/{c}/documents/{path...}", (*Server).patchMeta),
 		api("DELETE /api/v1/collections/{c}/documents/{path...}", (*Server).deleteDocument),
+		api("GET /api/v1/meta/{scope}/{key}", (*Server).findByMeta),
+		api("GET /api/v1/meta/{scope}/{key}/{value...}", (*Server).findByMeta),
 		api("GET /api/v1/collections/{c}/links/{path...}", (*Server).links),
 		api("POST /api/v1/links", (*Server).link),
 		api("DELETE /api/v1/links", (*Server).unlink),
@@ -269,6 +272,9 @@ func (s *Server) upload(p rag.Principal, w http.ResponseWriter, r *http.Request)
 // starts a link to <collection>/<path>, "relation" sets the relation of the
 // link before it.
 func addLinkField(req *rag.IngestRequest, name string, part io.Reader) error {
+	if name == "meta" || name == "internal_meta" {
+		return addMetaField(req, name, part)
+	}
 	if name != "link" && name != "relation" {
 		return nil
 	}
@@ -292,6 +298,32 @@ func addLinkField(req *rag.IngestRequest, name string, part io.Reader) error {
 		return badRequest{"relation field must follow a link field"}
 	}
 	f.Links[len(f.Links)-1].Relation = rag.Relation(b)
+	return nil
+}
+
+// addMetaField handles a "meta" or "internal_meta" multipart field ("key=value")
+// of the last file.
+func addMetaField(req *rag.IngestRequest, name string, part io.Reader) error {
+	if len(req.Files) == 0 {
+		return badRequest{name + " field must follow a file part"}
+	}
+	b, err := io.ReadAll(io.LimitReader(part, rag.MetaMaxValueBytes+rag.MetaMaxKeyLen+2))
+	if err != nil {
+		return err
+	}
+	k, v, ok := strings.Cut(string(b), "=")
+	if !ok {
+		return badRequest{name + " field must be key=value"}
+	}
+	f := &req.Files[len(req.Files)-1]
+	m := &f.Meta
+	if name == "internal_meta" {
+		m = &f.InternalMeta
+	}
+	if *m == nil {
+		*m = map[string]string{}
+	}
+	(*m)[k] = v
 	return nil
 }
 
@@ -376,6 +408,55 @@ func (s *Server) getDocument(p rag.Principal, w http.ResponseWriter, r *http.Req
 		return err
 	}
 	writeJSON(w, http.StatusOK, d)
+	return nil
+}
+
+// patchMeta sets and unsets keys of the document's meta (internal_meta with
+// "internal": true).
+func (s *Server) patchMeta(p rag.Principal, w http.ResponseWriter, r *http.Request) error {
+	var body struct {
+		Set      map[string]string `json:"set"`
+		Unset    []string          `json:"unset"`
+		Internal bool              `json:"internal"`
+	}
+	if err := decode(r, &body); err != nil {
+		return err
+	}
+	if err := rag.ValidateMetaChange(body.Set, body.Unset); err != nil {
+		return badRequest{err.Error()}
+	}
+	d, err := s.o.Service.SetMeta(r.Context(), p, rag.MetaChange{Ref: ref(r), Set: body.Set, Unset: body.Unset, Internal: body.Internal})
+	if err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, d)
+	return nil
+}
+
+// findByMeta pages the readable documents holding the key (and the value,
+// when the path has one) in scope meta or internal.
+func (s *Server) findByMeta(p rag.Principal, w http.ResponseWriter, r *http.Request) error {
+	q := rag.MetaQuery{Key: r.PathValue("key"), Cursor: r.URL.Query().Get("cursor")}
+	switch scope := r.PathValue("scope"); scope {
+	case "meta":
+	case "internal":
+		q.Internal = true
+	default:
+		return badRequest{fmt.Sprintf("scope must be meta or internal, not %q", scope)}
+	}
+	if v := r.PathValue("value"); v != "" {
+		q.Value = &v
+	}
+	var err error
+	if q.Limit, err = intParam(r.URL.Query(), "limit", 1); err != nil {
+		return err
+	}
+	pg, err := s.o.Service.FindByMeta(r.Context(), p, q)
+	if err != nil {
+		return err
+	}
+	pg.Documents = nonNil(pg.Documents)
+	writeJSON(w, http.StatusOK, pg)
 	return nil
 }
 

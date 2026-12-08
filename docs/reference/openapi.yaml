@@ -37,16 +37,32 @@ paths:
     post:
       summary: Upload Markdown, a single body (path query parameter) or multipart/form-data with one file part per document
       parameters: [{name: path, in: query, schema: {type: string}}, {name: link, in: query, description: "<collection>/<path> of an existing document; repeatable, linked from every uploaded file", schema: {type: array, items: {type: string}}, style: form, explode: true}, {name: relation, in: query, description: "Relation of the link parameters; default relates_to", schema: {$ref: "#/components/schemas/Relation"}}]
-      requestBody: {required: true, content: {text/markdown: {schema: {type: string}}, multipart/form-data: {schema: {type: object, properties: {file: {type: string, format: binary}, link: {type: array, items: {type: string}, description: "<collection>/<path> of an existing document; follows its file part, repeatable"}, relation: {type: array, items: {$ref: "#/components/schemas/Relation"}, description: "Relation of the link field before it"}}}}}}
+      requestBody: {required: true, content: {text/markdown: {schema: {type: string}}, multipart/form-data: {schema: {type: object, properties: {file: {type: string, format: binary}, meta: {type: array, items: {type: string}, description: "key=value merged into the meta of the file part before it, repeatable"}, internal_meta: {type: array, items: {type: string}, description: "key=value merged into the internal_meta of the file part before it, repeatable"}, link: {type: array, items: {type: string}, description: "<collection>/<path> of an existing document; follows its file part, repeatable"}, relation: {type: array, items: {$ref: "#/components/schemas/Relation"}, description: "Relation of the link field before it"}}}}}}
       responses: {"202": {description: Accepted; job ids of the queued embedding, content: {application/json: {schema: {$ref: "#/components/schemas/IngestResult"}}}}, "400": {$ref: "#/components/responses/E400"}, "401": {$ref: "#/components/responses/E401"}, "403": {$ref: "#/components/responses/E403"}, "404": {$ref: "#/components/responses/E404"}, "413": {$ref: "#/components/responses/E413"}}
   /api/v1/collections/{c}/documents/{path}:
     parameters: [{name: c, in: path, required: true, schema: {type: string}}, {name: path, in: path, required: true, schema: {type: string}}]
     get:
       summary: Document metadata
       responses: {"200": {description: Document, content: {application/json: {schema: {$ref: "#/components/schemas/Document"}}}}, "401": {$ref: "#/components/responses/E401"}, "403": {$ref: "#/components/responses/E403"}, "404": {$ref: "#/components/responses/E404"}}
+    patch:
+      summary: Set and unset keys of the document's meta (or internal_meta); needs write access
+      requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/MetaPatch"}}}}
+      responses: {"200": {description: The document, content: {application/json: {schema: {$ref: "#/components/schemas/Document"}}}}, "400": {$ref: "#/components/responses/E400"}, "401": {$ref: "#/components/responses/E401"}, "403": {$ref: "#/components/responses/E403"}, "404": {$ref: "#/components/responses/E404"}}
     delete:
       summary: Delete a document
       responses: {"204": {description: Deleted}, "401": {$ref: "#/components/responses/E401"}, "403": {$ref: "#/components/responses/E403"}, "404": {$ref: "#/components/responses/E404"}}
+  /api/v1/meta/{scope}/{key}:
+    parameters: [{name: scope, in: path, required: true, description: "meta (user and agent facing) or internal (owned by an integration)", schema: {type: string, enum: [meta, internal]}}, {name: key, in: path, required: true, schema: {type: string}}]
+    get:
+      summary: The readable live documents holding the meta key, by collection and path
+      parameters: [{name: cursor, in: query, description: "next_cursor of the previous page", schema: {type: string}}, {name: limit, in: query, description: "Default 50, at most 200", schema: {type: integer, minimum: 1}}]
+      responses: {"200": {description: One page, content: {application/json: {schema: {$ref: "#/components/schemas/MetaPage"}}}}, "400": {$ref: "#/components/responses/E400"}, "401": {$ref: "#/components/responses/E401"}, "403": {$ref: "#/components/responses/E403"}}
+  /api/v1/meta/{scope}/{key}/{value}:
+    parameters: [{name: scope, in: path, required: true, schema: {type: string, enum: [meta, internal]}}, {name: key, in: path, required: true, schema: {type: string}}, {name: value, in: path, required: true, description: "Exact value; may contain slashes", schema: {type: string}}]
+    get:
+      summary: The readable live documents holding the meta key with this exact value
+      parameters: [{name: cursor, in: query, schema: {type: string}}, {name: limit, in: query, schema: {type: integer, minimum: 1}}]
+      responses: {"200": {description: One page, content: {application/json: {schema: {$ref: "#/components/schemas/MetaPage"}}}}, "400": {$ref: "#/components/responses/E400"}, "401": {$ref: "#/components/responses/E401"}, "403": {$ref: "#/components/responses/E403"}}
   /api/v1/links:
     post:
       summary: Add a link between two documents (idempotent); an empty relation means relates_to
@@ -153,6 +169,27 @@ components:
         status: {type: string}
         deleted: {type: boolean}
         updated_at: {type: string, format: date-time}
+        meta: {$ref: "#/components/schemas/MetaMap"}
+        internal_meta: {$ref: "#/components/schemas/MetaMap"}
+        meta_updated_at: {type: string, format: date-time}
+    MetaMap:
+      type: object
+      description: "String map; keys are 1-64 characters of a-z, 0-9, _, . or -, values at most 2048 bytes, at most 64 keys"
+      additionalProperties: {type: string}
+    MetaPatch:
+      type: object
+      additionalProperties: false
+      properties:
+        set: {$ref: "#/components/schemas/MetaMap"}
+        unset: {type: array, items: {type: string}, description: "Applied before set"}
+        internal: {type: boolean, description: "Change internal_meta instead of meta"}
+    MetaPage:
+      type: object
+      required: [documents]
+      additionalProperties: false
+      properties:
+        documents: {type: array, items: {$ref: "#/components/schemas/Document"}}
+        next_cursor: {type: string, description: "Absent on the last page"}
     Chunk:
       type: object
       required: [id, document_id, ordinal, kind, chunk_hash, heading_path, text, start_line, end_line, start_byte, end_byte]
