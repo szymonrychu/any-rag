@@ -90,6 +90,77 @@ func TestExportImportRoundTrip(t *testing.T) {
 	}
 }
 
+// TestSyncCarriesMetaLastWriterWins: a meta-only change (the content hash
+// matches) travels to the other instance and replaces both maps there; the
+// same change, once superseded by a newer local one, loses.
+func TestSyncCarriesMetaLastWriterWins(t *testing.T) {
+	ctx := context.Background()
+	var n atomic.Int64
+	a := open(t, stubConfig(databases(t)["sqlite"](t), "a"), &n)
+	b := open(t, stubConfig(databases(t)["sqlite"](t), "a"), &n)
+	ap, bp := a.LocalPrincipal(), b.LocalPrincipal()
+	cats := rag.DocRef{Collection: "docs", Path: "cats.md"}
+	if _, err := a.Ingest(ctx, ap, rag.IngestRequest{Collection: "docs", Files: corpus, Wait: true}); err != nil {
+		t.Fatal(err)
+	}
+	apply := func(feed []byte, dry bool) rag.ApplyReport {
+		t.Helper()
+		rep, err := b.Apply(ctx, bp, io.NopCloser(bytes.NewReader(feed)), rag.ApplyOptions{Collection: "docs", Wait: true, DryRun: dry})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rep
+	}
+	setMeta := func(e *engine.Engine, p rag.Principal, c rag.MetaChange) {
+		t.Helper()
+		c.Ref = cats
+		if _, err := e.SetMeta(ctx, p, c); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	meta := func(e *engine.Engine, p rag.Principal) (map[string]string, map[string]string) {
+		t.Helper()
+		d, err := e.GetDocument(ctx, p, cats)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d.Meta, d.InternalMeta
+	}
+	want := func(label string, e *engine.Engine, p rag.Principal, m, im map[string]string) {
+		t.Helper()
+		if gm, gim := meta(e, p); !maps.Equal(gm, m) || !maps.Equal(gim, im) {
+			t.Fatalf("%s: meta %v internal %v, want %v %v", label, gm, gim, m, im)
+		}
+	}
+	apply(exportAll(t, a), false)
+
+	setMeta(a, ap, rag.MetaChange{Set: map[string]string{"source": "from-a"}})
+	setMeta(a, ap, rag.MetaChange{Set: map[string]string{"uid": "1"}, Internal: true})
+	older := exportAll(t, a)
+	if rep := apply(older, true); rep.Applied != 1 || rep.Skipped != 1 {
+		t.Fatalf("dry run of a meta-only change = %+v, want 1 applied", rep)
+	}
+	want("after dry run", b, bp, nil, nil)
+	if rep := apply(older, false); rep.Applied != 1 || rep.Skipped != 1 {
+		t.Fatalf("apply of a meta-only change = %+v, want 1 applied (meta) and 1 skipped", rep)
+	}
+	want("after pull", b, bp, map[string]string{"source": "from-a"}, map[string]string{"uid": "1"})
+	if rep := apply(older, false); rep.Applied != 0 {
+		t.Fatalf("re-apply = %+v, want nothing applied", rep)
+	}
+
+	setMeta(b, bp, rag.MetaChange{Set: map[string]string{"source": "from-b"}, Unset: []string{"nope"}})
+	if rep := apply(older, false); rep.Applied != 0 {
+		t.Fatalf("apply of an older meta change = %+v, want nothing applied", rep)
+	}
+	want("older loses", b, bp, map[string]string{"source": "from-b"}, map[string]string{"uid": "1"})
+
+	setMeta(a, ap, rag.MetaChange{Unset: []string{"source"}})
+	apply(exportAll(t, a), false)
+	want("newer wins, unset travels", b, bp, nil, map[string]string{"uid": "1"})
+}
+
 func TestApplyTombstoneDeletesAndRerunIsIdempotent(t *testing.T) {
 	ctx := context.Background()
 	var n atomic.Int64

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"time"
 
 	"github.com/szymonrychu/any-rag/internal/rag"
 )
@@ -22,6 +23,15 @@ type MetaFind struct {
 	Limit    int
 }
 
+// MetaApply is the meta state a sync sender holds for a document: both maps
+// whole, and the time of its last change of either.
+type MetaApply struct {
+	Ref          rag.DocRef
+	Meta         map[string]string
+	InternalMeta map[string]string
+	At           time.Time
+}
+
 // Meta stores the meta and internal_meta maps of documents.
 type Meta interface {
 	// SetMeta applies the change (rag.MergeMeta rules) to a live document the
@@ -30,6 +40,12 @@ type Meta interface {
 	// stamps meta_updated_at and appends a changes row (same version and hash),
 	// so pullers see the document again; an identical map writes nothing.
 	SetMeta(ctx context.Context, p rag.Principal, c rag.MetaChange) (bool, error)
+	// ApplyMeta replaces both maps of a live document the principal may write
+	// with a sync sender's and stamps the sender's time, only when that is
+	// newer than the document's own meta_updated_at (last writer wins; a tie
+	// or a zero time keeps the local state). It reports whether the document
+	// changed and appends a changes row when it did; a dry run writes nothing.
+	ApplyMeta(ctx context.Context, p rag.Principal, a MetaApply, dryRun bool) (bool, error)
 	// FindByMeta returns refs in the order of MetaFind.
 	FindByMeta(ctx context.Context, p rag.Principal, f MetaFind) ([]rag.DocRef, error)
 }
@@ -72,32 +88,43 @@ func metaColumn(internal bool) string {
 	return "meta"
 }
 
+// lockDoc finds the live document of ref that p may write, locked for the
+// transaction, with the JSON column col as text: rag.ErrNotFound when it is
+// unreadable, rag.ErrForbidden when readable only.
+func (m *MetaSQL) lockDoc(ctx context.Context, tx *sql.Tx, p rag.Principal, ref rag.DocRef, col string) (graphDocRow, string, error) {
+	groups, err := GroupsJSON(p)
+	if err != nil {
+		return graphDocRow{}, "", err
+	}
+	find := `SELECT d.id, d.collection_id, d.version, d.content_hash, ` + m.d.Text(col) + `, ` + acl("d", "write") + `, ` + acl("d", "read") + `
+		FROM documents d JOIN collections c ON c.tenant_id = d.tenant_id AND c.id = d.collection_id
+		WHERE d.tenant_id = ? AND c.name = ? AND d.path = ? AND d.deleted_at IS NULL` + m.d.Lock
+	var r graphDocRow
+	var cur string
+	err = tx.QueryRowContext(ctx, m.d.Rewrite(find), p.BypassACL(), groups, p.BypassACL(), groups, p.TenantID, ref.Collection, ref.Path).
+		Scan(&r.id, &r.collection, &r.version, &r.hash, &cur, &r.write, &r.read)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && !r.read {
+		return r, "", fmt.Errorf("document %s/%s: %w", ref.Collection, ref.Path, rag.ErrNotFound)
+	}
+	if err != nil {
+		return r, "", err
+	}
+	if !r.write {
+		return r, "", fmt.Errorf("document %s/%s: %w", ref.Collection, ref.Path, rag.ErrForbidden)
+	}
+	return r, cur, nil
+}
+
 // SetMeta implements Meta.
 func (m *MetaSQL) SetMeta(ctx context.Context, p rag.Principal, c rag.MetaChange) (changed bool, err error) {
 	if err := rag.ValidateMetaChange(c.Set, c.Unset); err != nil {
 		return false, err
 	}
 	col := metaColumn(c.Internal)
-	groups, err := GroupsJSON(p)
-	if err != nil {
-		return false, err
-	}
-	find := `SELECT d.id, d.collection_id, d.version, d.content_hash, ` + m.d.Text(col) + `, ` + acl("d", "write") + `, ` + acl("d", "read") + `
-		FROM documents d JOIN collections c ON c.tenant_id = d.tenant_id AND c.id = d.collection_id
-		WHERE d.tenant_id = ? AND c.name = ? AND d.path = ? AND d.deleted_at IS NULL` + m.d.Lock
 	err = withTx(ctx, m.rw, func(tx *sql.Tx) error {
-		var r graphDocRow
-		var cur string
-		err := tx.QueryRowContext(ctx, m.d.Rewrite(find), p.BypassACL(), groups, p.BypassACL(), groups, p.TenantID, c.Ref.Collection, c.Ref.Path).
-			Scan(&r.id, &r.collection, &r.version, &r.hash, &cur, &r.write, &r.read)
-		if errors.Is(err, sql.ErrNoRows) || err == nil && !r.read {
-			return fmt.Errorf("document %s/%s: %w", c.Ref.Collection, c.Ref.Path, rag.ErrNotFound)
-		}
+		r, cur, err := m.lockDoc(ctx, tx, p, c.Ref, col)
 		if err != nil {
 			return err
-		}
-		if !r.write {
-			return fmt.Errorf("document %s/%s: %w", c.Ref.Collection, c.Ref.Path, rag.ErrForbidden)
 		}
 		var old map[string]string
 		if err := json.Unmarshal([]byte(cur), &old); err != nil {
@@ -119,6 +146,53 @@ func (m *MetaSQL) SetMeta(ctx context.Context, p rag.Principal, c rag.MetaChange
 			return err
 		}
 		changed = true
+		return m.d.AddChange(ctx, tx, ChangeRow{Tenant: p.TenantID, Collection: r.collection, Document: r.id, Version: r.version,
+			Op: rag.ChangeUpsert, ContentHash: r.hash, ParentHash: r.hash})
+	})
+	return changed, err
+}
+
+// ApplyMeta implements Meta.
+func (m *MetaSQL) ApplyMeta(ctx context.Context, p rag.Principal, a MetaApply, dryRun bool) (changed bool, err error) {
+	if a.At.IsZero() {
+		return false, nil
+	}
+	var enc [2]string
+	for i, set := range []map[string]string{a.Meta, a.InternalMeta} {
+		if err := rag.ValidateMetaSet(set); err != nil {
+			return false, err
+		}
+		if len(set) > rag.MetaMaxKeys {
+			return false, fmt.Errorf("meta holds %d keys, at most %d: %w", len(set), rag.MetaMaxKeys, rag.ErrInvalid)
+		}
+		if set == nil {
+			set = map[string]string{}
+		}
+		b, err := json.Marshal(set)
+		if err != nil {
+			return false, err
+		}
+		enc[i] = string(b)
+	}
+	at := a.At.UTC().Truncate(time.Millisecond).Format(TimeLayout)
+	err = withTx(ctx, m.rw, func(tx *sql.Tx) error {
+		r, _, err := m.lockDoc(ctx, tx, p, a.Ref, "meta")
+		if err != nil {
+			return err
+		}
+		res, err := tx.ExecContext(ctx, m.d.Rewrite(`UPDATE documents SET meta = {json}, internal_meta = {json}, meta_updated_at = {ts}
+			WHERE tenant_id = ? AND id = ? AND (meta_updated_at IS NULL OR meta_updated_at < {ts})`),
+			enc[0], enc[1], at, p.TenantID, r.id, at)
+		if err != nil {
+			return err
+		}
+		if n, err := res.RowsAffected(); err != nil || n == 0 {
+			return err
+		}
+		changed = true
+		if dryRun {
+			return errDryRun
+		}
 		return m.d.AddChange(ctx, tx, ChangeRow{Tenant: p.TenantID, Collection: r.collection, Document: r.id, Version: r.version,
 			Op: rag.ChangeUpsert, ContentHash: r.hash, ParentHash: r.hash})
 	})

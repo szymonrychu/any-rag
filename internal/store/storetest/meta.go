@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/szymonrychu/any-rag/internal/rag"
 	"github.com/szymonrychu/any-rag/internal/store"
@@ -95,6 +96,37 @@ func runMeta(t *testing.T, open Opener) {
 		}
 		if d := get(t, f, ref("a.md")); d.Meta != nil || d.InternalMeta != nil {
 			t.Errorf("revived document has meta %+v internal %+v", d.Meta, d.InternalMeta)
+		}
+	})
+
+	t.Run("ApplyMetaIsLastWriterWins", func(t *testing.T) {
+		f := setup(t, "a.md")
+		t1 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+		for _, step := range []struct {
+			name    string
+			meta    map[string]string
+			at      time.Time
+			dry     bool
+			changed bool
+			want    map[string]string
+		}{
+			{"zero time is ignored", map[string]string{"k": "zero"}, time.Time{}, false, false, nil},
+			{"dry run writes nothing", map[string]string{"k": "dry"}, t1, true, true, nil},
+			{"first is newer than never set", map[string]string{"k": "one"}, t1, false, true, map[string]string{"k": "one"}},
+			{"a tie keeps the local state", map[string]string{"k": "tie"}, t1, false, false, map[string]string{"k": "one"}},
+			{"older loses", map[string]string{"k": "old"}, t1.Add(-time.Second), false, false, map[string]string{"k": "one"}},
+			{"newer replaces the whole map", map[string]string{"j": "two"}, t1.Add(time.Second), false, true, map[string]string{"j": "two"}},
+		} {
+			changed, err := f.s.ApplyMeta(ctx, f.a, store.MetaApply{Ref: ref("a.md"), Meta: step.meta, InternalMeta: map[string]string{"u": "1"}, At: step.at}, step.dry)
+			if err != nil || changed != step.changed {
+				t.Fatalf("%s: changed %v, %v; want %v", step.name, changed, err, step.changed)
+			}
+			if d := get(t, f, ref("a.md")); !maps.Equal(d.Meta, step.want) {
+				t.Fatalf("%s: meta %v, want %v", step.name, d.Meta, step.want)
+			}
+		}
+		if _, err := f.s.ApplyMeta(ctx, reader(f.a.TenantID, "r1"), store.MetaApply{Ref: ref("a.md"), At: t1.Add(time.Hour)}, false); !errors.Is(err, rag.ErrForbidden) {
+			t.Errorf("ApplyMeta by a reader = %v, want ErrForbidden", err)
 		}
 	})
 

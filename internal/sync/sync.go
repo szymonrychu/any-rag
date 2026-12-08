@@ -80,6 +80,12 @@ type Record struct {
 	UpdatedAt   *time.Time     `json:"updated_at,omitempty"`
 	FrontMatter map[string]any `json:"front_matter,omitempty"`
 	Content     string         `json:"content,omitempty"`
+	// Meta, InternalMeta and MetaUpdatedAt are the sender's out-of-band maps
+	// and the time of its last change of either; apply replaces both maps
+	// only when MetaUpdatedAt is newer than the local one (last writer wins).
+	Meta          map[string]string `json:"meta,omitempty"`
+	InternalMeta  map[string]string `json:"internal_meta,omitempty"`
+	MetaUpdatedAt *time.Time        `json:"meta_updated_at,omitempty"`
 	// Groups are informative: the receiver stamps its own from its rules.
 	ReadGroups  []string `json:"read_groups,omitempty"`
 	WriteGroups []string `json:"write_groups,omitempty"`
