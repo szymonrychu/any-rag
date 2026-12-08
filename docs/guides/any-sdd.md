@@ -23,7 +23,7 @@ Re-pushing the same content is a no-op, so the push is safe to repeat. Only file
 
 ## 1. Create the collection
 
-Declare a collection named `sdd` with an embedder (see the [embedders guide](embedders.md)); any-sdd is configured with the collection name to push to, and the examples here use `sdd`. Without a config entry an admin can create it with `any-rag collections create sdd`.
+Declare a collection named `sdd` with an embedder (see the [embedders guide](embedders.md)); any-sdd is configured with the collection name to push to, and the examples here use `sdd`. Without a config entry an admin can create it with `any-rag collections create sdd --embedder minilm`, where `minilm` is an embedder name from your config.
 
 ## 2. Grant the service account write
 

@@ -15,7 +15,7 @@ bad() { echo "hygiene: $*" >&2; fail=1; }
 # project uses; Go module paths in .go, go.mod and go.sum are covered by
 # `go list -m all` below and the licenses job.
 public='www.apache.org|json-schema.org|huggingface.co'
-allowed_paths='github\.com/(szymonrychu/any-rag|gitleaks/gitleaks|google/go-licenses|segmentio/asm)|ghcr\.io/szymonrychu/(any-rag|charts)|docker\.io/example/|gcr\.io/distroless/'
+allowed_paths='github\.com/(szymonrychu/(any-rag|any-sdd)|gitleaks/gitleaks|google/go-licenses|segmentio/asm)|ghcr\.io/szymonrychu/(any-rag|charts)|docker\.io/example/|gcr\.io/distroless/'
 tracked() { git ls-files -z -- . ':!internal/web/static/' "$@"; }
 scan() { tracked "$@" | xargs -0 grep -IhoE "$pat" | sort -u; }
 host_of() { sed -E 's#^https?://##; s#[/?\#].*##; s#.*@##; s#[^A-Za-z0-9.-].*##'; }
