@@ -82,6 +82,27 @@ func (c Config) Validate() error {
 			bad("collections[%d].embedder: %q is not a defined embedder", i, col.Embedder)
 		}
 	}
+	seenSkill := map[string]bool{}
+	for i, sk := range c.Skills.Items {
+		p := fmt.Sprintf("skills.items[%d]", i)
+		switch {
+		case !skillNameRe.MatchString(sk.Name):
+			bad("%s.name: %q must be 1-64 characters of a-z, 0-9 or -, starting with a letter or digit", p, sk.Name)
+		case seenSkill[sk.Name]:
+			bad("%s.name: %q is duplicated", p, sk.Name)
+		}
+		seenSkill[sk.Name] = true
+		hasBody := sk.Content != "" || sk.File != ""
+		if sk.Name == BuiltinSkill && !hasBody {
+			continue // keeps the built-in body (a bare item re-enables it)
+		}
+		if sk.Description == "" {
+			bad("%s.description: required", p)
+		}
+		if (sk.Content == "") == (sk.File == "") {
+			bad("%s: set exactly one of content and file", p)
+		}
+	}
 	seenField := map[string]bool{}
 	for i, f := range c.Meta.Fields {
 		p := fmt.Sprintf("meta.fields[%d]", i)
@@ -221,3 +242,5 @@ func (c Config) ValidateServe() error {
 	}
 	return errors.Join(errs...)
 }
+
+var skillNameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)

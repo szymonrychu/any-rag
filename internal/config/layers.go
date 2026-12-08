@@ -116,7 +116,21 @@ func readLayer(path string, sources map[string]bool) (layer, error) {
 		doc = map[string]any{}
 	}
 	expandAll(doc)
+	resolveSkillFiles(doc, filepath.Dir(path))
 	return layer{path: path, doc: doc}, nil
+}
+
+// resolveSkillFiles makes the skills.items file paths absolute against the
+// directory of the config file that declares them.
+func resolveSkillFiles(doc map[string]any, dir string) {
+	sk, _ := doc["skills"].(map[string]any)
+	items, _ := sk["items"].([]any)
+	for _, e := range items {
+		m, _ := e.(map[string]any)
+		if f, ok := m["file"].(string); ok && f != "" && !filepath.IsAbs(f) {
+			m["file"] = filepath.Join(dir, f)
+		}
+	}
 }
 
 // readLayers reads the discovered files and then the explicit one (--config,
@@ -155,8 +169,29 @@ func mergeLayers(layers []layer) map[string]any {
 	for _, l := range layers {
 		mergeMap(out, l.doc)
 	}
+	dropSkills(out)
 	merged, _ := finalize(out).(map[string]any)
 	return merged
+}
+
+// dropSkills records the skills that enabled: false removes in skills.disabled,
+// so a built-in skill (which is not in any layer) can be removed too.
+func dropSkills(doc map[string]any) {
+	sk, _ := doc["skills"].(map[string]any)
+	items, _ := sk["items"].([]any)
+	if !named(items) {
+		return
+	}
+	var off []any
+	for _, e := range items {
+		m := e.(map[string]any)
+		if on, ok := m["enabled"].(bool); ok && !on {
+			off = append(off, m["name"])
+		}
+	}
+	if len(off) > 0 {
+		sk["disabled"] = off
+	}
 }
 
 func mergeMap(dst, src map[string]any) {

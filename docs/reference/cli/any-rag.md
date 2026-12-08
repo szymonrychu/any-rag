@@ -37,6 +37,7 @@ RAG service, CLI and MCP server in a single binary
 * [any-rag push](any-rag_push.md)	 - Send the local changes of a collection to a remote
 * [any-rag search](any-rag_search.md)	 - Search chunks and print ranked hits with citations
 * [any-rag serve](any-rag_serve.md)	 - Run the HTTP service (API and queue worker, per server.roles)
+* [any-rag skills](any-rag_skills.md)	 - Show and install the agent skills
 * [any-rag ui](any-rag_ui.md)	 - Run the web UI on the local machine (browses the remote when remote.url is set)
 * [any-rag unlink](any-rag_unlink.md)	 - Remove the links from the first document to the second (all relations unless --relation)
 * [any-rag version](any-rag_version.md)	 - Print build information

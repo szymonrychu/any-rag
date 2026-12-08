@@ -100,12 +100,16 @@ func runServe(ctx context.Context, cmd *cobra.Command, cfg *config.Config, deps 
 	}
 	if cfg.Server.Has(config.RoleMCP) {
 		o.Auth = authn
+		instr, err := instructions(ctx, cfg, e, rag.Principal{})
+		if err != nil {
+			return err
+		}
 		o.MCP = mcpserver.Handler(e, func(ctx context.Context) (rag.Principal, error) {
 			if p, ok := api.PrincipalFrom(ctx); ok {
 				return p, nil
 			}
 			return rag.Principal{}, rag.ErrUnauthenticated
-		}, log, mcpserver.Options{MaxContent: o.MaxUpload})
+		}, log, mcpserver.Options{MaxContent: o.MaxUpload, Instructions: instr})
 	}
 	if cfg.Server.Has(config.RoleUI) {
 		wo := web.Options{Service: e, Auth: authn, Resource: o.Resource, Log: log}
