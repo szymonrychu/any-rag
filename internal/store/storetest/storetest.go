@@ -613,4 +613,5 @@ func Run(t *testing.T, open Opener) {
 	})
 
 	runGraph(t, open)
+	runMeta(t, open)
 }

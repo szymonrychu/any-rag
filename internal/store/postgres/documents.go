@@ -239,12 +239,13 @@ func loadDocument(ctx context.Context, q queryer, p rag.Principal, ref rag.DocRe
 		return rag.Document{}, err
 	}
 	d := rag.Document{Collection: ref.Collection, Path: ref.Path}
-	var fm string
+	var fm, meta, internal string
+	var metaAt sql.NullTime
 	err = q.QueryRowContext(ctx, `SELECT d.id, d.content_hash, d.parent_hash, d.version, d.origin_instance_id,
-		d.size_bytes, d.front_matter::text, d.status, d.deleted_at IS NOT NULL, d.updated_at
+		d.size_bytes, d.front_matter::text, d.status, d.deleted_at IS NOT NULL, d.updated_at, d.meta::text, d.internal_meta::text, d.meta_updated_at
 		FROM documents d JOIN collections c ON c.tenant_id = d.tenant_id AND c.id = d.collection_id
 		WHERE d.tenant_id = $1 AND c.name = $2 AND d.path = $3 AND `+readACL(4), args...).
-		Scan(&d.ID, &d.ContentHash, &d.ParentHash, &d.Version, &d.OriginInstanceID, &d.SizeBytes, &fm, &d.Status, &d.Deleted, &d.UpdatedAt)
+		Scan(&d.ID, &d.ContentHash, &d.ParentHash, &d.Version, &d.OriginInstanceID, &d.SizeBytes, &fm, &d.Status, &d.Deleted, &d.UpdatedAt, &meta, &internal, &metaAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return rag.Document{}, fmt.Errorf("document %s/%s: %w", ref.Collection, ref.Path, rag.ErrNotFound)
 	}
@@ -258,6 +259,15 @@ func loadDocument(ctx context.Context, q queryer, p rag.Principal, ref rag.DocRe
 		d.FrontMatter = nil
 	}
 	d.UpdatedAt = d.UpdatedAt.UTC()
+	if d.Meta, err = store.DecodeMeta(meta); err != nil {
+		return rag.Document{}, err
+	}
+	if d.InternalMeta, err = store.DecodeMeta(internal); err != nil {
+		return rag.Document{}, err
+	}
+	if metaAt.Valid {
+		d.MetaUpdatedAt = metaAt.Time.UTC()
+	}
 	rows, err := q.QueryContext(ctx,
 		"SELECT mode, group_name FROM document_groups WHERE tenant_id = $1 AND document_id = $2 ORDER BY group_name", p.TenantID, d.ID)
 	if err != nil {
@@ -300,7 +310,7 @@ func (s *Store) DeleteDocument(ctx context.Context, p rag.Principal, ref rag.Doc
 		}
 		id, version := found.ID, found.Version+1
 		at := now()
-		if _, err := tx.ExecContext(ctx, "UPDATE documents SET version = $1, deleted_at = $2, updated_at = $3 WHERE tenant_id = $4 AND id = $5",
+		if _, err := tx.ExecContext(ctx, "UPDATE documents SET version = $1, deleted_at = $2, updated_at = $3, meta = '{}', internal_meta = '{}', meta_updated_at = $3 WHERE tenant_id = $4 AND id = $5",
 			version, at, at, p.TenantID, id); err != nil {
 			return err
 		}

@@ -521,3 +521,13 @@ func (s *Service) ImportBundle(ctx context.Context, p rag.Principal, r io.Reader
 }
 
 var _ rag.Service = (*Service)(nil)
+
+// SetMeta implements rag.Service; the HTTP route lands in a later step.
+func (s *Service) SetMeta(context.Context, rag.Principal, rag.MetaChange) (rag.Document, error) {
+	return rag.Document{}, fmt.Errorf("set meta over HTTP: %w", rag.ErrNotImplemented)
+}
+
+// FindByMeta implements rag.Service; the HTTP route lands in a later step.
+func (s *Service) FindByMeta(context.Context, rag.Principal, rag.MetaQuery) (rag.MetaPage, error) {
+	return rag.MetaPage{}, fmt.Errorf("find by meta over HTTP: %w", rag.ErrNotImplemented)
+}

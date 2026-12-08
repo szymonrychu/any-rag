@@ -88,19 +88,25 @@ func (e *Engine) Ingest(ctx context.Context, p rag.Principal, req rag.IngestRequ
 	return res, nil
 }
 
-// ingestWithLinks writes the file and then its links; every link target is
+// ingestWithLinks writes the file and then its meta and links; every link target is
 // checked first, so a bad link writes nothing. Links are added also when the
 // content is unchanged.
 func (e *Engine) ingestWithLinks(ctx context.Context, p rag.Principal, ref rag.DocRef, f rag.IngestFile) (bool, error) {
 	if err := e.checkIngestLinks(ctx, p, ref, f.Links); err != nil {
 		return false, err
 	}
+	if err := checkIngestMeta(ref, f); err != nil {
+		return false, err
+	}
 	ok, err := e.ingestFile(ctx, p, ref, f.Content, "")
 	if err != nil {
 		return false, err
 	}
-	// A written file is reported even when linking then fails, so it is
-	// still enqueued for embedding.
+	// A written file is reported even when meta or linking then fails, so it
+	// is still enqueued for embedding.
+	if err := e.metaIngested(ctx, p, ref, f); err != nil {
+		return ok, err
+	}
 	return ok, e.linkIngested(ctx, p, ref, f.Links)
 }
 

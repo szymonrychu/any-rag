@@ -24,6 +24,7 @@ import (
 type Store struct {
 	*store.Jobs
 	*store.GraphSQL
+	*store.MetaSQL
 	db       *sql.DB
 	instance rag.InstanceID
 }
@@ -41,7 +42,17 @@ func Open(ctx context.Context, url string) (*Store, error) {
 		_ = db.Close()
 		return nil, err
 	}
-	return &Store{Jobs: store.NewJobs(db, jobsDialect), GraphSQL: store.NewGraph(db, db, store.GraphDialect{Rewrite: jobsDialect.Rewrite, AddChange: addChange}), db: db, instance: rag.InstanceID(id)}, nil
+	return &Store{Jobs: store.NewJobs(db, jobsDialect), GraphSQL: store.NewGraph(db, db, store.GraphDialect{Rewrite: jobsDialect.Rewrite, AddChange: addChange}),
+		MetaSQL: store.NewMeta(db, db, metaDialect), db: db, instance: rag.InstanceID(id)}, nil
+}
+
+// metaDialect reads jsonb columns as text and a key with ->>.
+var metaDialect = store.MetaDialect{
+	Rewrite:   jobsDialect.Rewrite,
+	AddChange: addChange,
+	Text:      func(col string) string { return "d." + col + "::text" },
+	Get:       func(col string) string { return "(d." + col + " ->> CAST(? AS text))" },
+	KeyArg:    func(key string) string { return key },
 }
 
 // Close closes the connection pool.
