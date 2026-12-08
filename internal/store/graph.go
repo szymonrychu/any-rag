@@ -175,7 +175,13 @@ func (g *GraphSQL) findWritable(ctx context.Context, tx *sql.Tx, p rag.Principal
 var errDryRun = errors.New("dry run")
 
 func (g *GraphSQL) tx(ctx context.Context, fn func(*sql.Tx) error) error {
-	tx, err := g.rw.BeginTx(ctx, nil)
+	return withTx(ctx, g.rw, fn)
+}
+
+// withTx runs fn in a transaction on db: commit on success, rollback on error
+// (errDryRun rolls back and succeeds).
+func withTx(ctx context.Context, db *sql.DB, fn func(*sql.Tx) error) error {
+	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}

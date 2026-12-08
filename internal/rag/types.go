@@ -150,11 +150,16 @@ type Document struct {
 	OriginInstanceID InstanceID     `json:"origin_instance_id"`
 	SizeBytes        int64          `json:"size_bytes"`
 	FrontMatter      map[string]any `json:"front_matter,omitempty"`
-	ReadGroups       []string       `json:"read_groups,omitempty"`
-	WriteGroups      []string       `json:"write_groups,omitempty"`
-	Status           DocStatus      `json:"status"`
-	Deleted          bool           `json:"deleted"`
-	UpdatedAt        time.Time      `json:"updated_at"`
+	// Meta and InternalMeta are out-of-band string maps (see MetaChange);
+	// MetaUpdatedAt is the last change of either (zero when never set).
+	Meta          map[string]string `json:"meta,omitempty"`
+	InternalMeta  map[string]string `json:"internal_meta,omitempty"`
+	MetaUpdatedAt time.Time         `json:"meta_updated_at,omitzero"`
+	ReadGroups    []string          `json:"read_groups,omitempty"`
+	WriteGroups   []string          `json:"write_groups,omitempty"`
+	Status        DocStatus         `json:"status"`
+	Deleted       bool              `json:"deleted"`
+	UpdatedAt     time.Time         `json:"updated_at"`
 }
 
 // ChunkID identifies a chunk.
@@ -225,6 +230,10 @@ type IngestFile struct {
 	// Links are edges from this file to existing documents, created after the
 	// file is written with origin ingest. Only To and Relation are read.
 	Links []Link `json:"links,omitempty"`
+	// Meta and InternalMeta are merged into the document's maps after the
+	// file is written, also when its content is unchanged.
+	Meta         map[string]string `json:"meta,omitempty"`
+	InternalMeta map[string]string `json:"internal_meta,omitempty"`
 }
 
 // IngestResult lists the jobs an ingest created and the paths whose content

@@ -227,12 +227,13 @@ func loadDocument(ctx context.Context, q queryer, p rag.Principal, ref rag.DocRe
 		return rag.Document{}, err
 	}
 	d := rag.Document{Collection: ref.Collection, Path: ref.Path}
-	var fm, updated string
+	var fm, updated, meta, internal string
+	var metaAt sql.NullString
 	err = q.QueryRowContext(ctx, `SELECT d.id, d.content_hash, d.parent_hash, d.version, d.origin_instance_id,
-		d.size_bytes, d.front_matter, d.status, d.deleted_at IS NOT NULL, d.updated_at
+		d.size_bytes, d.front_matter, d.status, d.deleted_at IS NOT NULL, d.updated_at, d.meta, d.internal_meta, d.meta_updated_at
 		FROM documents d JOIN collections c ON c.tenant_id = d.tenant_id AND c.id = d.collection_id
 		WHERE d.tenant_id = ? AND c.name = ? AND d.path = ? AND `+readACL(4), args...).
-		Scan(&d.ID, &d.ContentHash, &d.ParentHash, &d.Version, &d.OriginInstanceID, &d.SizeBytes, &fm, &d.Status, &d.Deleted, &updated)
+		Scan(&d.ID, &d.ContentHash, &d.ParentHash, &d.Version, &d.OriginInstanceID, &d.SizeBytes, &fm, &d.Status, &d.Deleted, &updated, &meta, &internal, &metaAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return rag.Document{}, fmt.Errorf("document %s/%s: %w", ref.Collection, ref.Path, rag.ErrNotFound)
 	}
@@ -247,6 +248,17 @@ func loadDocument(ctx context.Context, q queryer, p rag.Principal, ref rag.DocRe
 	}
 	if d.UpdatedAt, err = time.Parse(store.TimeLayout, updated); err != nil {
 		return rag.Document{}, err
+	}
+	if d.Meta, err = store.DecodeMeta(meta); err != nil {
+		return rag.Document{}, err
+	}
+	if d.InternalMeta, err = store.DecodeMeta(internal); err != nil {
+		return rag.Document{}, err
+	}
+	if metaAt.Valid {
+		if d.MetaUpdatedAt, err = time.Parse(store.TimeLayout, metaAt.String); err != nil {
+			return rag.Document{}, err
+		}
 	}
 	rows, err := q.QueryContext(ctx,
 		"SELECT mode, group_name FROM document_groups WHERE tenant_id = ? AND document_id = ? ORDER BY group_name", p.TenantID, d.ID)
@@ -290,8 +302,8 @@ func (s *Store) DeleteDocument(ctx context.Context, p rag.Principal, ref rag.Doc
 		}
 		id, version := found.ID, found.Version+1
 		at := now()
-		if _, err := tx.ExecContext(ctx, "UPDATE documents SET version = ?, deleted_at = ?, updated_at = ? WHERE tenant_id = ? AND id = ?",
-			version, at, at, p.TenantID, id); err != nil {
+		if _, err := tx.ExecContext(ctx, "UPDATE documents SET version = ?, deleted_at = ?, updated_at = ?, meta = '{}', internal_meta = '{}', meta_updated_at = ? WHERE tenant_id = ? AND id = ?",
+			version, at, at, at, p.TenantID, id); err != nil {
 			return err
 		}
 		if err := dropChunks(ctx, tx, p, id); err != nil {

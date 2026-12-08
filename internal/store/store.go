@@ -162,6 +162,7 @@ type Store interface {
 	LexicalIndex
 	Backup
 	Graph
+	Meta
 	// Backend is the jobs table the queue workers claim from (all tenants).
 	queue.Backend
 	// EnqueueJob adds a job to the principal's tenant (see queue.Enqueue for dedup).
