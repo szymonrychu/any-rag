@@ -1,6 +1,6 @@
 # Service via compose
 
-The root [`docker-compose.yml`](../../docker-compose.yml) runs the release image as `any-rag serve` (API, MCP, web UI and worker) on port 8080, published on loopback only, with SQLite on a volume. It mounts [`deploy/any-rag.yaml`](../../deploy/any-rag.yaml); [`examples/service/any-rag.yaml`](../../examples/service/any-rag.yaml) is the same config with comments.
+The root [`docker-compose.yml`](../../docker-compose.yml) runs the release image as `any-rag serve` (API, MCP, web UI and worker) on port 8080, published on loopback only, with SQLite on a volume. It mounts [`deploy/any-rag.yaml`](../../deploy/any-rag.yaml); [`examples/service/.any-rag/config.yaml`](../../examples/service/.any-rag/config.yaml) is the same config with comments.
 
 ```sh
 docker compose up -d

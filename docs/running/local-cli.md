@@ -1,6 +1,6 @@
 # Local CLI
 
-One process per command, a SQLite file, the MiniLM embedder in-process, no server and no auth. Config: [`examples/local-cli/any-rag.yaml`](../../examples/local-cli/any-rag.yaml). The binary reads `--config`, `$ANY_RAG_CONFIG` or `./any-rag.yaml`.
+One process per command, a SQLite file, the MiniLM embedder in-process, no server and no auth. Config: [`examples/local-cli/.any-rag/config.yaml`](../../examples/local-cli/.any-rag/config.yaml). The binary reads `.any-rag/config.yaml` and `.any-rag/*.config.yaml` from `$HOME` down to the working directory, `$ANY_RAG_DIR`, then `--config` or `$ANY_RAG_CONFIG` (see the [config reference](../reference/config.md)).
 
 ```sh ci
 cd examples/local-cli

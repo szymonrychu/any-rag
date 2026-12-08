@@ -19,11 +19,11 @@ docker compose --profile postgres up -d
 
 `ANY_RAG_IMAGE` selects another image and `ANY_RAG_PORT` another host port (published on loopback only). The Postgres service uses trust authentication (no password) and publishes no port: this is for local development only and must not be used in production. The default image tag `latest` is published by each release; set `ANY_RAG_IMAGE` to an `X.Y.Z` tag to pin a version.
 
-With plain Docker, using the [MCP over HTTP example config](../../examples/mcp-http/any-rag.yaml):
+With plain Docker, using the [MCP over HTTP example config](../../examples/mcp-http/.any-rag/config.yaml):
 
 ```sh image
 docker run -d --rm --name any-rag -p 127.0.0.1:8080:8080 \
-  -v "$PWD/examples/mcp-http/any-rag.yaml:/etc/any-rag.yaml:ro" \
+  -v "$PWD/examples/mcp-http/.any-rag/config.yaml:/etc/any-rag.yaml:ro" \
   ghcr.io/szymonrychu/any-rag:latest \
   serve --config /etc/any-rag.yaml --listen 0.0.0.0:8080 --insecure
 curl -sf --retry 30 --retry-delay 1 --retry-connrefused --retry-all-errors http://127.0.0.1:8080/readyz

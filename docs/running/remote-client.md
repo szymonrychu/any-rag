@@ -1,6 +1,6 @@
 # Remote client
 
-With `remote.url` set, the data commands, `any-rag mcp` and `any-rag ui` talk to that instance instead of a local database; the remote decides tenant and groups from your token. Config: [`examples/remote-client/any-rag.yaml`](../../examples/remote-client/any-rag.yaml) (replace the example.com hosts). Plain `http://` is accepted only for loopback hosts.
+With `remote.url` set, the data commands, `any-rag mcp` and `any-rag ui` talk to that instance instead of a local database; the remote decides tenant and groups from your token. Config: [`examples/remote-client/.any-rag/config.yaml`](../../examples/remote-client/.any-rag/config.yaml) (replace the example.com hosts). Plain `http://` is accepted only for loopback hosts.
 
 ```sh
 cd examples/remote-client

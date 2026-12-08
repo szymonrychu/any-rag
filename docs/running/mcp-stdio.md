@@ -1,6 +1,6 @@
 # MCP over stdio
 
-An MCP client starts `any-rag mcp` as a child process and talks over stdin and stdout (logs go to stderr). It uses the local database of its config, or proxies to `remote.url` when set. Config: [`examples/mcp-stdio/any-rag.yaml`](../../examples/mcp-stdio/any-rag.yaml); client registration: [`examples/mcp-stdio/mcp.json`](../../examples/mcp-stdio/mcp.json) (set the absolute config path).
+An MCP client starts `any-rag mcp` as a child process and talks over stdin and stdout (logs go to stderr). It uses the local database of its config, or proxies to `remote.url` when set. Config: [`examples/mcp-stdio/.any-rag/config.yaml`](../../examples/mcp-stdio/.any-rag/config.yaml); client registration: [`examples/mcp-stdio/mcp.json`](../../examples/mcp-stdio/mcp.json) (set the absolute config path).
 
 ```sh ci
 cd examples/mcp-stdio
@@ -11,7 +11,7 @@ printf '%s\n' \
   '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"run-page","version":"0"}}}' \
   '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
   '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"search","arguments":{"query":"how are hits cited","collections":["notes"]}}}' |
-  any-rag mcp --config any-rag.yaml 2>/dev/null | grep '"path":"hello.md"'
+  any-rag mcp --config .any-rag/config.yaml 2>/dev/null | grep '"path":"hello.md"'
 ```
 
 Tools: `search`, `get_document`, `get_chunk`, `list_collections`, `ingest`, `delete_document`, `job_status`. See the [quickstart](../quickstart/mcp-stdio.md).
