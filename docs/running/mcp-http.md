@@ -1,6 +1,6 @@
 # MCP over HTTP
 
-`any-rag serve` mounts a stateless streamable-HTTP MCP endpoint at `/mcp` when `server.roles` has `mcp`, next to the API and the worker. Config: [`examples/mcp-http/any-rag.yaml`](../../examples/mcp-http/any-rag.yaml) (loopback `127.0.0.1:7878`, no auth).
+`any-rag serve` mounts a stateless streamable-HTTP MCP endpoint at `/mcp` when `server.roles` has `mcp`, next to the API and the worker. Config: [`examples/mcp-http/.any-rag/config.yaml`](../../examples/mcp-http/.any-rag/config.yaml) (loopback `127.0.0.1:7878`, no auth).
 
 ```sh ci
 cd examples/mcp-http

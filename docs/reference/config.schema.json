@@ -26,6 +26,10 @@
     },
     "AccessRule": {
       "properties": {
+        "name": {
+          "type": "string",
+          "description": "Optional rule name; a layer's rule with the same name merges over the earlier one, enabled: false removes it."
+        },
         "collection": {
           "type": "string",
           "description": "Collection glob the rule applies to; * matches all. Case-sensitive."

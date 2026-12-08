@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Fails when a config example does not pass `config validate`: every
-# examples/*/*.yaml, run from its own directory (relative database paths), and
+# examples/*/.any-rag/*.yaml and examples/*/*.yaml, run from its own directory (relative database paths), and
 # the config the chart renders from examples/kubernetes/values.yaml (extracted
 # from the ConfigMap, so the values example is validated as the pod would read it).
 # Usage: scripts/check-examples.sh <any-rag binary>
@@ -8,9 +8,9 @@ set -euo pipefail
 bin=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 cd "$(dirname "$0")/.."
 n=0
-for f in examples/*/*.yaml; do
+for f in examples/*/.any-rag/*.yaml examples/*/*.yaml; do
   case "$f" in */values.yaml) continue ;; esac
-  (cd "$(dirname "$f")" && "$bin" config validate --config "$(basename "$f")" >/dev/null) || { echo "FAIL: $f" >&2; exit 1; }
+  (d=$(dirname "$f"); d=${d%/.any-rag}; cd "$d" && "$bin" config validate --config "$(realpath "$OLDPWD/$f")" >/dev/null) || { echo "FAIL: $f" >&2; exit 1; }
   n=$((n + 1))
 done
 tmp=$(mktemp -d)

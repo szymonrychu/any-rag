@@ -1,6 +1,6 @@
 # Guide: sync
 
-Two instances exchange documents with `push` and `pull`, and a whole collection moves offline as a bundle. Examples: [`examples/sync`](../../examples/sync/any-rag.yaml) (`any-rag.yaml` is the local side, `server.yaml` the remote).
+Two instances exchange documents with `push` and `pull`, and a whole collection moves offline as a bundle. Examples: [`examples/sync`](../../examples/sync/.any-rag/config.yaml) (`.any-rag/config.yaml` is the local side, found by discovery; `server.yaml` the remote, passed with `--config`).
 
 ## Model
 

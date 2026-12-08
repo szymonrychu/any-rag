@@ -16,7 +16,6 @@ import (
 	"github.com/knadh/koanf/providers/confmap"
 	"github.com/knadh/koanf/providers/structs"
 	"github.com/knadh/koanf/v2"
-	"gopkg.in/yaml.v3"
 
 	"github.com/szymonrychu/any-rag/internal/rag"
 )
@@ -33,8 +32,16 @@ const (
 
 // Options controls Load.
 type Options struct {
-	// Path is the explicit config file (--config); empty means search.
+	// Path is the explicit config file (--config, else ANY_RAG_CONFIG): the top-precedence layer over the discovered ones.
 	Path string
+	// Dir is the directory discovery starts from; empty means the working directory.
+	Dir string
+	// Home bounds the discovery walk; empty means the user's home directory.
+	Home string
+	// Warn receives non-fatal discovery warnings; nil drops them.
+	Warn func(string)
+	// OnFile is called with each loaded config file, lowest precedence first.
+	OnFile func(path string)
 	// Flags holds the command-line overrides keyed by flag name, see FlagKeys.
 	Flags map[string]string
 	// Tenant is the local tenant (see ResolveTenant); empty keeps the user-level default.
@@ -80,7 +87,7 @@ var FlagKeys = map[string]string{
 	"database-url": "database.url",
 }
 
-// Load merges defaults, YAML file, ENV and flags (later wins), decodes strictly and
+// Load merges defaults, the merged YAML layers, ENV and flags (later wins), decodes strictly and
 // validates. It also returns the sorted names of ANY_RAG_* ENV variables that were
 // ignored because they are not config keys (never their values); the caller reports them.
 func Load(opts Options) (*Config, []string, error) {
@@ -93,8 +100,22 @@ func Load(opts Options) (*Config, []string, error) {
 	if err := k.Load(confmap.Provider(defaults, "."), nil); err != nil {
 		return nil, nil, err
 	}
-	sources, err := loadFile(k, opts.Path)
+	warn := opts.Warn
+	if warn == nil {
+		warn = func(string) {}
+	}
+	layers, sources, err := readLayers(opts, warn)
 	if err != nil {
+		return nil, nil, err
+	}
+	files := make([]string, len(layers))
+	for i, l := range layers {
+		files[i] = l.path
+		if opts.OnFile != nil {
+			opts.OnFile(l.path)
+		}
+	}
+	if err := k.Load(confmap.Provider(mergeLayers(layers), "."), nil); err != nil {
 		return nil, nil, err
 	}
 	env, ignored := envOverrides(os.Environ(), sources)
@@ -127,11 +148,11 @@ func Load(opts Options) (*Config, []string, error) {
 		},
 	})
 	if err != nil {
-		return nil, nil, fmt.Errorf("decode config: %w", err)
+		return nil, nil, fmt.Errorf("decode config%s: %w", filesNote(files), err)
 	}
 	if len(md.Unused) > 0 {
 		unused := slices.Sorted(slices.Values(md.Unused))
-		return nil, nil, fmt.Errorf("decode config: unknown config key(s): %s", strings.Join(unused, ", "))
+		return nil, nil, fmt.Errorf("decode config%s: unknown config key(s): %s", filesNote(files), strings.Join(unused, ", "))
 	}
 	if err := cfg.applyTenant(opts.Tenant); err != nil {
 		return nil, nil, err
@@ -142,38 +163,6 @@ func Load(opts Options) (*Config, []string, error) {
 	return &cfg, ignored, nil
 }
 
-// loadFile merges the config file and returns the variable names its ${VAR} references use.
-func loadFile(k *koanf.Koanf, explicit string) (map[string]bool, error) {
-	path, required := explicit, explicit != ""
-	if path == "" {
-		path = os.Getenv(envPath)
-		required = path != ""
-	}
-	if path == "" {
-		path = findFile()
-	}
-	if path == "" {
-		return nil, nil
-	}
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		if !required && errors.Is(err, os.ErrNotExist) {
-			return nil, nil
-		}
-		return nil, fmt.Errorf("read config: %w", err)
-	}
-	var doc map[string]any
-	if err := yaml.Unmarshal(raw, &doc); err != nil {
-		return nil, fmt.Errorf("parse %s: %w", path, err)
-	}
-	sources := map[string]bool{}
-	for _, m := range varRe.FindAllSubmatch(raw, -1) {
-		sources[string(m[1])] = true
-	}
-	expandAll(doc)
-	return sources, k.Load(confmap.Provider(doc, "."), nil)
-}
-
 // UserDir is the per-user config directory on every OS: an absolute
 // XDG_CONFIG_HOME when set (os.UserConfigDir honours it on Linux only), else
 // os.UserConfigDir. The config file and the login token cache both live under it.
@@ -182,20 +171,6 @@ func UserDir() (string, error) {
 		return d, nil
 	}
 	return os.UserConfigDir()
-}
-
-// findFile returns ./any-rag.yaml, else the one in the user config dir, else "".
-func findFile() string {
-	candidates := []string{fileName}
-	if dir, err := UserDir(); err == nil {
-		candidates = append(candidates, filepath.Join(dir, "any-rag", fileName))
-	}
-	for _, c := range candidates {
-		if _, err := os.Stat(c); err == nil {
-			return c
-		}
-	}
-	return ""
 }
 
 // envOverrides turns ANY_RAG_A__B=v into a.b=v. Only names with a "__" nesting
@@ -211,7 +186,7 @@ func envOverrides(environ []string, sources map[string]bool) (map[string]any, []
 			continue
 		}
 		if !strings.Contains(name, "__") {
-			if name != envPath && name != envSessionKey && name != TenantEnv && !sources[name] {
+			if name != envPath && name != DirEnv && name != envSessionKey && name != TenantEnv && !sources[name] {
 				ignored = append(ignored, name)
 			}
 			continue
@@ -285,4 +260,12 @@ func expandAll(v any) any {
 		}
 	}
 	return v
+}
+
+// filesNote names the merged files for an error message, or "" when none.
+func filesNote(files []string) string {
+	if len(files) == 0 {
+		return ""
+	}
+	return " (merged files: " + strings.Join(files, ", ") + ")"
 }

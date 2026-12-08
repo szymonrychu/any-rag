@@ -2,7 +2,7 @@
   "mcpServers": {
     "any-rag": {
       "command": "any-rag",
-      "args": ["mcp", "--config", "/path/to/examples/mcp-stdio/any-rag.yaml"]
+      "args": ["mcp", "--config", "/path/to/examples/mcp-stdio/.any-rag/config.yaml"]
     }
   }
 }

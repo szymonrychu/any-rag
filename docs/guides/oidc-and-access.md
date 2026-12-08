@@ -1,6 +1,6 @@
 # Guide: OIDC and access
 
-any-rag is a resource server, never an authorization server: it verifies bearer tokens from your identity provider (IdP) and maps their claims to a principal of subject, tenant and groups. The access rules decide what that principal may read and write. Full config keys: [config reference](../reference/config.md). Example config: [`examples/oidc`](../../examples/oidc/any-rag.yaml).
+any-rag is a resource server, never an authorization server: it verifies bearer tokens from your identity provider (IdP) and maps their claims to a principal of subject, tenant and groups. The access rules decide what that principal may read and write. Full config keys: [config reference](../reference/config.md). Example config: [`examples/oidc`](../../examples/oidc/.any-rag/config.yaml).
 
 ## 1. Register clients at the IdP
 

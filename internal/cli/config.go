@@ -12,7 +12,7 @@ import (
 // addConfigFlags registers the global flags that feed config.Load.
 func addConfigFlags(root *cobra.Command) {
 	f := root.PersistentFlags()
-	f.String("config", "", "path to the config file (default: $ANY_RAG_CONFIG, ./any-rag.yaml, user config dir)")
+	f.String("config", "", "path to a config file layered over the discovered ones (default: $ANY_RAG_CONFIG); discovery: user config dir, then .any-rag/ from $HOME down to the working directory, then $ANY_RAG_DIR")
 	f.String("log-level", "", "log level: debug, info, warn, error")
 	f.String("log-format", "", "log format: text or json")
 	f.String("database-url", "", "database URL")
@@ -27,6 +27,13 @@ func localTenant(cmd *cobra.Command) string {
 
 // loadConfig builds the effective config from flags, ENV and file; failures are ConfigErrors.
 func loadConfig(cmd *cobra.Command) (*config.Config, error) {
+	cfg, _, err := loadConfigFiles(cmd)
+	return cfg, err
+}
+
+// loadConfigFiles is loadConfig that also returns the merged config files, lowest precedence first.
+func loadConfigFiles(cmd *cobra.Command) (*config.Config, []string, error) {
+	var files []string
 	flags := map[string]string{}
 	path, _ := cmd.Flags().GetString("config")
 	for name := range config.FlagKeys {
@@ -34,15 +41,18 @@ func loadConfig(cmd *cobra.Command) (*config.Config, error) {
 			flags[name] = f.Value.String()
 		}
 	}
-	cfg, ignored, err := config.Load(config.Options{Path: path, Flags: flags, Tenant: localTenant(cmd)})
+	cfg, ignored, err := config.Load(config.Options{Path: path, Flags: flags, Tenant: localTenant(cmd),
+		OnFile: func(p string) { files = append(files, p) },
+		Warn:   func(m string) { _, _ = fmt.Fprintln(cmd.ErrOrStderr(), "warning: "+m) },
+	})
 	if err != nil {
-		return nil, &ConfigError{Err: err}
+		return nil, nil, &ConfigError{Err: err}
 	}
 	logger := NewLogger(cmd.ErrOrStderr(), cfg.Log.Level, cfg.Log.Format)
 	for _, name := range ignored {
 		logger.Warn("ignoring ENV variable: config keys need a __ nesting separator, e.g. ANY_RAG_LOG__LEVEL", "name", name)
 	}
-	return cfg, nil
+	return cfg, files, nil
 }
 
 func newConfigCmd() *cobra.Command {
@@ -63,9 +73,12 @@ func newConfigCmd() *cobra.Command {
 		Short: "Print the effective configuration with secrets redacted",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			cfg, err := loadConfig(cmd)
+			cfg, files, err := loadConfigFiles(cmd)
 			if err != nil {
 				return err
+			}
+			for _, f := range files {
+				_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "config file: "+f)
 			}
 			_, err = fmt.Fprint(cmd.OutOrStdout(), cfg.Redacted().String())
 			return err

@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- Layered config discovery (S-272): the user-level file, then every `.any-rag/config.yaml` plus `.any-rag/*.config.yaml` (alphabetical) from `$HOME` down to the working directory, then the `.any-rag` directory in `ANY_RAG_DIR` (warns on stderr when it holds nothing), then `--config` or `ANY_RAG_CONFIG`, merge before the single load. Lists of maps with a string `name` (collections, access rules, tenants) merge by name; `enabled: false` removes an item. `config show` lists the merged files on stderr; decode errors name them. `access.rules[].name` is new and optional.
+
+### Changed
+
+- `./any-rag.yaml` is no longer discovered; use `./.any-rag/config.yaml`.
+
 ## v0.5.0 - 2026-12-07
 
 Multitenancy (S-270): tenants declared in config, per-tenant access, explicit selection and a per-tenant local store ([guide](docs/guides/multitenancy.md)).

@@ -5,7 +5,7 @@ RAG service, CLI and MCP server in a single binary
 ### Options
 
 ```
-      --config string         path to the config file (default: $ANY_RAG_CONFIG, ./any-rag.yaml, user config dir)
+      --config string         path to a config file layered over the discovered ones (default: $ANY_RAG_CONFIG); discovery: user config dir, then .any-rag/ from $HOME down to the working directory, then $ANY_RAG_DIR
       --database-url string   database URL
   -h, --help                  help for any-rag
       --log-format string     log format: text or json

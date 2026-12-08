@@ -68,6 +68,7 @@ type Access struct {
 
 // AccessRule grants read and write groups on a collection and path glob.
 type AccessRule struct {
+	Name       string   `koanf:"name" yaml:"name"`             // Optional rule name; a layer's rule with the same name merges over the earlier one, enabled: false removes it.
 	Collection string   `koanf:"collection" yaml:"collection"` // Collection glob the rule applies to; * matches all. Case-sensitive.
 	Path       string   `koanf:"path" yaml:"path"`             // Document path glob; ** matches any depth, zero or more segments, so docs/** also matches docs itself; **.md is not recursive (only a whole ** segment is) and an empty path segment matches only **. Case-sensitive.
 	Read       []string `koanf:"read" yaml:"read"`             // Groups allowed to read matching documents; empty hides them from everyone but admins.

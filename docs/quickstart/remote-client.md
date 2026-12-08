@@ -2,7 +2,7 @@
 
 With `remote.url` set, the data commands (ingest, search, get, delete, collections, jobs, export, import, whoami), `any-rag mcp` and `any-rag ui` talk to that instance instead of a local database; without it they use the local database. `push` and `pull` always work on the local database and exchange changes with the remote (`--remote`, default `remote.url`). `serve` ignores `remote.url` and always uses its own database. The remote decides tenant and groups from your token; nothing in the client config can widen access.
 
-Start from [`examples/remote-client/any-rag.yaml`](../../examples/remote-client/any-rag.yaml) (replace the example.com hosts):
+Start from [`examples/remote-client/.any-rag/config.yaml`](../../examples/remote-client/.any-rag/config.yaml) (replace the example.com hosts):
 
 ```sh
 cd examples/remote-client
