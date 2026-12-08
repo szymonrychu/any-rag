@@ -8,14 +8,15 @@ any-rag teaches coding agents how to use it in two ways: an embedded skill that 
 
 ```sh ci
 mkdir -p "$PWD/.any-rag-guide" && cd "$PWD/.any-rag-guide"
-any-rag skills show any-rag | grep -q "any-rag"
+shown=$(any-rag skills show any-rag)
+grep -q "any-rag" <<<"$shown"
 any-rag skills install
 test -f .claude/skills/any-rag/SKILL.md
 any-rag skills install --dir ./agent-skills any-rag
 test -f agent-skills/any-rag/SKILL.md
 ```
 
-`skills install` writes `<dir>/<name>/SKILL.md`. The default dir is `.claude/skills` under the current directory, `--user` uses `~/.claude/skills`, and `--dir` picks any directory. A `SKILL.md` that install wrote earlier is overwritten (so re-running updates it); any other file is left unchanged and reported.
+`skills install` writes `<dir>/<name>/SKILL.md`. The default dir is `.claude/skills` under the current directory, `--user` uses `~/.claude/skills`, and `--dir` picks any directory (`--dir` and `--user` are mutually exclusive). A `SKILL.md` that install wrote earlier is overwritten (so re-running updates it); any other file is left unchanged and reported.
 
 ## Overrides and disabling
 

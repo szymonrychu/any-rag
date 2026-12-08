@@ -12,6 +12,10 @@ Push is optimistic. A document that changed on the remote since this instance la
 
 `--dry-run` reports applied, skipped, conflicts, forbidden and reembed counts and writes nothing.
 
+## Meta
+
+Both the `meta` and `internal_meta` maps travel with `meta_updated_at`, in export, import, push and pull. The receiver replaces both maps when the incoming time is newer (last writer wins), also when the document content is unchanged, so a meta-only change propagates. The times come from the writing instance's clock, so keep clocks roughly in sync: a node with a skewed clock can win or lose a meta conflict wrongly.
+
 ## Links
 
 Each document travels with every link touching it, in both directions, whose two documents the sender may read (relation and origin kept); an unlink is kept as a deleted link, so removals travel too. A link or unlink sends both of its documents again, and each link carries the time of its last change. The receiver applies the links after the documents, only for documents it applied or already had unchanged, as the applying principal (write on the source, read on the target): a live link is added, a deleted one removed, but only when the sent link changed later than the receiver's own copy, so an older copy never undoes a newer link or unlink. The receiver keeps the sender's time (to the millisecond), so a link relayed through other instances keeps its age; on equal times an unlink wins, so every instance ends with the same state. A link touching a document whose record was a conflict or forbidden is left alone, and a record only carries links of its own document. A link whose other document is not here yet is left alone; that document's own record, in a later page or a later collection of a bundle, carries the same link. Sync never touches a link it does not carry. Records are format 2; an older binary refuses the stream at the manifest.
