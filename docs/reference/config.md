@@ -29,6 +29,12 @@ Load order: defaults, merged YAML layers (lowest first: the user config dir file
 | `meta.fields[].pattern` | YAML only | string |  | RE2 expression the value must fully match; any value when empty. |
 | `meta.fields[].required` | YAML only | bool |  | A new document ingested over the API or MCP must set it; the local CLI only warns. |
 | `meta.fields[].collections` | YAML only | list of string |  | Collection name globs the key applies to; all collections when empty. |
+| `skills.instructions` | `ANY_RAG_SKILLS__INSTRUCTIONS` | bool | `true` | Serve the enabled skills as MCP server instructions. |
+| `skills.items[].name` | YAML only | string |  | Skill name and install directory; lowercase letters, digits and hyphens. |
+| `skills.items[].description` | YAML only | string |  | When an agent should use the skill; the SKILL.md description. |
+| `skills.items[].content` | YAML only | string |  | Inline body, a Go template with .Fields and .FieldsText; set this or file. |
+| `skills.items[].file` | YAML only | string |  | Body file, relative to the config file that declares it; set this or content. |
+| `skills.disabled` | `ANY_RAG_SKILLS__DISABLED` | list of string |  | Names removed by enabled: false in any layer; derived while loading, do not set. |
 | `access.admins` | `ANY_RAG_ACCESS__ADMINS` | list of string |  | Groups with full access to every collection. |
 | `access.rules[].name` | YAML only | string |  | Optional rule name; a layer's rule with the same name merges over the earlier one, enabled: false removes it. |
 | `access.rules[].collection` | YAML only | string |  | Collection glob the rule applies to; * matches all. Case-sensitive. |

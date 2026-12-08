@@ -40,6 +40,8 @@ type Options struct {
 	// as the API's MaxUpload (DefaultMaxContent when zero). The HTTP body
 	// limit sits 1 MiB above it.
 	MaxContent int64
+	// Instructions is sent to every client in the initialize result; empty sends none.
+	Instructions string
 }
 
 func (o Options) maxContent() int64 {
@@ -163,7 +165,7 @@ func New(svc rag.Service, principal PrincipalFunc, log *slog.Logger, opts Option
 	if log == nil {
 		log = slog.Default()
 	}
-	s := mcp.NewServer(&mcp.Implementation{Name: "any-rag", Version: version.Version}, &mcp.ServerOptions{Logger: log})
+	s := mcp.NewServer(&mcp.Implementation{Name: "any-rag", Version: version.Version}, &mcp.ServerOptions{Logger: log, Instructions: opts.Instructions})
 	fields, err := svc.MetaFields(context.Background(), rag.Principal{})
 	if err != nil {
 		log.Warn("meta field definitions unavailable, tool descriptions are generic", "error", err)

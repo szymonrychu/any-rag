@@ -142,6 +142,10 @@
           "$ref": "#/$defs/Meta",
           "description": "Document meta definitions."
         },
+        "skills": {
+          "$ref": "#/$defs/Skills",
+          "description": "Agent skills and MCP instructions."
+        },
         "access": {
           "$ref": "#/$defs/Access",
           "description": "Access control."
@@ -508,6 +512,55 @@
       "additionalProperties": false,
       "type": "object",
       "description": "Server configures the HTTP listener and the roles it serves."
+    },
+    "SkillItem": {
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Skill name and install directory; lowercase letters, digits and hyphens."
+        },
+        "description": {
+          "type": "string",
+          "description": "When an agent should use the skill; the SKILL.md description."
+        },
+        "content": {
+          "type": "string",
+          "description": "Inline body, a Go template with .Fields and .FieldsText; set this or file."
+        },
+        "file": {
+          "type": "string",
+          "description": "Body file, relative to the config file that declares it; set this or content."
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "description": "SkillItem is one skill: a SKILL.md body that is a Go template over the meta field definitions."
+    },
+    "Skills": {
+      "properties": {
+        "instructions": {
+          "type": "boolean",
+          "description": "Serve the enabled skills as MCP server instructions.",
+          "default": true
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/SkillItem"
+          },
+          "type": "array",
+          "description": "Skills, merged by name across config layers; one named like a built-in replaces it, enabled: false removes it."
+        },
+        "disabled": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "Names removed by enabled: false in any layer; derived while loading, do not set."
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "description": "Skills configures the agent skills rendered by skills show and skills install and served as MCP instructions."
     },
     "Sync": {
       "properties": {

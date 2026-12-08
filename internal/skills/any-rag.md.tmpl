@@ -1,0 +1,27 @@
+Use any-rag as the shared, searchable memory of markdown documents: look things up before you answer from memory, and store what is worth keeping.
+
+## Search
+
+- Search first when a question may be answered by stored documents, notes, specs or past decisions. Tool `search` (CLI `any-rag search`) returns ranked paragraphs with a citation (collection and path); cite them.
+- Use `get_document` and `get_chunk` for the full text or one paragraph behind a hit, `links` and `graph` to follow related documents, `list_collections` to see what exists.
+
+## Store
+
+- `ingest` stores or updates one markdown document in a collection under a path (CLI `any-rag ingest`). Re-ingesting the same content is a no-op, so ingest freely. Use stable paths: the path is the identity of the document.
+- `link` and `unlink` connect two existing documents with a relation (relates_to, builds_on, derived_from, contradicts, supersedes, see_also).
+- `delete_document` removes a document; it needs a write group.
+
+## Meta
+
+- `meta` holds free-form public labels; `internal_meta` holds integration keys. Change either with `set_meta` (CLI `any-rag meta set|unset`) and find documents by key with `find_by_meta` (CLI `any-rag meta find`).
+{{- if .Fields}}
+
+## internal_meta fields
+
+Only these internal_meta keys may be set. A value must fully match its pattern; a required key must be set when a new document is ingested.
+
+{{.FieldsText}}
+{{- else}}
+
+No internal_meta field definitions are configured: any valid key is accepted.
+{{- end}}

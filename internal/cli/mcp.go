@@ -36,8 +36,12 @@ func newMCPCmd(deps *rootDeps) *cobra.Command {
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
 			return withTarget(ctx, cfg, deps, func(ctx context.Context, svc rag.Service, p rag.Principal) error {
+				instr, err := instructions(ctx, cfg, svc, p)
+				if err != nil {
+					return err
+				}
 				t := mcpserver.StdioTransport(cmd.InOrStdin(), out)
-				return mcpserver.New(svc, mcpserver.Fixed(p), log, mcpserver.Options{}).Run(ctx, t)
+				return mcpserver.New(svc, mcpserver.Fixed(p), log, mcpserver.Options{Instructions: instr}).Run(ctx, t)
 			})
 		},
 	}

@@ -3,6 +3,7 @@ package config_test
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -212,5 +213,49 @@ func TestLoadDecodeErrorNamesMergedFiles(t *testing.T) {
 	_, _, err := config.Load(config.Options{Dir: root, Home: root, Path: filepath.Join(root, "bad.yaml")})
 	if err == nil || !strings.Contains(err.Error(), "bad.yaml") || !strings.Contains(err.Error(), "bogus") {
 		t.Errorf("error should name the merged files and the key: %v", err)
+	}
+}
+
+func TestSkillsMergeByNameDisableAndResolveFiles(t *testing.T) {
+	root := isolate(t)
+	home := filepath.Join(root, "home")
+	proj := filepath.Join(home, "p")
+	put(t, filepath.Join(home, ".any-rag", "config.yaml"), "skills:\n  items:\n    - {name: a, description: da, content: ca}\n    - {name: b, description: db, content: cb}\n")
+	put(t, filepath.Join(proj, ".any-rag", "config.yaml"), "skills:\n  instructions: false\n  items:\n    - {name: a, description: da2}\n    - {name: b, enabled: false}\n    - {name: any-rag, enabled: false}\n    - {name: c, description: dc, file: sub/c.md}\n")
+	cfg := loadOK(t, config.Options{Dir: proj, Home: home})
+	if cfg.Skills.Instructions {
+		t.Error("instructions should be off")
+	}
+	if !reflect.DeepEqual(cfg.Skills.Disabled, []string{"b", "any-rag"}) {
+		t.Errorf("disabled = %v", cfg.Skills.Disabled)
+	}
+	want := []config.SkillItem{
+		{Name: "a", Description: "da2", Content: "ca"},
+		{Name: "c", Description: "dc", File: filepath.Join(proj, ".any-rag", "sub", "c.md")},
+	}
+	if !reflect.DeepEqual(cfg.Skills.Items, want) {
+		t.Errorf("items = %+v", cfg.Skills.Items)
+	}
+}
+
+func TestSkillsInstructionsDefaultOn(t *testing.T) {
+	isolate(t)
+	if !loadOK(t, config.Options{Dir: t.TempDir(), Home: t.TempDir()}).Skills.Instructions {
+		t.Error("instructions default is off")
+	}
+}
+
+func TestSkillsValidation(t *testing.T) {
+	root := isolate(t)
+	for name, y := range map[string]string{
+		"both content and file": "{name: a, description: d, content: c, file: f}",
+		"neither":               "{name: a, description: d}",
+		"no description":        "{name: a, content: c}",
+		"bad name":              "{name: A_b, description: d, content: c}",
+	} {
+		p := put(t, filepath.Join(root, "bad.yaml"), "skills:\n  items:\n    - "+y+"\n")
+		if _, _, err := config.Load(config.Options{Path: p, Dir: root, Home: root}); err == nil {
+			t.Errorf("%s: no error", name)
+		}
 	}
 }

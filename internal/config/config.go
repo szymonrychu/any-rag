@@ -18,6 +18,7 @@ type Config struct {
 	Embedders   map[string]Embedder `koanf:"embedders" yaml:"embedders"`     // Embedders by name.
 	Collections []Collection        `koanf:"collections" yaml:"collections"` // Declared collections.
 	Meta        Meta                `koanf:"meta" yaml:"meta"`               // Document meta definitions.
+	Skills      Skills              `koanf:"skills" yaml:"skills"`           // Agent skills and MCP instructions.
 	Access      Access              `koanf:"access" yaml:"access"`           // Access control.
 	Auth        Auth                `koanf:"auth" yaml:"auth"`               // Authentication.
 	Tenancy     Tenancy             `koanf:"tenancy" yaml:"tenancy"`         // Tenant derivation.
@@ -57,6 +58,22 @@ type Embedder struct {
 // Meta defines the internal_meta keys of documents.
 type Meta struct {
 	Fields []MetaField `koanf:"fields" yaml:"fields"` // Defined internal_meta keys, merged by name across config layers; with any defined, other keys are rejected.
+}
+
+// Skills configures the agent skills rendered by skills show and skills install
+// and served as MCP instructions. One default skill, any-rag, is built in.
+type Skills struct {
+	Instructions bool        `koanf:"instructions" yaml:"instructions"` // Serve the enabled skills as MCP server instructions.
+	Items        []SkillItem `koanf:"items" yaml:"items"`               // Skills, merged by name across config layers; one named like a built-in replaces it, enabled: false removes it.
+	Disabled     []string    `koanf:"disabled" yaml:"disabled"`         // Names removed by enabled: false in any layer; derived while loading, do not set.
+}
+
+// SkillItem is one skill: a SKILL.md body that is a Go template over the meta field definitions.
+type SkillItem struct {
+	Name        string `koanf:"name" yaml:"name"`               // Skill name and install directory; lowercase letters, digits and hyphens.
+	Description string `koanf:"description" yaml:"description"` // When an agent should use the skill; the SKILL.md description.
+	Content     string `koanf:"content" yaml:"content"`         // Inline body, a Go template with .Fields and .FieldsText; set this or file.
+	File        string `koanf:"file" yaml:"file"`               // Body file, relative to the config file that declares it; set this or content.
 }
 
 // MetaField defines one internal_meta key.
@@ -197,6 +214,7 @@ func Default() Config {
 		Queue:    Queue{Workers: 2, Lease: 60 * time.Second, MaxAttempts: 8},
 		Sync:     Sync{TombstoneRetention: 2160 * time.Hour},
 		Log:      Log{Level: "info", Format: "text"},
+		Skills:   Skills{Instructions: true},
 		Auth:     Auth{Claims: Claims{Groups: "groups"}},
 		UI:       UI{SessionKey: varOpen + envSessionKey + "}"},
 	}

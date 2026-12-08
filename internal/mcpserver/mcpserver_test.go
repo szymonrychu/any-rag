@@ -333,3 +333,27 @@ func TestToolDescriptionsListTheConfiguredFields(t *testing.T) {
 		}
 	}
 }
+
+func TestInitializeInstructions(t *testing.T) {
+	for name, want := range map[string]string{"set": "use any-rag", "unset": ""} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			srv := mcpserver.New(fieldSpy{}, mcpserver.Fixed(rag.Principal{}), slog.New(slog.NewTextHandler(io.Discard, nil)), mcpserver.Options{Instructions: want})
+			ct, st := mcp.NewInMemoryTransports()
+			ss, err := srv.Connect(ctx, st, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = ss.Close() }()
+			cs, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil).Connect(ctx, ct, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = cs.Close() }()
+			if got := cs.InitializeResult().Instructions; got != want {
+				t.Errorf("instructions = %q, want %q", got, want)
+			}
+		})
+	}
+}
