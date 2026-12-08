@@ -88,31 +88,36 @@ func metaColumn(internal bool) string {
 	return "meta"
 }
 
+// metaDoc is a locked live document with both meta maps as JSON text.
+type metaDoc struct {
+	graphDocRow
+	meta, internal string
+}
+
 // lockDoc finds the live document of ref that p may write, locked for the
-// transaction, with the JSON column col as text: rag.ErrNotFound when it is
+// transaction, with its meta maps as text: rag.ErrNotFound when it is
 // unreadable, rag.ErrForbidden when readable only.
-func (m *MetaSQL) lockDoc(ctx context.Context, tx *sql.Tx, p rag.Principal, ref rag.DocRef, col string) (graphDocRow, string, error) {
+func (m *MetaSQL) lockDoc(ctx context.Context, tx *sql.Tx, p rag.Principal, ref rag.DocRef) (metaDoc, error) {
 	groups, err := GroupsJSON(p)
 	if err != nil {
-		return graphDocRow{}, "", err
+		return metaDoc{}, err
 	}
-	find := `SELECT d.id, d.collection_id, d.version, d.content_hash, ` + m.d.Text(col) + `, ` + acl("d", "write") + `, ` + acl("d", "read") + `
+	find := `SELECT d.id, d.collection_id, d.version, d.content_hash, ` + m.d.Text("meta") + `, ` + m.d.Text("internal_meta") + `, ` + acl("d", "write") + `, ` + acl("d", "read") + `
 		FROM documents d JOIN collections c ON c.tenant_id = d.tenant_id AND c.id = d.collection_id
 		WHERE d.tenant_id = ? AND c.name = ? AND d.path = ? AND d.deleted_at IS NULL` + m.d.Lock
-	var r graphDocRow
-	var cur string
+	var r metaDoc
 	err = tx.QueryRowContext(ctx, m.d.Rewrite(find), p.BypassACL(), groups, p.BypassACL(), groups, p.TenantID, ref.Collection, ref.Path).
-		Scan(&r.id, &r.collection, &r.version, &r.hash, &cur, &r.write, &r.read)
+		Scan(&r.id, &r.collection, &r.version, &r.hash, &r.meta, &r.internal, &r.write, &r.read)
 	if errors.Is(err, sql.ErrNoRows) || err == nil && !r.read {
-		return r, "", fmt.Errorf("document %s/%s: %w", ref.Collection, ref.Path, rag.ErrNotFound)
+		return r, fmt.Errorf("document %s/%s: %w", ref.Collection, ref.Path, rag.ErrNotFound)
 	}
 	if err != nil {
-		return r, "", err
+		return r, err
 	}
 	if !r.write {
-		return r, "", fmt.Errorf("document %s/%s: %w", ref.Collection, ref.Path, rag.ErrForbidden)
+		return r, fmt.Errorf("document %s/%s: %w", ref.Collection, ref.Path, rag.ErrForbidden)
 	}
-	return r, cur, nil
+	return r, nil
 }
 
 // SetMeta implements Meta.
@@ -122,9 +127,13 @@ func (m *MetaSQL) SetMeta(ctx context.Context, p rag.Principal, c rag.MetaChange
 	}
 	col := metaColumn(c.Internal)
 	err = withTx(ctx, m.rw, func(tx *sql.Tx) error {
-		r, cur, err := m.lockDoc(ctx, tx, p, c.Ref, col)
+		r, err := m.lockDoc(ctx, tx, p, c.Ref)
 		if err != nil {
 			return err
+		}
+		cur := r.meta
+		if c.Internal {
+			cur = r.internal
 		}
 		var old map[string]string
 		if err := json.Unmarshal([]byte(cur), &old); err != nil {
@@ -176,7 +185,7 @@ func (m *MetaSQL) ApplyMeta(ctx context.Context, p rag.Principal, a MetaApply, d
 	}
 	at := a.At.UTC().Truncate(time.Millisecond).Format(TimeLayout)
 	err = withTx(ctx, m.rw, func(tx *sql.Tx) error {
-		r, _, err := m.lockDoc(ctx, tx, p, a.Ref, "meta")
+		r, err := m.lockDoc(ctx, tx, p, a.Ref)
 		if err != nil {
 			return err
 		}
