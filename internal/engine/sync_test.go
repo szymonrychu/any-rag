@@ -185,6 +185,39 @@ func metaOnlyFeed(t *testing.T, a *metaNode) []byte {
 	return stamped(t, a.feed(), farFuture)
 }
 
+// TestSyncMetaInvalidRecordFailsApply: a document record whose meta breaks the
+// key or value limits fails the apply with ErrInvalid and writes nothing.
+func TestSyncMetaInvalidRecordFailsApply(t *testing.T) {
+	for name, meta := range map[string]map[string]string{
+		"bad key":    {"Bad Key": "v"},
+		"long value": {"source": strings.Repeat("x", rag.MetaMaxValueBytes+1)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			n := newMetaNodes(t, 2)
+			var out bytes.Buffer
+			for _, line := range bytes.Split(bytes.TrimSpace(metaOnlyFeed(t, n[0])), []byte("\n")) {
+				var rec map[string]json.RawMessage
+				if err := json.Unmarshal(line, &rec); err != nil {
+					t.Fatal(err)
+				}
+				if _, ok := rec["meta_updated_at"]; ok {
+					rec["meta"], _ = json.Marshal(meta)
+				}
+				b, err := json.Marshal(rec)
+				if err != nil {
+					t.Fatal(err)
+				}
+				out.Write(append(b, '\n'))
+			}
+			_, err := n[1].e.Apply(context.Background(), n[1].p, io.NopCloser(&out), rag.ApplyOptions{Collection: "docs", Wait: true})
+			if !errors.Is(err, rag.ErrInvalid) {
+				t.Fatalf("err = %v, want ErrInvalid", err)
+			}
+			n[1].wantMeta(nil, nil)
+		})
+	}
+}
+
 func TestSyncMetaDryRunWritesNothing(t *testing.T) {
 	n := newMetaNodes(t, 2)
 	rep := n[1].pull(metaOnlyFeed(t, n[0]), true)
