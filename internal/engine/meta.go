@@ -97,11 +97,11 @@ func (e *Engine) checkIngestMeta(ref rag.DocRef, f rag.IngestFile) error {
 	return rag.CheckInternalMeta(e.fields, ref, f.InternalMeta)
 }
 
-// checkIngestMetaCount fails before the content is written when merging the
+// precheckIngestMeta fails before the content is written when merging the
 // file's meta into the stored maps would exceed the key cap, or when a new
 // document lacks a required internal_meta field. With warn the missing fields
 // are returned as a warning instead of failing.
-func (e *Engine) checkIngestMetaCount(ctx context.Context, p rag.Principal, ref rag.DocRef, f rag.IngestFile, warn bool) (string, error) {
+func (e *Engine) precheckIngestMeta(ctx context.Context, p rag.Principal, ref rag.DocRef, f rag.IngestFile, warn bool) (string, error) {
 	needRequired := len(e.fields) > 0
 	if len(f.Meta) == 0 && len(f.InternalMeta) == 0 && !needRequired {
 		return "", nil

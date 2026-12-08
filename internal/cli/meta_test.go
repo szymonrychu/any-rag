@@ -109,32 +109,36 @@ func TestMetaSetRejectsMalformedPairsAsUsage(t *testing.T) {
 
 const fieldsCfg = metaCfg + "meta:\n  fields:\n    - {name: task-uid, description: owning task, pattern: 'T-[0-9]+', required: true}\n"
 
-func TestIngestWarnsAboutMissingRequiredInternalMetaAndFieldsCommandListsThem(t *testing.T) {
-	home := t.TempDir()
-	run := func(args ...string) string {
-		t.Helper()
-		t.Setenv("HOME", home)
-		t.Setenv("USERPROFILE", home)
-		t.Setenv(config.TenantEnv, "m")
-		var out bytes.Buffer
-		root := cli.NewRootCmd(cli.WithEngineOptions(engine.WithLocalFactory(func(config.Embedder) (embed.Embedder, error) { return constEmbedder{}, nil })))
-		root.SetOut(&out)
-		root.SetErr(&out)
-		root.SetArgs(append(args, "--config", cfgFile(t, fieldsCfg)))
-		if err := root.Execute(); err != nil {
-			t.Fatalf("%v: %v\n%s", args, err, out.String())
-		}
-		return out.String()
+func fieldsRun(t *testing.T, home string, args ...string) string {
+	t.Helper()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv(config.TenantEnv, "m")
+	var out bytes.Buffer
+	root := cli.NewRootCmd(cli.WithEngineOptions(engine.WithLocalFactory(func(config.Embedder) (embed.Embedder, error) { return constEmbedder{}, nil })))
+	root.SetOut(&out)
+	root.SetErr(&out)
+	root.SetArgs(append(args, "--config", cfgFile(t, fieldsCfg)))
+	if err := root.Execute(); err != nil {
+		t.Fatalf("%v: %v\n%s", args, err, out.String())
 	}
-	run("collections", "create", "docs", "--embedder", "e")
+	return out.String()
+}
+
+func TestIngestWarnsAboutMissingRequiredInternalMeta(t *testing.T) {
+	home := t.TempDir()
+	fieldsRun(t, home, "collections", "create", "docs", "--embedder", "e")
 	f := filepath.Join(t.TempDir(), "a.md")
 	if err := os.WriteFile(f, []byte("# A\n\nalpha\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if out := run("ingest", f, "--collection", "docs"); !strings.Contains(out, "warning:") || !strings.Contains(out, "task-uid") {
+	if out := fieldsRun(t, home, "ingest", f, "--collection", "docs"); !strings.Contains(out, "warning:") || !strings.Contains(out, "task-uid") {
 		t.Fatalf("ingest output lacks the missing-field warning:\n%s", out)
 	}
-	if out := run("meta", "fields"); !strings.Contains(out, "task-uid (required; pattern T-[0-9]+): owning task") {
+}
+
+func TestMetaFieldsCommandListsTheDefinitions(t *testing.T) {
+	if out := fieldsRun(t, t.TempDir(), "meta", "fields"); !strings.Contains(out, "task-uid (required; pattern T-[0-9]+): owning task") {
 		t.Fatalf("meta fields = %q", out)
 	}
 }

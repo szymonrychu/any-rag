@@ -206,7 +206,8 @@ var fieldsCfg = []config.MetaField{
 	{Name: "note", Collections: []string{"other"}},
 }
 
-func TestRemoteMetaFieldsEqualServerConfigAndRejectsOverHTTP(t *testing.T) {
+func fieldsRemote(t *testing.T) (context.Context, rag.Service, rag.Principal) {
+	t.Helper()
 	gate := make(chan struct{})
 	close(gate)
 	e := newEngineWith(t, gate, func(c *config.Config) { c.Meta.Fields = fieldsCfg })
@@ -214,9 +215,11 @@ func TestRemoteMetaFieldsEqualServerConfigAndRejectsOverHTTP(t *testing.T) {
 	ts := newTestServer(t, e, func(r *http.Request) (rag.Principal, error) {
 		return e.Resolve(rag.Principal{Subject: "u", TenantID: tenant, Groups: []string{"w", "r"}}), nil
 	})
-	ctx := context.Background()
-	rem := remote(t, ts.URL, "w r")
-	p := e.LocalPrincipal()
+	return context.Background(), remote(t, ts.URL, "w r"), e.LocalPrincipal()
+}
+
+func TestRemoteMetaFieldsEqualServerConfig(t *testing.T) {
+	ctx, rem, p := fieldsRemote(t)
 	got, err := rem.MetaFields(ctx, p)
 	want := []rag.MetaField{{Name: "task-uid", Description: "uid of the task", Pattern: `T-\d+`, Required: true}, {Name: "note", Collections: []string{"other"}}}
 	if err != nil || !slices.EqualFunc(got, want, func(a, b rag.MetaField) bool {
@@ -224,8 +227,26 @@ func TestRemoteMetaFieldsEqualServerConfigAndRejectsOverHTTP(t *testing.T) {
 	}) {
 		t.Fatalf("MetaFields = %+v, %v; want %+v", got, err, want)
 	}
-	_, err = rem.Ingest(ctx, p, rag.IngestRequest{Collection: "docs", Files: []rag.IngestFile{{Path: "n.md", Content: []byte("# N\n")}}})
+}
+
+func TestRemoteIngestWithoutWarnMissingRejectsNewDocumentWithoutRequiredField(t *testing.T) {
+	ctx, rem, p := fieldsRemote(t)
+	_, err := rem.Ingest(ctx, p, rag.IngestRequest{Collection: "docs", Files: []rag.IngestFile{{Path: "n.md", Content: []byte("# N\n")}}})
 	if !errors.Is(err, rag.ErrInvalid) || !strings.Contains(err.Error(), "task-uid") {
-		t.Fatalf("ingest of a new document without the required field: err = %v, want ErrInvalid naming it", err)
+		t.Fatalf("err = %v, want ErrInvalid naming task-uid", err)
+	}
+	if _, err := rem.GetDocument(ctx, p, rag.DocRef{Collection: "docs", Path: "n.md"}); !errors.Is(err, rag.ErrNotFound) {
+		t.Fatalf("rejected document was written: %v", err)
+	}
+}
+
+func TestRemoteIngestWithWarnMissingWritesDocumentAndReturnsWarning(t *testing.T) {
+	ctx, rem, p := fieldsRemote(t)
+	res, err := rem.Ingest(ctx, p, rag.IngestRequest{Collection: "docs", WarnMissing: true, Files: []rag.IngestFile{{Path: "n.md", Content: []byte("# N\n")}}})
+	if err != nil || len(res.Warnings) != 1 || !strings.Contains(res.Warnings[0], "task-uid") {
+		t.Fatalf("ingest = %+v, %v; want one warning naming task-uid", res, err)
+	}
+	if _, err := rem.GetDocument(ctx, p, rag.DocRef{Collection: "docs", Path: "n.md"}); err != nil {
+		t.Fatalf("document not written: %v", err)
 	}
 }

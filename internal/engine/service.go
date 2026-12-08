@@ -101,7 +101,7 @@ func (e *Engine) ingestWithLinks(ctx context.Context, p rag.Principal, ref rag.D
 	if err := e.checkIngestMeta(ref, f); err != nil {
 		return false, "", err
 	}
-	warn, err := e.checkIngestMetaCount(ctx, p, ref, f, warnMissing)
+	warn, err := e.precheckIngestMeta(ctx, p, ref, f, warnMissing)
 	if err != nil {
 		return false, "", err
 	}

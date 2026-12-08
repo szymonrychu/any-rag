@@ -41,8 +41,9 @@ func (f MetaField) MatchValue(v string) bool {
 }
 
 // MetaFieldError is a write breaking a field definition. It is ErrInvalid; its
-// message names only the document and the configured definitions, so the API
-// may show it to the caller.
+// message holds only the document path, caller-supplied keys and the
+// configured definitions (names, descriptions, patterns), so the API may show
+// it to the caller.
 type MetaFieldError struct{ Msg string }
 
 func (e *MetaFieldError) Error() string { return e.Msg }
@@ -59,20 +60,29 @@ func MissingRequiredError(ref DocRef, missing []string) error {
 // collection: an undefined key or a value not matching its pattern is
 // ErrInvalid. Without any definition nothing is checked.
 func CheckInternalMeta(fields []MetaField, ref DocRef, set map[string]string) error {
-	collection := ref.Collection
 	if len(fields) == 0 {
 		return nil
 	}
 	for _, k := range sortedKeys(set) {
-		i := slices.IndexFunc(fields, func(f MetaField) bool { return f.Name == k && f.AppliesTo(collection) })
+		i := slices.IndexFunc(fields, func(f MetaField) bool { return f.Name == k && f.AppliesTo(ref.Collection) })
 		if i < 0 {
-			return &MetaFieldError{Msg: fmt.Sprintf("%s/%s: internal_meta key %q is not defined for this collection", ref.Collection, ref.Path, k)}
+			return &MetaFieldError{Msg: fmt.Sprintf("%s/%s: internal_meta key %q is not defined for this collection; defined: %s", ref.Collection, ref.Path, k, strings.Join(definedNames(fields, ref.Collection), ", "))}
 		}
 		if !fields[i].MatchValue(set[k]) {
-			return &MetaFieldError{Msg: fmt.Sprintf("%s/%s: internal_meta %q value does not match pattern %q", ref.Collection, ref.Path, k, fields[i].Pattern)}
+			return &MetaFieldError{Msg: fmt.Sprintf("%s/%s: internal_meta %q value does not match pattern %q (%s)", ref.Collection, ref.Path, k, fields[i].Pattern, fields[i].Description)}
 		}
 	}
 	return nil
+}
+
+func definedNames(fields []MetaField, collection string) []string {
+	var out []string
+	for _, f := range fields {
+		if f.AppliesTo(collection) {
+			out = append(out, f.Name)
+		}
+	}
+	return out
 }
 
 // MissingRequired lists the required fields of the collection that set lacks.

@@ -221,9 +221,10 @@ type IngestRequest struct {
 	Collection string       `json:"collection"`
 	Files      []IngestFile `json:"files"`
 	Wait       bool         `json:"wait,omitempty"`
-	// WarnMissing makes the local engine warn (IngestResult.Warnings) about a
-	// new document lacking required internal_meta fields instead of rejecting
-	// it. It never travels over HTTP, so the service and MCP always reject.
+	// WarnMissing makes the engine warn (IngestResult.Warnings) about a new
+	// document lacking required internal_meta fields instead of rejecting it.
+	// The CLI sets it; over HTTP it travels as the warn_missing multipart
+	// field. MCP never sets it. It is a caller choice, not an auth boundary.
 	WarnMissing bool `json:"-"`
 }
 

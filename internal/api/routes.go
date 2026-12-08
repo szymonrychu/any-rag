@@ -227,6 +227,14 @@ func (s *Server) upload(p rag.Principal, w http.ResponseWriter, r *http.Request)
 			_, disp, _ := mime.ParseMediaType(part.Header.Get("Content-Disposition"))
 			name := disp["filename"]
 			if name == "" {
+				if part.FormName() == "warn_missing" {
+					b, err := io.ReadAll(io.LimitReader(part, 16))
+					if err != nil {
+						return err
+					}
+					req.WarnMissing = string(b) == "true"
+					continue
+				}
 				// A link or relation field belongs to the file part before it.
 				if err := addLinkField(&req, part.FormName(), part); err != nil {
 					return err
