@@ -82,3 +82,10 @@ func TestInstallOverwritesOnlyItsOwnFiles(t *testing.T) {
 		t.Errorf("foreign file changed: %q", raw)
 	}
 }
+
+func TestRenderBareBuiltinItemKeepsBuiltinBody(t *testing.T) {
+	b, ok := body(t, config.Skills{Items: []config.SkillItem{{Name: "any-rag"}}}, "any-rag")
+	if !ok || !strings.Contains(b, "task-uid") {
+		t.Fatalf("bare built-in item lost the built-in body: %q", b)
+	}
+}

@@ -92,6 +92,10 @@ func (c Config) Validate() error {
 			bad("%s.name: %q is duplicated", p, sk.Name)
 		}
 		seenSkill[sk.Name] = true
+		hasBody := sk.Content != "" || sk.File != ""
+		if sk.Name == BuiltinSkill && !hasBody {
+			continue // keeps the built-in body (a bare item re-enables it)
+		}
 		if sk.Description == "" {
 			bad("%s.description: required", p)
 		}

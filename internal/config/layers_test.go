@@ -259,3 +259,15 @@ func TestSkillsValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestSkillsBareBuiltinReEnablesAfterDisable(t *testing.T) {
+	root := isolate(t)
+	home := filepath.Join(root, "home")
+	proj := filepath.Join(home, "p")
+	put(t, filepath.Join(home, ".any-rag", "config.yaml"), "skills:\n  items:\n    - {name: any-rag, enabled: false}\n")
+	put(t, filepath.Join(proj, ".any-rag", "config.yaml"), "skills:\n  items:\n    - {name: any-rag, enabled: true}\n")
+	cfg := loadOK(t, config.Options{Dir: proj, Home: home})
+	if len(cfg.Skills.Disabled) != 0 {
+		t.Errorf("disabled = %v", cfg.Skills.Disabled)
+	}
+}

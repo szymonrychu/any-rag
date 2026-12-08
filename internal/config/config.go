@@ -68,6 +68,10 @@ type Skills struct {
 	Disabled     []string    `koanf:"disabled" yaml:"disabled"`         // Names removed by enabled: false in any layer; derived while loading, do not set.
 }
 
+// BuiltinSkill is the name of the embedded skill; an item with this name and no
+// body keeps the built-in one.
+const BuiltinSkill = "any-rag"
+
 // SkillItem is one skill: a SKILL.md body that is a Go template over the meta field definitions.
 type SkillItem struct {
 	Name        string `koanf:"name" yaml:"name"`               // Skill name and install directory; lowercase letters, digits and hyphens.

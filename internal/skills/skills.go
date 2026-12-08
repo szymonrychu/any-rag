@@ -43,13 +43,15 @@ type data struct {
 // the internal_meta definitions the templates list.
 func Render(cfg config.Skills, fields []rag.MetaField) ([]Skill, error) {
 	items := []config.SkillItem{{
-		Name:        "any-rag",
+		Name:        config.BuiltinSkill,
 		Description: "Search, store, link and label markdown documents in any-rag, the shared document memory. Use it to look things up before answering from memory and to keep notes, specs and decisions.",
 		Content:     defaultBody,
 	}}
 	for _, it := range cfg.Items {
 		if i := slices.IndexFunc(items, func(b config.SkillItem) bool { return b.Name == it.Name }); i >= 0 {
-			items[i] = it
+			if it.Content != "" || it.File != "" {
+				items[i] = it
+			}
 		} else {
 			items = append(items, it)
 		}
