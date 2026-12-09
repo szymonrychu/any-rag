@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## v0.7.0 - 2026-12-09
+
+any-sdd integration (S-296): the `migrate` command and the guide for receiving any-sdd specs.
+
 ### Added
 
 - `any-rag migrate` (S-296): migrates the configured local database and exits, for init containers and CI; startup migration is unchanged. Refused when `remote.url` is set.
