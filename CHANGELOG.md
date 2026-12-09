@@ -6,6 +6,10 @@
 
 - `any-rag migrate` (S-296): migrates the configured local database and exits, for init containers and CI; startup migration is unchanged. Refused when `remote.url` is set.
 
+### Docs
+
+- Guide for receiving any-sdd specs (S-296): the `sdd` collection, the write access rule, tenant, the pushed paths and meta, and searching with `meta find sdd_spec`.
+
 ## v0.6.0 - 2026-12-08
 
 Node meta, field definitions, skills and layered config (S-272). Breaking: `./any-rag.yaml` is no longer discovered.
