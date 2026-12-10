@@ -138,6 +138,19 @@ func (e *Engine) Search(ctx context.Context, p rag.Principal, req rag.SearchRequ
 	if err := e.attachLinks(ctx, p, out, names); err != nil {
 		return nil, err
 	}
+	if req.IncludeContent {
+		seen := map[rag.DocRef]bool{}
+		for i := range out {
+			ref := rag.DocRef{Collection: out[i].Collection, Path: out[i].Path}
+			if seen[ref] {
+				continue
+			}
+			seen[ref] = true
+			if out[i].DocumentContent, err = e.st.DocumentContent(ctx, p, ref); err != nil && !isNotFound(err) {
+				return nil, err
+			}
+		}
+	}
 	return out, nil
 }
 

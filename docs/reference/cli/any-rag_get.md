@@ -10,6 +10,7 @@ any-rag get <collection>/<path> | --chunk <id> [flags]
 
 ```
       --chunk string    chunk id to show instead of a document
+      --content         also print the document's markdown after the metadata
   -h, --help            help for get
   -o, --output string   output format: text or json (default "text")
 ```

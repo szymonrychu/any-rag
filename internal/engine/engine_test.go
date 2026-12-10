@@ -178,7 +178,7 @@ func TestUnchangedContentIsANoOp(t *testing.T) {
 			if err != nil || len(res.JobIDs) != 0 || len(res.Unchanged) != len(corpus) {
 				t.Fatalf("re-ingest = %+v, %v; want no job and %d unchanged", res, err, len(corpus))
 			}
-			doc, err := e.GetDocument(ctx, p, rag.DocRef{Collection: "docs", Path: "cats.md"})
+			doc, err := e.GetDocument(ctx, p, rag.DocRef{Collection: "docs", Path: "cats.md"}, rag.GetOptions{})
 			if err != nil || doc.Version != 1 || doc.Status != rag.DocReady || n.Load() != embedded {
 				t.Fatalf("after re-ingest: %+v, %v, embedded %d (was %d)", doc, err, n.Load(), embedded)
 			}
@@ -238,7 +238,7 @@ func wantSearchable(t *testing.T, e *engine.Engine) {
 	t.Helper()
 	ctx := context.Background()
 	p := e.LocalPrincipal()
-	if doc, err := e.GetDocument(ctx, p, rag.DocRef{Collection: "docs", Path: "birds.md"}); err != nil || doc.Status != rag.DocReady {
+	if doc, err := e.GetDocument(ctx, p, rag.DocRef{Collection: "docs", Path: "birds.md"}, rag.GetOptions{}); err != nil || doc.Status != rag.DocReady {
 		t.Fatalf("birds.md = %+v, %v; want ready", doc, err)
 	}
 	hits, err := e.Search(ctx, p, rag.SearchRequest{Query: "birds sing dawn", Methods: []rag.SearchMethod{rag.SearchVector}})
@@ -306,7 +306,7 @@ func TestModelChangeReembedsTheCollection(t *testing.T) {
 			e := open(t, stubConfig(dbc, "b"), &b)
 			p := e.LocalPrincipal()
 			ref := rag.DocRef{Collection: "docs", Path: "dogs.md"}
-			if doc, err := e.GetDocument(ctx, p, ref); err != nil || doc.Status != rag.DocPending {
+			if doc, err := e.GetDocument(ctx, p, ref, rag.GetOptions{}); err != nil || doc.Status != rag.DocPending {
 				t.Fatalf("after model change: %+v, %v; want pending", doc, err)
 			}
 			if err := e.Drain(ctx); err != nil {
@@ -340,7 +340,7 @@ func TestChangedRulesRestampAtStartup(t *testing.T) {
 		t.Fatal(err)
 	}
 	reader := rag.Principal{Subject: "r", TenantID: "default", Groups: []string{"new"}}
-	if _, err := e.GetDocument(ctx, reader, rag.DocRef{Collection: "docs", Path: "cats.md"}); err != nil {
+	if _, err := e.GetDocument(ctx, reader, rag.DocRef{Collection: "docs", Path: "cats.md"}, rag.GetOptions{}); err != nil {
 		t.Fatalf("new group cannot read after the startup restamp: %v", err)
 	}
 }
@@ -564,7 +564,7 @@ func TestPermanentBatchFailureStillEmbedsTheOtherBatches(t *testing.T) {
 	wantReady := len(files) - 256 // the poisoned embedBatch (256) is skipped, every document outside it still embeds
 	ready := 0
 	for _, f := range files {
-		if d, err := e.GetDocument(ctx, p, rag.DocRef{Collection: "docs", Path: f.Path}); err == nil && d.Status == rag.DocReady {
+		if d, err := e.GetDocument(ctx, p, rag.DocRef{Collection: "docs", Path: f.Path}, rag.GetOptions{}); err == nil && d.Status == rag.DocReady {
 			ready++
 		}
 	}
@@ -663,7 +663,7 @@ func TestIngestWithLinkCreatesEdge(t *testing.T) {
 		if _, err := e.Ingest(ctx, p, rag.IngestRequest{Collection: "docs", Files: []rag.IngestFile{bad}}); !errors.Is(err, rag.ErrNotFound) {
 			t.Fatalf("target %s: err = %v, want ErrNotFound", target, err)
 		}
-		if _, err := e.GetDocument(ctx, p, rag.DocRef{Collection: "docs", Path: "c.md"}); !errors.Is(err, rag.ErrNotFound) {
+		if _, err := e.GetDocument(ctx, p, rag.DocRef{Collection: "docs", Path: "c.md"}, rag.GetOptions{}); !errors.Is(err, rag.ErrNotFound) {
 			t.Fatalf("c.md written despite the failed link to %s: %v", target, err)
 		}
 	}
@@ -679,7 +679,7 @@ func TestIngestSelfLinkIsInvalid(t *testing.T) {
 	if _, err := e.Ingest(ctx, p, rag.IngestRequest{Collection: "docs", Files: []rag.IngestFile{f}}); !errors.Is(err, rag.ErrInvalid) {
 		t.Fatalf("self link: err = %v, want ErrInvalid", err)
 	}
-	if _, err := e.GetDocument(ctx, p, self); !errors.Is(err, rag.ErrNotFound) {
+	if _, err := e.GetDocument(ctx, p, self, rag.GetOptions{}); !errors.Is(err, rag.ErrNotFound) {
 		t.Fatalf("s.md written despite the self link: %v", err)
 	}
 }

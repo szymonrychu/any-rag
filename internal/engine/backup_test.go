@@ -58,7 +58,7 @@ func TestFullBackupRestoresIntoANonEmptyStoreOnlyWithReplace(t *testing.T) {
 			if err != nil || len(hits) == 0 || hits[0].Path != "dogs.md" {
 				t.Errorf("search after restore = %+v, %v", hits, err)
 			}
-			if doc, err := dst.GetDocument(ctx, p, rag.DocRef{Collection: "docs", Path: "cats.md"}); err != nil || !doc.Deleted {
+			if doc, err := dst.GetDocument(ctx, p, rag.DocRef{Collection: "docs", Path: "cats.md"}, rag.GetOptions{}); err != nil || !doc.Deleted {
 				t.Errorf("tombstone after restore = %+v, %v", doc, err)
 			}
 		})

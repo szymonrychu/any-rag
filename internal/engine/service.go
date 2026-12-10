@@ -305,8 +305,13 @@ func (e *Engine) embed(ctx context.Context, p rag.Principal, emb embed.Embedder,
 }
 
 // GetDocument returns a readable document.
-func (e *Engine) GetDocument(ctx context.Context, p rag.Principal, ref rag.DocRef) (rag.Document, error) {
-	return e.st.GetDocument(ctx, p, ref)
+func (e *Engine) GetDocument(ctx context.Context, p rag.Principal, ref rag.DocRef, opt rag.GetOptions) (rag.Document, error) {
+	d, err := e.st.GetDocument(ctx, p, ref)
+	if err != nil || !opt.Content || d.Deleted {
+		return d, err
+	}
+	d.Content, err = e.st.DocumentContent(ctx, p, ref)
+	return d, err
 }
 
 // DeleteDocument tombstones a document the principal may write.

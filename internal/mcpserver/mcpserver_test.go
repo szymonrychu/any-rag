@@ -357,3 +357,47 @@ func TestInitializeInstructions(t *testing.T) {
 		})
 	}
 }
+
+type docSpy struct{ hitSpy }
+
+func (docSpy) GetDocument(_ context.Context, _ rag.Principal, ref rag.DocRef, opt rag.GetOptions) (rag.Document, error) {
+	d := rag.Document{Collection: ref.Collection, Path: ref.Path}
+	if opt.Content {
+		d.Content = "# Body"
+	}
+	return d, nil
+}
+
+// get_document returns the markdown only when content is true.
+func TestGetDocumentContentIsOptIn(t *testing.T) {
+	for name, tc := range map[string]struct {
+		args map[string]any
+		want string
+	}{"default": {map[string]any{"collection": "c", "path": "p.md"}, ""}, "content": {map[string]any{"collection": "c", "path": "p.md", "content": true}, "# Body"}} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			srv := mcpserver.New(docSpy{}, mcpserver.Fixed(rag.Principal{}), slog.New(slog.NewTextHandler(io.Discard, nil)), mcpserver.Options{})
+			ct, st := mcp.NewInMemoryTransports()
+			ss, err := srv.Connect(ctx, st, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = ss.Close() }()
+			cs, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil).Connect(ctx, ct, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = cs.Close() }()
+			res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "get_document", Arguments: tc.args})
+			if err != nil || res.IsError {
+				t.Fatalf("get_document = %+v, %v", res, err)
+			}
+			var d rag.Document
+			b, _ := json.Marshal(res.StructuredContent)
+			if err := json.Unmarshal(b, &d); err != nil || d.Content != tc.want {
+				t.Fatalf("content %q, want %q (%v)", d.Content, tc.want, err)
+			}
+		})
+	}
+}

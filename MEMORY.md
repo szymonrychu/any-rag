@@ -231,3 +231,7 @@ Non-obvious decisions, newest last. Each entry: date, decision, why.
 
 - `any-rag migrate` exists so an init container or CI job can migrate explicitly (S-296 Q5); startup migration is unchanged. It goes through `engine.Migrate`, which calls the same `openStore` the engine uses (store Open runs `migrations.Run`) and builds no engine, so no embedder or model is needed; the printed version is `migrations.Latest` of the driver, which is what Open leaves applied. Refused with exit 78 when `remote.url` is set.
 - No Helm initContainer: it would need the full env, secret and volume block duplicated and the chart appVersion image only has `migrate` from the release that ships it, so it is not a few lines. Skipped on purpose.
+
+## 2026-12-10 whole documents (S-334)
+
+- `GetDocument` takes `rag.GetOptions{Content}`; content comes from `store.DocumentContent` (same read ACL), skipped for tombstones. Search `include_content` fills `document_content` on the first hit of each document only. No extra size cap: stored markdown is already bounded by the ingest limit (`MaxUpload` / MCP `MaxContent`), so the response holds at most `limit` such documents.

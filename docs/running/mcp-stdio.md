@@ -15,3 +15,5 @@ printf '%s\n' \
 ```
 
 Tools: `search`, `get_document`, `get_chunk`, `list_collections`, `ingest`, `delete_document`, `job_status`. See the [quickstart](../quickstart/mcp-stdio.md).
+
+Whole documents: `get_document` with `content: true` also returns the full markdown in `content`; `search` with `include_content: true` adds the full markdown of each hit document once, on its first hit, in `document_content`. The HTTP API takes the same options (`?content=true` on the document route, `include_content` in the search body) and the CLI has `any-rag get <collection>/<path> --content`.
