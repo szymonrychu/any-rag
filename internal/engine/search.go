@@ -146,7 +146,7 @@ func (e *Engine) Search(ctx context.Context, p rag.Principal, req rag.SearchRequ
 				continue
 			}
 			seen[ref] = true
-			if out[i].DocumentContent, err = e.st.DocumentContent(ctx, p, ref); err != nil {
+			if out[i].DocumentContent, err = e.st.DocumentContent(ctx, p, ref); err != nil && !isNotFound(err) {
 				return nil, err
 			}
 		}
