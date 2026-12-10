@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+## v0.8.0 - 2026-12-10
+
+Whole documents (S-334): reads can return the full markdown, not only metadata and paragraphs.
+
+### Added
+
+- `get_document` content option (S-334): MCP `get_document` input `content`, HTTP `GET /api/v1/collections/{c}/documents/{path}?content=true` and `any-rag get <collection>/<path> --content` return the stored markdown in `content` (read access as before; default off).
+- Search `include_content` (S-334): MCP `search` and `POST /api/v1/search` add the full markdown of each hit document once, on its first hit, in `document_content` (default off).
+
 ## v0.7.0 - 2026-12-09
 
 any-sdd integration (S-296): the `migrate` command and the guide for receiving any-sdd specs.

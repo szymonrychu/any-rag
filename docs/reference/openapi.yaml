@@ -42,7 +42,8 @@ paths:
   /api/v1/collections/{c}/documents/{path}:
     parameters: [{name: c, in: path, required: true, schema: {type: string}}, {name: path, in: path, required: true, schema: {type: string}}]
     get:
-      summary: Document metadata
+      summary: Document metadata; with content=true also its markdown
+      parameters: [{name: content, in: query, schema: {type: boolean}, description: "Add the full markdown in content"}]
       responses: {"200": {description: Document, content: {application/json: {schema: {$ref: "#/components/schemas/Document"}}}}, "401": {$ref: "#/components/responses/E401"}, "403": {$ref: "#/components/responses/E403"}, "404": {$ref: "#/components/responses/E404"}}
     patch:
       summary: Set and unset keys of the document's meta (or internal_meta); needs write access
@@ -138,6 +139,7 @@ components:
         methods: {type: array, items: {enum: [vector, lexical, graph]}, description: "Ranked lists to fuse; empty means all. graph adds the linked neighbours of the top hits."}
         max_per_document: {type: integer, description: "Max hits per document, 0 = default 10"}
         context: {type: integer, description: "Neighbouring chunks of each hit returned in its context field, 0 to 3, default 0"}
+        include_content: {type: boolean, description: "Add the full markdown of each hit document once, on its first hit, in document_content"}
       additionalProperties: false
     Status:
       type: object
@@ -176,6 +178,7 @@ components:
         meta: {$ref: "#/components/schemas/MetaMap"}
         internal_meta: {$ref: "#/components/schemas/MetaMap"}
         meta_updated_at: {type: string, format: date-time}
+        content: {type: string, description: "Full markdown, only with content=true"}
     MetaMap:
       type: object
       description: "String map; keys are 1-64 characters of a-z, 0-9, _, . or -, values at most 2048 bytes, at most 64 keys"
@@ -225,7 +228,7 @@ components:
       type: object
       required: [chunk, collection, path, score, snippet, similarity, lexical_matched, graph_matched]
       additionalProperties: false
-      properties: {chunk: {$ref: "#/components/schemas/Chunk"}, collection: {type: string}, path: {type: string}, score: {type: number}, snippet: {type: string}, similarity: {type: number, description: "Best cosine similarity of the hit, 0 when no vector list held it"}, lexical_matched: {type: boolean}, graph_matched: {type: boolean, description: "True when the graph list (linked neighbours of the top hits) held the hit"}, context: {type: array, items: {$ref: "#/components/schemas/ContextChunk"}}, links: {type: array, items: {$ref: "#/components/schemas/Link"}}}
+      properties: {chunk: {$ref: "#/components/schemas/Chunk"}, collection: {type: string}, path: {type: string}, score: {type: number}, snippet: {type: string}, similarity: {type: number, description: "Best cosine similarity of the hit, 0 when no vector list held it"}, lexical_matched: {type: boolean}, graph_matched: {type: boolean, description: "True when the graph list (linked neighbours of the top hits) held the hit"}, context: {type: array, items: {$ref: "#/components/schemas/ContextChunk"}}, links: {type: array, items: {$ref: "#/components/schemas/Link"}}, document_content: {type: string, description: "Full markdown of the document on its first hit, only with include_content"}}
     ContextChunk:
       type: object
       required: [ordinal, start_line, end_line, text]

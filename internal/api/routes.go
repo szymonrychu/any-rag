@@ -415,7 +415,7 @@ func ref(r *http.Request) rag.DocRef {
 }
 
 func (s *Server) getDocument(p rag.Principal, w http.ResponseWriter, r *http.Request) error {
-	d, err := s.o.Service.GetDocument(r.Context(), p, ref(r))
+	d, err := s.o.Service.GetDocument(r.Context(), p, ref(r), rag.GetOptions{Content: r.URL.Query().Get("content") == "true"})
 	if err != nil {
 		return err
 	}

@@ -75,12 +75,12 @@ func TestExportImportRoundTrip(t *testing.T) {
 						t.Fatalf("%s search after import = %+v, %v; want dogs.md first", mode, hits, err)
 					}
 				}
-				want, _ := src.GetDocument(ctx, sp, rag.DocRef{Collection: "docs", Path: "cats.md"})
-				got, err := dst.GetDocument(ctx, dp, rag.DocRef{Collection: "docs", Path: "cats.md"})
+				want, _ := src.GetDocument(ctx, sp, rag.DocRef{Collection: "docs", Path: "cats.md"}, rag.GetOptions{})
+				got, err := dst.GetDocument(ctx, dp, rag.DocRef{Collection: "docs", Path: "cats.md"}, rag.GetOptions{})
 				if err != nil || got.ContentHash != want.ContentHash || got.Status != rag.DocReady {
 					t.Fatalf("imported cats.md = %+v, %v; want ready with hash %s", got, err, want.ContentHash)
 				}
-				if _, err := dst.GetDocument(ctx, dp, rag.DocRef{Collection: "docs", Path: "gone.md"}); !errors.Is(err, rag.ErrNotFound) {
+				if _, err := dst.GetDocument(ctx, dp, rag.DocRef{Collection: "docs", Path: "gone.md"}, rag.GetOptions{}); !errors.Is(err, rag.ErrNotFound) {
 					t.Fatalf("tombstoned gone.md arrived: %v", err)
 				}
 				if reembedded := embeddedDst.Load() > 0; reembedded != tc.reembeds {
@@ -140,7 +140,7 @@ func (n *metaNode) feed() []byte { n.t.Helper(); return exportAll(n.t, n.e) }
 
 func (n *metaNode) wantMeta(m, im map[string]string) {
 	n.t.Helper()
-	d, err := n.e.GetDocument(context.Background(), n.p, catsRef)
+	d, err := n.e.GetDocument(context.Background(), n.p, catsRef, rag.GetOptions{})
 	if err != nil {
 		n.t.Fatal(err)
 	}
@@ -328,7 +328,7 @@ func TestApplyTombstoneDeletesAndRerunIsIdempotent(t *testing.T) {
 	if rep := apply(exportAll(t, a)); rep.Applied != 1 {
 		t.Fatalf("applying the delete = %+v, want 1 applied", rep)
 	}
-	if d, err := b.GetDocument(ctx, bp, rag.DocRef{Collection: "docs", Path: "cats.md"}); err != nil || !d.Deleted {
+	if d, err := b.GetDocument(ctx, bp, rag.DocRef{Collection: "docs", Path: "cats.md"}, rag.GetOptions{}); err != nil || !d.Deleted {
 		t.Fatalf("cats.md after delete = %+v, %v; want a tombstone", d, err)
 	}
 }
@@ -395,7 +395,7 @@ func TestApplyTombstoneDeletesDestinationDocument(t *testing.T) {
 			if _, err := dst.Apply(ctx, dp, io.NopCloser(bytes.NewReader(exportAll(t, src))), opt); err != nil {
 				t.Fatal(err)
 			}
-			if d, err := dst.GetDocument(ctx, dp, ref); err != nil || d.Deleted {
+			if d, err := dst.GetDocument(ctx, dp, ref, rag.GetOptions{}); err != nil || d.Deleted {
 				t.Fatalf("cats.md before the tombstone = %+v, %v", d, err)
 			}
 			if err := src.DeleteDocument(ctx, sp, ref); err != nil {
@@ -405,7 +405,7 @@ func TestApplyTombstoneDeletesDestinationDocument(t *testing.T) {
 			if err != nil || rep.Applied != 1 {
 				t.Fatalf("Apply = %+v, %v; want the tombstone applied", rep, err)
 			}
-			if d, err := dst.GetDocument(ctx, dp, ref); err != nil && !errors.Is(err, rag.ErrNotFound) || err == nil && !d.Deleted {
+			if d, err := dst.GetDocument(ctx, dp, ref, rag.GetOptions{}); err != nil && !errors.Is(err, rag.ErrNotFound) || err == nil && !d.Deleted {
 				t.Fatalf("cats.md on the destination = %+v, %v; want deleted", d, err)
 			}
 		})

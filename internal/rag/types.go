@@ -160,6 +160,8 @@ type Document struct {
 	Status        DocStatus         `json:"status"`
 	Deleted       bool              `json:"deleted"`
 	UpdatedAt     time.Time         `json:"updated_at"`
+	// Content is the full markdown, set only when asked for (GetOptions.Content).
+	Content string `json:"content,omitempty"`
 }
 
 // ChunkID identifies a chunk.
@@ -280,6 +282,8 @@ type SearchRequest struct {
 	MaxPerDocument int `json:"max_per_document,omitempty"`
 	// Context adds the chunks within this many ordinals of each hit (0 to 3, clamped).
 	Context int `json:"context,omitempty"`
+	// IncludeContent sets DocumentContent on the first hit of each document.
+	IncludeContent bool `json:"include_content,omitempty"`
 }
 
 // SearchHit is one ranked result with its citation.
@@ -300,6 +304,9 @@ type SearchHit struct {
 	Context []ContextChunk `json:"context,omitempty"`
 	// Links are the readable links of the hit's document, both directions.
 	Links []Link `json:"links,omitempty"`
+	// DocumentContent is the full markdown of the hit's document, on its
+	// first hit only, when SearchRequest.IncludeContent is set.
+	DocumentContent string `json:"document_content,omitempty"`
 }
 
 // ContextChunk is a neighbour of a hit; its lines cite it exactly.

@@ -269,8 +269,12 @@ func docPath(ref rag.DocRef) string {
 }
 
 // GetDocument implements rag.Service.
-func (s *Service) GetDocument(ctx context.Context, _ rag.Principal, ref rag.DocRef) (d rag.Document, err error) {
-	return d, s.call(ctx, http.MethodGet, docPath(ref), nil, nil, &d)
+func (s *Service) GetDocument(ctx context.Context, _ rag.Principal, ref rag.DocRef, opt rag.GetOptions) (d rag.Document, err error) {
+	var q url.Values
+	if opt.Content {
+		q = url.Values{"content": {"true"}}
+	}
+	return d, s.call(ctx, http.MethodGet, docPath(ref), q, nil, &d)
 }
 
 // DeleteDocument implements rag.Service.

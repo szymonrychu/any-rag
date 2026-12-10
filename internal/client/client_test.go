@@ -219,7 +219,7 @@ func TestDocumentPathsAreEscapedPerSegment(t *testing.T) {
 		raw = r.URL.EscapedPath()
 		_, _ = w.Write([]byte(`{"path":"a b/c#d.md"}`))
 	}, "")
-	if _, err := s.GetDocument(context.Background(), rag.Principal{}, rag.DocRef{Collection: "notes", Path: "a b/c#d.md"}); err != nil {
+	if _, err := s.GetDocument(context.Background(), rag.Principal{}, rag.DocRef{Collection: "notes", Path: "a b/c#d.md"}, rag.GetOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if raw != "/api/v1/collections/notes/documents/a%20b/c%23d.md" {

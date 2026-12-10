@@ -235,7 +235,7 @@ func TestRemoteIngestWithoutWarnMissingRejectsNewDocumentWithoutRequiredField(t 
 	if !errors.Is(err, rag.ErrInvalid) || !strings.Contains(err.Error(), "task-uid") {
 		t.Fatalf("err = %v, want ErrInvalid naming task-uid", err)
 	}
-	if _, err := rem.GetDocument(ctx, p, rag.DocRef{Collection: "docs", Path: "n.md"}); !errors.Is(err, rag.ErrNotFound) {
+	if _, err := rem.GetDocument(ctx, p, rag.DocRef{Collection: "docs", Path: "n.md"}, rag.GetOptions{}); !errors.Is(err, rag.ErrNotFound) {
 		t.Fatalf("rejected document was written: %v", err)
 	}
 }
@@ -246,7 +246,7 @@ func TestRemoteIngestWithWarnMissingWritesDocumentAndReturnsWarning(t *testing.T
 	if err != nil || len(res.Warnings) != 1 || !strings.Contains(res.Warnings[0], "task-uid") {
 		t.Fatalf("ingest = %+v, %v; want one warning naming task-uid", res, err)
 	}
-	if _, err := rem.GetDocument(ctx, p, rag.DocRef{Collection: "docs", Path: "n.md"}); err != nil {
+	if _, err := rem.GetDocument(ctx, p, rag.DocRef{Collection: "docs", Path: "n.md"}, rag.GetOptions{}); err != nil {
 		t.Fatalf("document not written: %v", err)
 	}
 }

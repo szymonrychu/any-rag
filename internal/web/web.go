@@ -445,7 +445,7 @@ func escapePath(p string) string {
 
 func (h *handler) document(p rag.Principal, w http.ResponseWriter, r *http.Request) error {
 	ref := rag.DocRef{Collection: r.PathValue("c"), Path: r.PathValue("path")}
-	doc, err := h.o.Service.GetDocument(r.Context(), p, ref)
+	doc, err := h.o.Service.GetDocument(r.Context(), p, ref, rag.GetOptions{})
 	if err != nil {
 		return err
 	}

@@ -123,7 +123,12 @@ func TestOpenAPIContractHoldsForEveryRoute(t *testing.T) {
 	c.call("GET", "/api/v1/jobs/nope", "", nil, 404)
 	c.call("GET", "/api/v1/jobs", "", nil, 200)
 	c.call("GET", "/api/v1/jobs?status=bogus", "", nil, 400)
-	c.call("GET", "/api/v1/collections/notes/documents/a.md", "", nil, 200)
+	for q, want := range map[string]string{"": "", "?content=true": "# A\n\nbirds sing at dawn\n"} {
+		var d rag.Document
+		if raw := c.call("GET", "/api/v1/collections/notes/documents/a.md"+q, "", nil, 200); json.Unmarshal(raw, &d) != nil || d.Content != want {
+			t.Fatalf("document%s content %q, want %q", q, d.Content, want)
+		}
+	}
 	c.call("PATCH", "/api/v1/collections/notes/documents/a.md", js, []byte(`{"set":{"k":"v"},"unset":["x"]}`), 200)
 	c.call("PATCH", "/api/v1/collections/notes/documents/a.md", js, []byte(`{"set":{"Bad Key":"v"}}`), 400)
 	c.call("PATCH", "/api/v1/collections/notes/documents/a.md", js, []byte(`{"set":{"uid":"u1"},"internal":true}`), 200)
@@ -135,6 +140,11 @@ func TestOpenAPIContractHoldsForEveryRoute(t *testing.T) {
 	var hits []rag.SearchHit
 	if err := json.Unmarshal(raw, &hits); err != nil || len(hits) == 0 {
 		t.Fatalf("search %s: %v", raw, err)
+	}
+	raw = c.call("POST", "/api/v1/search", js, []byte(`{"query":"birds","collections":["notes"],"methods":["lexical"],"include_content":true}`), 200)
+	hits = nil
+	if err := json.Unmarshal(raw, &hits); err != nil || len(hits) == 0 || !strings.HasPrefix(hits[0].DocumentContent, "# ") {
+		t.Fatalf("search include_content %s: %v", raw, err)
 	}
 	c.call("POST", "/api/v1/search", js, []byte(`{"query":""}`), 400)
 	c.call("GET", "/api/v1/chunks/"+string(hits[0].Chunk.ID), "", nil, 200)

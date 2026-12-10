@@ -14,7 +14,7 @@ import (
 
 type missingDocs struct{ rag.Service }
 
-func (missingDocs) GetDocument(context.Context, rag.Principal, rag.DocRef) (rag.Document, error) {
+func (missingDocs) GetDocument(context.Context, rag.Principal, rag.DocRef, rag.GetOptions) (rag.Document, error) {
 	return rag.Document{}, rag.ErrNotFound
 }
 

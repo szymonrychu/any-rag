@@ -63,12 +63,13 @@ func Fixed(p rag.Principal) PrincipalFunc {
 // Tool inputs and outputs. The SDK derives the JSON schemas from them.
 type (
 	searchIn struct {
-		Query       string   `json:"query,omitempty" jsonschema:"the search text; required unless queries is given"`
-		Queries     []string `json:"queries,omitempty" jsonschema:"extra phrasings of the question (synonyms, sub-questions); all are searched and fused with query; at most 8 non-blank queries in total"`
-		Collections []string `json:"collections,omitempty" jsonschema:"collections to search; all readable when empty"`
-		Limit       int      `json:"limit,omitempty" jsonschema:"maximum number of hits, 1 to 100 (default 10)"`
-		Methods     []string `json:"methods,omitempty" jsonschema:"search methods, any of: vector, lexical, graph; all when empty"`
-		Context     *int     `json:"context,omitempty" jsonschema:"neighbouring chunks to return on each side of a hit, 0 to 3 (default 1); each keeps its own line range"`
+		Query          string   `json:"query,omitempty" jsonschema:"the search text; required unless queries is given"`
+		Queries        []string `json:"queries,omitempty" jsonschema:"extra phrasings of the question (synonyms, sub-questions); all are searched and fused with query; at most 8 non-blank queries in total"`
+		Collections    []string `json:"collections,omitempty" jsonschema:"collections to search; all readable when empty"`
+		Limit          int      `json:"limit,omitempty" jsonschema:"maximum number of hits, 1 to 100 (default 10)"`
+		Methods        []string `json:"methods,omitempty" jsonschema:"search methods, any of: vector, lexical, graph; all when empty"`
+		Context        *int     `json:"context,omitempty" jsonschema:"neighbouring chunks to return on each side of a hit, 0 to 3 (default 1); each keeps its own line range"`
+		IncludeContent bool     `json:"include_content,omitempty" jsonschema:"add the full markdown of each hit document once, on its first hit, as document_content (default false)"`
 	}
 	searchOut struct {
 		Hits []searchHit `json:"hits"`
@@ -76,20 +77,21 @@ type (
 	// searchHit is a hit without its snippet and internal fields, texts capped
 	// at MaxText bytes; the id feeds get_chunk when Truncated.
 	searchHit struct {
-		ID             string    `json:"id"`
-		Collection     string    `json:"collection"`
-		Path           string    `json:"path"`
-		HeadingPath    string    `json:"heading_path"`
-		StartLine      int       `json:"start_line"`
-		EndLine        int       `json:"end_line"`
-		Score          float64   `json:"score"`
-		Similarity     float64   `json:"similarity"`
-		LexicalMatched bool      `json:"lexical_matched"`
-		GraphMatched   bool      `json:"graph_matched"`
-		Text           string    `json:"text"`
-		Truncated      bool      `json:"truncated,omitempty"`
-		Context        []ctxText `json:"context,omitempty"`
-		Links          []hitLink `json:"links,omitempty"`
+		ID              string    `json:"id"`
+		Collection      string    `json:"collection"`
+		Path            string    `json:"path"`
+		HeadingPath     string    `json:"heading_path"`
+		StartLine       int       `json:"start_line"`
+		EndLine         int       `json:"end_line"`
+		Score           float64   `json:"score"`
+		Similarity      float64   `json:"similarity"`
+		LexicalMatched  bool      `json:"lexical_matched"`
+		GraphMatched    bool      `json:"graph_matched"`
+		Text            string    `json:"text"`
+		Truncated       bool      `json:"truncated,omitempty"`
+		Context         []ctxText `json:"context,omitempty"`
+		Links           []hitLink `json:"links,omitempty"`
+		DocumentContent string    `json:"document_content,omitempty"`
 	}
 	hitLink struct {
 		Collection string `json:"collection"`
@@ -104,6 +106,11 @@ type (
 	docIn struct {
 		Collection string `json:"collection" jsonschema:"collection name"`
 		Path       string `json:"path" jsonschema:"document path inside the collection"`
+	}
+	getDocIn struct {
+		Collection string `json:"collection" jsonschema:"collection name"`
+		Path       string `json:"path" jsonschema:"document path inside the collection"`
+		Content    bool   `json:"content,omitempty" jsonschema:"also return the full markdown in content (default false)"`
 	}
 	idIn struct {
 		ID string `json:"id" jsonschema:"the id"`
@@ -173,7 +180,7 @@ func New(svc rag.Service, principal PrincipalFunc, log *slog.Logger, opts Option
 	t := tools{svc: svc, principal: principal, log: log, maxContent: opts.maxContent()}
 	ro := &mcp.ToolAnnotations{ReadOnlyHint: true}
 	mcp.AddTool(s, &mcp.Tool{Name: "search", Description: "Search the readable documents; returns ranked paragraphs with their citation.", Annotations: ro}, run(t, t.search))
-	mcp.AddTool(s, &mcp.Tool{Name: "get_document", Description: "Get a document's metadata and status by collection and path.", Annotations: ro}, run(t, t.getDocument))
+	mcp.AddTool(s, &mcp.Tool{Name: "get_document", Description: "Get a document's metadata and status by collection and path; with content true also the full markdown.", Annotations: ro}, run(t, t.getDocument))
 	mcp.AddTool(s, &mcp.Tool{Name: "get_chunk", Description: "Get one paragraph by chunk id.", Annotations: ro}, run(t, t.getChunk))
 	mcp.AddTool(s, &mcp.Tool{Name: "list_collections", Description: "List the collections of the caller's tenant.", Annotations: ro}, run(t, t.listCollections))
 	addTool(s, &mcp.Tool{Name: "ingest", Description: "Store or update one markdown document (needs a write group)."}, run(t, t.ingest), fieldDescriptions[ingestIn](fields, "internal_meta"))
@@ -320,11 +327,12 @@ func (t tools) search(ctx context.Context, p rag.Principal, in searchIn) (search
 	if in.Context != nil {
 		context = *in.Context
 	}
-	hits, err := t.svc.Search(ctx, p, rag.SearchRequest{Query: in.Query, Queries: in.Queries, Collections: in.Collections, Limit: in.Limit, Methods: methods, Context: context})
+	hits, err := t.svc.Search(ctx, p, rag.SearchRequest{Query: in.Query, Queries: in.Queries, Collections: in.Collections, Limit: in.Limit, Methods: methods, Context: context, IncludeContent: in.IncludeContent})
 	out := searchOut{Hits: []searchHit{}}
 	for _, h := range hits {
 		o := searchHit{ID: string(h.Chunk.ID), Collection: h.Collection, Path: h.Path, HeadingPath: h.Chunk.HeadingPath, StartLine: h.Chunk.StartLine, EndLine: h.Chunk.EndLine,
-			Score: h.Score, Similarity: h.Similarity, LexicalMatched: h.LexicalMatched, GraphMatched: h.GraphMatched, Text: capText(h.Chunk.Text), Truncated: len(h.Chunk.Text) > MaxText}
+			Score: h.Score, Similarity: h.Similarity, LexicalMatched: h.LexicalMatched, GraphMatched: h.GraphMatched, Text: capText(h.Chunk.Text), Truncated: len(h.Chunk.Text) > MaxText,
+			DocumentContent: h.DocumentContent}
 		self := rag.DocRef{Collection: h.Collection, Path: h.Path}
 		for _, l := range h.Links {
 			other := l.To
@@ -353,11 +361,11 @@ func capText(s string) string {
 	return s[:n]
 }
 
-func (t tools) getDocument(ctx context.Context, p rag.Principal, in docIn) (rag.Document, error) {
-	if err := checkDoc(in); err != nil {
+func (t tools) getDocument(ctx context.Context, p rag.Principal, in getDocIn) (rag.Document, error) {
+	if err := checkDoc(docIn{in.Collection, in.Path}); err != nil {
 		return rag.Document{}, err
 	}
-	return t.svc.GetDocument(ctx, p, rag.DocRef(in))
+	return t.svc.GetDocument(ctx, p, rag.DocRef{Collection: in.Collection, Path: in.Path}, rag.GetOptions{Content: in.Content})
 }
 
 func (t tools) getChunk(ctx context.Context, p rag.Principal, in idIn) (rag.Chunk, error) {

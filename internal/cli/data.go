@@ -184,18 +184,24 @@ func newGetCmd() *cobra.Command {
 				return err
 			}
 			return serve(cmd, func(ctx context.Context, svc rag.Service, p rag.Principal) (result, error) {
-				d, err := svc.GetDocument(ctx, p, ref)
+				content, _ := cmd.Flags().GetBool("content")
+				d, err := svc.GetDocument(ctx, p, ref, rag.GetOptions{Content: content})
 				if err != nil {
 					return result{}, err
 				}
 				const stamp = "2006-01-02T15:04:05Z07:00"
-				return line(d, "%s/%s\nstatus: %s\nversion: %d\nsize: %d\nhash: %s\nupdated: %s\n%s%s%s",
+				body := ""
+				if d.Content != "" {
+					body = "\n" + d.Content
+				}
+				return line(d, "%s/%s\nstatus: %s\nversion: %d\nsize: %d\nhash: %s\nupdated: %s\n%s%s%s%s",
 					d.Collection, d.Path, statusOf(d), d.Version, d.SizeBytes, d.ContentHash, d.UpdatedAt.Format(stamp), deletedLine(d, stamp),
-					metaLine("meta", d.Meta), metaLine("internal_meta", d.InternalMeta))
+					metaLine("meta", d.Meta), metaLine("internal_meta", d.InternalMeta), body)
 			})
 		},
 	}
 	cmd.Flags().String("chunk", "", "chunk id to show instead of a document")
+	cmd.Flags().Bool("content", false, "also print the document's markdown after the metadata")
 	return cmd
 }
 

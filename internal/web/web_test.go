@@ -41,7 +41,7 @@ func (f *fakeService) Search(_ context.Context, _ rag.Principal, req rag.SearchR
 	}}, nil
 }
 
-func (f *fakeService) GetDocument(_ context.Context, _ rag.Principal, ref rag.DocRef) (rag.Document, error) {
+func (f *fakeService) GetDocument(_ context.Context, _ rag.Principal, ref rag.DocRef, _ rag.GetOptions) (rag.Document, error) {
 	if ref.Path == "gone.md" {
 		return rag.Document{ID: "d3", Collection: ref.Collection, Path: ref.Path, Status: rag.DocReady, Deleted: true, UpdatedAt: time.Now()}, nil
 	}
@@ -429,11 +429,11 @@ func (a *aclService) Search(ctx context.Context, p rag.Principal, req rag.Search
 	return a.fakeService.Search(ctx, p, req)
 }
 
-func (a *aclService) GetDocument(ctx context.Context, p rag.Principal, ref rag.DocRef) (rag.Document, error) {
+func (a *aclService) GetDocument(ctx context.Context, p rag.Principal, ref rag.DocRef, opt rag.GetOptions) (rag.Document, error) {
 	if !a.canRead(p) {
 		return rag.Document{}, rag.ErrNotFound
 	}
-	return a.fakeService.GetDocument(ctx, p, ref)
+	return a.fakeService.GetDocument(ctx, p, ref, opt)
 }
 
 func TestPrincipalWithoutReadGroupSeesNoContent(t *testing.T) {

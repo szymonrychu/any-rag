@@ -54,13 +54,20 @@ type BackupReport struct {
 	Rows          map[string]int64 `json:"rows"`
 }
 
+// GetOptions tunes GetDocument.
+type GetOptions struct {
+	// Content fills Document.Content with the stored markdown.
+	Content bool
+}
+
 // Service is implemented by engine (local database) and client (remote API).
 type Service interface {
 	ListCollections(ctx context.Context, p Principal) ([]Collection, error)
 	CreateCollection(ctx context.Context, p Principal, c CollectionSpec) (Collection, error)
 	DeleteCollection(ctx context.Context, p Principal, name string) error
 	Ingest(ctx context.Context, p Principal, req IngestRequest) (IngestResult, error)
-	GetDocument(ctx context.Context, p Principal, ref DocRef) (Document, error)
+	// GetDocument returns a readable document; opt.Content adds its markdown.
+	GetDocument(ctx context.Context, p Principal, ref DocRef, opt GetOptions) (Document, error)
 	DeleteDocument(ctx context.Context, p Principal, ref DocRef) error
 	GetChunk(ctx context.Context, p Principal, id ChunkID) (Chunk, error)
 	Search(ctx context.Context, p Principal, req SearchRequest) ([]SearchHit, error)
