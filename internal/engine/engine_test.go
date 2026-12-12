@@ -577,8 +577,8 @@ func TestPermanentBatchFailureStillEmbedsTheOtherBatches(t *testing.T) {
 // document edges and are clamped to 3 on each side.
 func TestSearchContextNeighbours(t *testing.T) {
 	var doc strings.Builder
-	for i := range 9 {
-		fmt.Fprintf(&doc, "para%d filler\n\n", i)
+	for i := range 9 { // each paragraph is over markdown.DefaultMinTokens, so none merge
+		fmt.Fprintf(&doc, "para%d %s\n\n", i, strings.Repeat("filler ", 30))
 	}
 	files := []rag.IngestFile{{Path: "a.md", Content: []byte(doc.String())}}
 	for _, c := range []struct {

@@ -101,3 +101,36 @@ Lexical gains are significant (R@10 +0.569 [+0.440,+0.690]). Vector+lexical chan
 - A per-document cap of 3 hid later sections of the same document (multi R@10 0.6 vs 0.9 at cap 10), so the default is 10.
 - A lexical RRF weight of 0.5 did not help.
 - The optional reranker cross-encoder/ms-marco-MiniLM-L-6-v2 showed no gain (vector+lexical R@5 -0.121 [-0.250,+0.000], about 2.7 s/query on CPU) and was not merged (#53).
+
+## Short chunk merging (Unreleased)
+
+Consecutive chunks of one heading section merge up to 64 estimated tokens (cap 256). Same fixture and embedder; both sides re-run on 2026-12-12 against main at 7c46ade (the docs changed since the a3df1e6 baseline, so absolute numbers are lower than the S-254 tables above). On `docs/` + `examples/` the corpus goes from 549 to 368 chunks; mean span grows from 2.46 to 4.21 lines per chunk.
+
+| methods | R@5 | R@10 | R@20 | MRR@10 |
+|---|---|---|---|---|
+| vector+lexical, before | 0.629 | 0.733 | 0.793 | 0.470 |
+| vector+lexical, after | 0.681 | 0.802 | 0.836 | 0.545 |
+| vector, before | 0.569 | 0.672 | 0.776 | 0.377 |
+| vector, after | 0.603 | 0.672 | 0.767 | 0.422 |
+| lexical, before | 0.534 | 0.603 | 0.707 | 0.424 |
+| lexical, after | 0.586 | 0.690 | 0.759 | 0.473 |
+
+```
+compare vector+lexical (change vs baseline, paired bootstrap 95% CI)
+  R@5     +0.052 [+0.009, +0.112] n=58 gain
+  R@10    +0.069 [+0.000, +0.147] n=58 no significant change
+  R@20    +0.043 [+0.009, +0.095] n=58 gain
+  MRR@10  +0.075 [+0.010, +0.145] n=58 gain
+compare vector (change vs baseline, paired bootstrap 95% CI)
+  R@5     +0.034 [-0.043, +0.112] n=58 no significant change
+  R@10    +0.000 [-0.069, +0.060] n=58 no significant change
+  R@20    -0.009 [-0.069, +0.052] n=58 no significant change
+  MRR@10  +0.045 [-0.010, +0.102] n=58 no significant change
+compare lexical (change vs baseline, paired bootstrap 95% CI)
+  R@5     +0.052 [-0.034, +0.138] n=58 no significant change
+  R@10    +0.086 [+0.017, +0.172] n=58 gain
+  R@20    +0.052 [+0.009, +0.112] n=58 gain
+  MRR@10  +0.049 [-0.004, +0.104] n=58 no significant change
+```
+
+Caveat: a hit counts when its line range overlaps a gold span, and merged chunks cover about 1.7 times as many lines, so part of the gain is easier overlap rather than better ranking. Vector alone shows no significant change; the gains are on the fused and lexical lists, where longer texts give the full-text side more terms to match.
