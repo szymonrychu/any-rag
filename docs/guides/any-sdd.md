@@ -52,7 +52,7 @@ tenancy:
       groups: [sdd-writers, employees]
 ```
 
-With one granted tenant the header is optional; with several it is required, and a name not granted is 403 ([multitenancy](multitenancy.md)). Without `tenancy.tenants` the header is ignored.
+With one granted tenant the header is optional; with several it is required unless `tenancy.default_tenant` is one of them (then that tenant is used), and a name not granted is 403 ([multitenancy](multitenancy.md)). Without `tenancy.tenants` the header is ignored.
 
 ## 4. Check the config
 

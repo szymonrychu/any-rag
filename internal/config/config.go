@@ -134,7 +134,7 @@ type Claims struct {
 
 // Tenancy configures tenant derivation.
 type Tenancy struct {
-	DefaultTenant string         `koanf:"default_tenant" yaml:"default_tenant"` // Tenant used when no tenant claim is mapped.
+	DefaultTenant string         `koanf:"default_tenant" yaml:"default_tenant"` // Tenant used when no tenant claim is mapped; with tenancy.tenants, the tenant picked when several are granted and none is selected, if it is one of them.
 	RequireClaim  bool           `koanf:"require_claim" yaml:"require_claim"`   // Reject tokens that lack the tenant claim.
 	Tenants       []TenantConfig `koanf:"tenants" yaml:"tenants"`               // Tenants declared in config; a caller selects one of those its groups admit. Mutually exclusive with auth.claims.tenant and tenancy.require_claim.
 }

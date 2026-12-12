@@ -48,7 +48,7 @@ Load order: defaults, merged YAML layers (lowest first: the user config dir file
 | `auth.claims.groups_prefix` | `ANY_RAG_AUTH__CLAIMS__GROUPS_PREFIX` | string |  | Prefix stripped from group names that carry it, before groups_map applies. |
 | `auth.claims.groups_map` | `ANY_RAG_AUTH__CLAIMS__GROUPS_MAP` | map |  | Renames token groups to the group names used in access rules; a target may not be empty or "*". |
 | `auth.claims.tenant` | `ANY_RAG_AUTH__CLAIMS__TENANT` | string |  | Token claim that carries the tenant (same path syntax as groups); empty means tenancy.default_tenant. |
-| `tenancy.default_tenant` | `ANY_RAG_TENANCY__DEFAULT_TENANT` | string | `default` | Tenant used when no tenant claim is mapped. |
+| `tenancy.default_tenant` | `ANY_RAG_TENANCY__DEFAULT_TENANT` | string | `default` | Tenant used when no tenant claim is mapped; with tenancy.tenants, the tenant picked when several are granted and none is selected, if it is one of them. |
 | `tenancy.require_claim` | `ANY_RAG_TENANCY__REQUIRE_CLAIM` | bool | `false` | Reject tokens that lack the tenant claim. |
 | `tenancy.tenants[].name` | YAML only | string |  | Tenant id: lowercase letters, digits, - and _, at most 64 characters; unique. |
 | `tenancy.tenants[].groups` | YAML only | list of string |  | Token groups admitted to the tenant; at least one, never *. |

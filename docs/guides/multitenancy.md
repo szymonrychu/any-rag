@@ -23,8 +23,8 @@ tenancy:
 ```
 
 - The caller's groups (after `auth.groups_prefix` and `auth.groups_map`) are matched against each tenant's `groups`. `*` is never allowed there.
-- One granted tenant is used as is. Several granted tenants need the `X-Any-Rag-Tenant: <name>` request header (`/api`, `/mcp`, web UI) naming one of them.
-- No grant, no selection among several, or a header naming a tenant that is not granted is 403. A header naming an ungranted tenant is 403 even when exactly one tenant is granted. Without `tenancy.tenants` the header is ignored.
+- One granted tenant is used as is. Several granted tenants need the `X-Any-Rag-Tenant: <name>` request header (`/api`, `/mcp`, web UI) naming one of them; without it, `tenancy.default_tenant` is used when it is one of the granted tenants (so clients that cannot send the header, such as MCP connectors, still work). The default never grants a tenant the groups do not.
+- No grant, no selection among several whose default is not granted, or a header naming a tenant that is not granted is 403. A header naming an ungranted tenant is 403 even when exactly one tenant is granted. Without `tenancy.tenants` the header is ignored.
 - `tenancy.tenants` is mutually exclusive with `auth.claims.tenant` and `tenancy.require_claim`: there is one tenant source.
 
 ## Per-tenant access

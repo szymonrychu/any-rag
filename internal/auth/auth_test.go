@@ -427,3 +427,38 @@ func TestSelectRefusesAnEmptyTenant(t *testing.T) {
 		t.Fatalf("empty tenant err = %v, want ErrForbidden", err)
 	}
 }
+
+func TestSelectFallsBackToTheDefaultTenantWhenSeveralAreGranted(t *testing.T) {
+	ctx := context.Background()
+	a := config.Auth{OIDC: config.OIDC{Issuer: authtest.New(t).URL, Audience: authtest.Audience}}
+	resolve := func(p rag.Principal) rag.Principal { return p }
+	for _, tc := range []struct {
+		name          string
+		defaultTenant string
+		selected      string
+		tenant        rag.TenantID
+	}{
+		{name: "no selection, default granted", defaultTenant: "beta", tenant: "beta"},
+		{name: "no selection, default not granted", defaultTenant: "gamma"},
+		{name: "explicit selection wins", defaultTenant: "beta", selected: "acme", tenant: "acme"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			v, err := auth.New(ctx, a, config.Tenancy{DefaultTenant: tc.defaultTenant, Tenants: []config.TenantConfig{
+				{Name: "acme", Groups: []string{"acme-users"}},
+				{Name: "beta", Groups: []string{"beta-users"}},
+				{Name: "gamma", Groups: []string{"gamma-users"}},
+			}}, resolve)
+			if err != nil {
+				t.Fatal(err)
+			}
+			p, err := v.Select(rag.Principal{Subject: "alice", Groups: []string{"acme-users", "beta-users"}}, tc.selected)
+			if tc.tenant == "" {
+				if !errors.Is(err, rag.ErrForbidden) {
+					t.Fatalf("err = %v, want ErrForbidden", err)
+				}
+			} else if err != nil || p.TenantID != tc.tenant {
+				t.Fatalf("principal = %+v, %v; want tenant %q", p, err, tc.tenant)
+			}
+		})
+	}
+}

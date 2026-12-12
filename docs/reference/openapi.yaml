@@ -5,7 +5,7 @@ info:
   description: >-
     Hand-maintained; internal/api tests check that it documents exactly the routes
     the server registers and validate real requests and responses against it. Errors are JSON objects with an "error" string.
-    With tenancy.tenants set, a caller whose groups grant several tenants names one in the X-Any-Rag-Tenant request header.
+    With tenancy.tenants set, a caller whose groups grant several tenants names one in the X-Any-Rag-Tenant request header; without it, tenancy.default_tenant is used when granted.
 paths:
   /healthz:
     get:
