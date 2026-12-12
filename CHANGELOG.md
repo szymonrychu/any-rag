@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Changed
+
+- Short chunks merge: consecutive chunks of one heading section are joined until they reach 64 estimated tokens (cap 256), so one-line paragraphs and single list items no longer embed alone. A merged chunk cites the line and byte range from its first to its last part. Applies to documents ingested or changed after upgrading; unchanged documents keep their chunks until their content changes.
+
 ## v0.8.0 - 2026-12-10
 
 Whole documents (S-334): reads can return the full markdown, not only metadata and paragraphs.

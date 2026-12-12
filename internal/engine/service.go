@@ -169,8 +169,9 @@ func (e *Engine) ingestFile(ctx context.Context, p rag.Principal, ref rag.DocRef
 	if err != nil {
 		return false, fmt.Errorf("%s/%s: %w", ref.Collection, ref.Path, err)
 	}
-	chunks := make([]rag.Chunk, len(doc.Chunks))
-	for i, c := range doc.Chunks {
+	merged := markdown.Merge(doc.Chunks, markdown.DefaultMinTokens, markdown.DefaultMaxTokens)
+	chunks := make([]rag.Chunk, len(merged))
+	for i, c := range merged {
 		id, err := uuid.NewV7()
 		if err != nil {
 			return false, err

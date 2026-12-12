@@ -235,3 +235,7 @@ Non-obvious decisions, newest last. Each entry: date, decision, why.
 ## 2026-12-10 whole documents (S-334)
 
 - `GetDocument` takes `rag.GetOptions{Content}`; content comes from `store.DocumentContent` (same read ACL), skipped for tombstones. Search `include_content` fills `document_content` on the first hit of each document only. No extra size cap: stored markdown is already bounded by the ingest limit (`MaxUpload` / MCP `MaxContent`), so the response holds at most `limit` such documents.
+
+## 2026-12-12 short chunk merging
+
+- `markdown.Merge` runs after `Parse` in the engine, not inside the walker or `Stream`, so the paragraph chunker, its goldens and the Stream/Parse parity stay as they were. Section scope is an unexported heading counter on `Chunk`, not the heading path: two sections with the same title must not merge. Greedy rule: join while the gathered text or the next chunk is under 64 estimated tokens and the join stays within 256 (one MiniLM window, since estimated tokens over-count wordpiece tokens). Merged text is the part texts joined by a blank line (not the source slice, so list markers and quote prefixes stay as each part had them); the range runs from the first part's start to the last part's end. Mixed kinds become `paragraph`, lang kept only if all parts agree. Not configurable yet. On docs/ + examples/: 549 chunks to 368, median 42 to 97 estimated tokens.

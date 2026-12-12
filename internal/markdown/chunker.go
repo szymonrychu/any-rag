@@ -46,6 +46,8 @@ type Chunk struct {
 	EndByte     int    `json:"end_byte"`
 	Lang        string `json:"lang,omitempty"`
 	Hash        string `json:"chunk_hash"`
+
+	section int // count of headings before the chunk: Merge never crosses one
 }
 
 // EmbedText is the text that gets embedded and hashed: heading path, then text.
@@ -145,6 +147,7 @@ type walker struct {
 	emit     func(Chunk) error
 	err      error
 	headings []string // index = level-1
+	section  int      // headings seen so far
 
 	lines lineCache // incremental line counter
 }
@@ -214,6 +217,7 @@ func (w *walker) heading(h *ast.Heading) {
 		w.headings = append(w.headings, make([]string, h.Level-1-len(w.headings))...)
 	}
 	w.headings = append(w.headings[:h.Level-1], strings.TrimSpace(sb.String()))
+	w.section++
 }
 
 func (w *walker) path() string {
@@ -312,6 +316,12 @@ func trimTail(b []byte, start, end int) int {
 	return end
 }
 
+// hashOf is the chunk hash: sha256 of the embed text.
+func hashOf(c Chunk) string {
+	sum := sha256.Sum256([]byte(c.EmbedText()))
+	return hex.EncodeToString(sum[:])
+}
+
 func (w *walker) add(kind, lang, txt string, start, end int) {
 	if w.err != nil {
 		return
@@ -330,10 +340,10 @@ func (w *walker) add(kind, lang, txt string, start, end int) {
 		StartByte:   w.absByte + start,
 		EndByte:     w.absByte + end,
 		Lang:        lang,
+		section:     w.section,
 	}
 	c.EndLine = c.StartLine + bytes.Count(w.src[start:end], []byte("\n"))
-	sum := sha256.Sum256([]byte(c.EmbedText()))
-	c.Hash = hex.EncodeToString(sum[:])
+	c.Hash = hashOf(c)
 	w.ordinal++
 	w.err = w.emit(c)
 }
