@@ -96,7 +96,10 @@ func (e badRequest) Error() string { return e.msg }
 // carry a fixed message: store and engine errors wrap ids, paths and SQL text
 // that must not reach clients, so the detail is only logged. A 400 echoes the
 // message of our own input validation (badRequest).
-func (s *Server) fail(w http.ResponseWriter, err error) {
+func (s *Server) fail(w http.ResponseWriter, err error) { s.failFor(w, err, s.o.Resource) }
+
+// failFor is fail with a 401 naming the metadata of res.
+func (s *Server) failFor(w http.ResponseWriter, err error, res *ProtectedResource) {
 	var br badRequest
 	var mf *rag.MetaFieldError
 	var tooBig *http.MaxBytesError
@@ -128,8 +131,8 @@ func (s *Server) fail(w http.ResponseWriter, err error) {
 	}
 	switch code {
 	case http.StatusUnauthorized:
-		if s.o.Resource != nil {
-			w.Header().Set("WWW-Authenticate", `Bearer resource_metadata="`+s.o.Resource.MetadataURL()+`"`)
+		if res != nil {
+			w.Header().Set("WWW-Authenticate", `Bearer resource_metadata="`+res.MetadataURL()+`"`)
 		}
 		// Routine (every expired token) and the error text may carry token
 		// or claim values: Debug, and only the fixed reason category.
