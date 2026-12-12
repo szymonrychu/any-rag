@@ -311,3 +311,27 @@ func TestUnauthenticatedIsLoggedAtDebugWithItsReasonOnly(t *testing.T) {
 		}
 	}
 }
+
+// TestMCPHasItsOwnPathSuffixedResourceMetadata: MCP clients (Claude custom
+// connectors) require the metadata resource to equal the /mcp URL, so /mcp
+// gets RFC 9728 path-suffixed metadata and its 401 names that document.
+func TestMCPHasItsOwnPathSuffixedResourceMetadata(t *testing.T) {
+	deny := func(*http.Request) (rag.Principal, error) { return rag.Principal{}, rag.ErrUnauthenticated }
+	ts := httptest.NewServer(api.New(api.Options{Auth: deny, MCP: http.NotFoundHandler(),
+		Resource: api.NewProtectedResource("https://rag.example.com/", "https://idp.example.com")}).Handler())
+	defer ts.Close()
+	code, body := do(t, "GET", ts.URL+"/.well-known/oauth-protected-resource/mcp", "", nil)
+	wantStatus(t, code, body, http.StatusOK)
+	want := `{"resource":"https://rag.example.com/mcp","authorization_servers":["https://idp.example.com"],"bearer_methods_supported":["header"]}`
+	if strings.TrimSpace(string(body)) != want {
+		t.Errorf("mcp metadata = %s, want %s", body, want)
+	}
+	resp, err := http.Post(ts.URL+"/mcp", "application/json", strings.NewReader("{}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if got := resp.Header.Get("WWW-Authenticate"); resp.StatusCode != http.StatusUnauthorized || got != `Bearer resource_metadata="https://rag.example.com/.well-known/oauth-protected-resource/mcp"` {
+		t.Errorf("/mcp without a token = %d %q, want 401 naming the /mcp metadata", resp.StatusCode, got)
+	}
+}

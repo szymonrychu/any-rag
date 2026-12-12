@@ -65,6 +65,7 @@ type ProtectedResource struct {
 	Resource               string   `json:"resource"`
 	AuthorizationServers   []string `json:"authorization_servers"`
 	BearerMethodsSupported []string `json:"bearer_methods_supported"`
+	path                   string
 }
 
 // MetadataPath is where the protected resource metadata is served.
@@ -78,8 +79,18 @@ func NewProtectedResource(publicURL, issuer string) *ProtectedResource {
 }
 
 // MetadataURL is the absolute URL of the metadata document, as named in the
-// WWW-Authenticate header of a 401.
-func (p *ProtectedResource) MetadataURL() string { return p.Resource + MetadataPath }
+// WWW-Authenticate header of a 401. For a path resource (ForPath) it is the
+// RFC 9728 path-suffixed URL.
+func (p *ProtectedResource) MetadataURL() string {
+	return strings.TrimSuffix(p.Resource, p.path) + MetadataPath + p.path
+}
+
+// ForPath describes the resource at path under p, as MCP clients require the
+// metadata resource to equal the endpoint URL they were given.
+func (p *ProtectedResource) ForPath(path string) *ProtectedResource {
+	return &ProtectedResource{Resource: p.Resource + path, AuthorizationServers: p.AuthorizationServers,
+		BearerMethodsSupported: p.BearerMethodsSupported, path: path}
+}
 
 // Server is the HTTP server of one any-rag instance.
 type Server struct {
@@ -108,7 +119,12 @@ func New(o Options) *Server {
 		s.mux.HandleFunc(rt.pattern, rt.h)
 	}
 	if o.MCP != nil {
-		s.mux.Handle(MCPPath, s.authenticated(o.MCP))
+		var res *ProtectedResource
+		if o.Resource != nil {
+			res = o.Resource.ForPath(MCPPath)
+			s.mux.HandleFunc("GET "+MetadataPath+MCPPath, func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, http.StatusOK, res) })
+		}
+		s.mux.Handle(MCPPath, s.authenticated(o.MCP, res))
 	}
 	if o.Metrics != nil && !o.MetricsSeparate {
 		s.mux.Handle("GET /metrics", o.Metrics.Handler())
@@ -133,12 +149,12 @@ func PrincipalFrom(ctx context.Context) (p rag.Principal, ok bool) {
 }
 
 // authenticated runs h with the request's principal in its context, or fails
-// the request as the API does (401 naming the resource metadata).
-func (s *Server) authenticated(h http.Handler) http.Handler {
+// the request as the API does, a 401 naming the metadata of res.
+func (s *Server) authenticated(h http.Handler, res *ProtectedResource) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p, err := s.o.Auth(r)
 		if err != nil {
-			s.fail(w, err)
+			s.failFor(w, err, res)
 			return
 		}
 		h.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), principalKey{}, p)))

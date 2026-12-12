@@ -2,12 +2,18 @@
 
 ## Unreleased
 
+## v0.9.0 - 2026-12-12
+
+MCP custom connectors, short-chunk merging and chart migrate: /mcp advertises protected resource metadata whose resource is the /mcp URL, as Claude custom connectors require (S-365); short chunks of one heading section merge before embedding; the chart runs `any-rag migrate` in an initContainer on Postgres.
+
 ### Added
 
+- MCP resource metadata (S-365): `GET /.well-known/oauth-protected-resource/mcp` (RFC 9728 path-suffixed) serves the root document with `resource` set to `<server.public_url>/mcp`.
 - Chart: with `database.driver: postgres`, `any-rag migrate` runs in an initContainer before the server (`migrate.enabled`, default true), as in the any-sdd chart. The checkout chart's appVersion moves from 0.2.0 to 0.8.0 (the initContainer needs an image with `migrate`, 0.7.0 or later).
 
 ### Changed
 
+- The `/mcp` 401 `WWW-Authenticate` header names `<server.public_url>/.well-known/oauth-protected-resource/mcp` (S-365). The API and web UI 401s and the root metadata document are unchanged.
 - Short chunks merge: consecutive chunks of one heading section are joined until they reach 64 estimated tokens (cap 256), so one-line paragraphs and single list items no longer embed alone. A merged chunk cites the line and byte range from its first to its last part. Applies to documents ingested or changed after upgrading; unchanged documents keep their chunks until their content changes.
 
 ## v0.8.0 - 2026-12-10

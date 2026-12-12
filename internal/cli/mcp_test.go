@@ -170,8 +170,8 @@ func TestMCPOverHTTPRequiresTokensAndEnforcesTenantAndACL(t *testing.T) {
 					t.Fatal(err)
 				}
 				_ = resp.Body.Close()
-				if resp.StatusCode != http.StatusUnauthorized || resp.Header.Get("WWW-Authenticate") != `Bearer resource_metadata="https://rag.example.com/.well-known/oauth-protected-resource"` {
-					t.Fatalf("%s /mcp without a token = %d %q, want 401 naming the resource metadata", m.method, resp.StatusCode, resp.Header.Get("WWW-Authenticate"))
+				if resp.StatusCode != http.StatusUnauthorized || resp.Header.Get("WWW-Authenticate") != `Bearer resource_metadata="https://rag.example.com/.well-known/oauth-protected-resource/mcp"` {
+					t.Fatalf("%s /mcp without a token = %d %q, want 401 naming the /mcp resource metadata", m.method, resp.StatusCode, resp.Header.Get("WWW-Authenticate"))
 				}
 			}
 			expired := iss.Token(t, map[string]any{"groups": []string{"r"}, "exp": time.Now().Add(-time.Hour).Unix()})
