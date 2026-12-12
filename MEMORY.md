@@ -243,3 +243,7 @@ Non-obvious decisions, newest last. Each entry: date, decision, why.
 ## 2026-12-12 short chunk merging
 
 - `markdown.Merge` runs after `Parse` in the engine, not inside the walker or `Stream`, so the paragraph chunker, its goldens and the Stream/Parse parity stay as they were. Section scope is an unexported heading counter on `Chunk`, not the heading path: two sections with the same title must not merge. Greedy rule: join while the gathered text or the next chunk is under 64 estimated tokens and the join stays within 256 (one MiniLM window, since estimated tokens over-count wordpiece tokens). Merged text is the part texts joined by a blank line (not the source slice, so list markers and quote prefixes stay as each part had them); the range runs from the first part's start to the last part's end. Mixed kinds become `paragraph`, lang kept only if all parts agree. Not configurable yet. On docs/ + examples/: 549 chunks to 368, median 42 to 97 estimated tokens.
+
+## 2026-12-12 default tenant among several
+
+- With `tenancy.tenants`, `Verifier.Select` falls back to `tenancy.default_tenant` when several tenants are granted and none is selected, only if the default is among the granted (Claude Desktop MCP connectors cannot send `X-Any-Rag-Tenant`). An explicit selection is checked first, so it still wins, and the default never widens the grant. Chart appVersion is not bumped with the release, as for v0.9.0.

@@ -198,10 +198,12 @@ func (v *Verifier) Tenants(groups []string) []rag.TenantID {
 }
 
 // Select sets the tenant of a principal from MapClaims for one request: the
-// one tenant its groups grant, else the granted tenant selected names (the
-// rag.TenantHeader value). No grant, several without a selection, or a
-// selection that is not granted is rag.ErrForbidden. Without tenancy.tenants
-// p is returned as is and selected ignored.
+// granted tenant selected names (the rag.TenantHeader value), else the one
+// tenant its groups grant, else, among several granted, tenancy.default_tenant
+// when it is one of them. No grant, several granted with no selection and the
+// default not among them, or a selection that is not granted is
+// rag.ErrForbidden.
+// Without tenancy.tenants p is returned as is and selected ignored.
 func (v *Verifier) Select(p rag.Principal, selected string) (rag.Principal, error) {
 	if len(v.tenancy.Tenants) == 0 {
 		if p.TenantID == "" {
@@ -219,6 +221,8 @@ func (v *Verifier) Select(p rag.Principal, selected string) (rag.Principal, erro
 		p.TenantID = granted[0]
 	case len(granted) == 0:
 		return rag.Principal{}, fmt.Errorf("%w: no tenant granted", rag.ErrForbidden)
+	case slices.Contains(granted, rag.TenantID(v.tenancy.DefaultTenant)):
+		p.TenantID = rag.TenantID(v.tenancy.DefaultTenant)
 	default:
 		return rag.Principal{}, fmt.Errorf("%w: several tenants granted, select one with %s", rag.ErrForbidden, rag.TenantHeader)
 	}

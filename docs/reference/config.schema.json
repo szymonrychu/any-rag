@@ -586,7 +586,7 @@
       "properties": {
         "default_tenant": {
           "type": "string",
-          "description": "Tenant used when no tenant claim is mapped.",
+          "description": "Tenant used when no tenant claim is mapped; with tenancy.tenants, the tenant picked when several are granted and none is selected, if it is one of them.",
           "default": "default"
         },
         "require_claim": {
