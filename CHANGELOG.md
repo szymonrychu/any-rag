@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- Chart: with `database.driver: postgres`, `any-rag migrate` runs in an initContainer before the server (`migrate.enabled`, default true), as in the any-sdd chart. The checkout chart's appVersion moves from 0.2.0 to 0.8.0 (the initContainer needs an image with `migrate`, 0.7.0 or later).
+
 ## v0.8.0 - 2026-12-10
 
 Whole documents (S-334): reads can return the full markdown, not only metadata and paragraphs.

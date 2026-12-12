@@ -31,6 +31,11 @@
       }
     },
     "extraEnv": {"type": "array", "items": {"type": "object", "required": ["name"]}},
+    "migrate": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"enabled": {"type": "boolean"}}
+    },
     "persistence": {
       "type": "object",
       "properties": {
