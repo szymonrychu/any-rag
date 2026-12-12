@@ -435,12 +435,15 @@ func TestSelectFallsBackToTheDefaultTenantWhenSeveralAreGranted(t *testing.T) {
 	for _, tc := range []struct {
 		name          string
 		defaultTenant string
+		groups        []string
 		selected      string
 		tenant        rag.TenantID
 	}{
 		{name: "no selection, default granted", defaultTenant: "beta", tenant: "beta"},
 		{name: "no selection, default not granted", defaultTenant: "gamma"},
 		{name: "explicit selection wins", defaultTenant: "beta", selected: "acme", tenant: "acme"},
+		{name: "selection not granted, default granted", defaultTenant: "beta", selected: "gamma"},
+		{name: "no grant, default declared", defaultTenant: "beta", groups: []string{"others"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			v, err := auth.New(ctx, a, config.Tenancy{DefaultTenant: tc.defaultTenant, Tenants: []config.TenantConfig{
@@ -451,7 +454,11 @@ func TestSelectFallsBackToTheDefaultTenantWhenSeveralAreGranted(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			p, err := v.Select(rag.Principal{Subject: "alice", Groups: []string{"acme-users", "beta-users"}}, tc.selected)
+			groups := tc.groups
+			if groups == nil {
+				groups = []string{"acme-users", "beta-users"}
+			}
+			p, err := v.Select(rag.Principal{Subject: "alice", Groups: groups}, tc.selected)
 			if tc.tenant == "" {
 				if !errors.Is(err, rag.ErrForbidden) {
 					t.Fatalf("err = %v, want ErrForbidden", err)

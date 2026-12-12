@@ -200,8 +200,9 @@ func (v *Verifier) Tenants(groups []string) []rag.TenantID {
 // Select sets the tenant of a principal from MapClaims for one request: the
 // granted tenant selected names (the rag.TenantHeader value), else the one
 // tenant its groups grant, else, among several granted, tenancy.default_tenant
-// when it is one of them. No grant, several without a selection whose default
-// is not granted, or a selection that is not granted is rag.ErrForbidden.
+// when it is one of them. No grant, several granted with no selection and the
+// default not among them, or a selection that is not granted is
+// rag.ErrForbidden.
 // Without tenancy.tenants p is returned as is and selected ignored.
 func (v *Verifier) Select(p rag.Principal, selected string) (rag.Principal, error) {
 	if len(v.tenancy.Tenants) == 0 {

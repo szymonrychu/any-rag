@@ -10,6 +10,10 @@ Default tenant among several: clients that cannot send `X-Any-Rag-Tenant`, such 
 
 - With `tenancy.tenants`, `tenancy.default_tenant` picks the tenant when the caller's groups grant several and none is selected (no `X-Any-Rag-Tenant` header or web UI choice), if it is one of the granted tenants; otherwise the request is still 403. An explicit selection still wins, and the default never grants a tenant the groups do not.
 
+### Changed
+
+- A deployment that declares a tenant named like `tenancy.default_tenant` (default `default`) alongside others now selects it, instead of answering 403, when a caller is granted several and sends no `X-Any-Rag-Tenant`.
+
 ## v0.9.0 - 2026-12-12
 
 MCP custom connectors, short-chunk merging and chart migrate: /mcp advertises protected resource metadata whose resource is the /mcp URL, as Claude custom connectors require (S-365); short chunks of one heading section merge before embedding; the chart runs `any-rag migrate` in an initContainer on Postgres.
