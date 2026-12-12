@@ -34,3 +34,29 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- fail "database.driver sqlite supports one replica; use postgres for replicaCount > 1" -}}
 {{- end -}}
 {{- end -}}
+
+{{- /* Container env shared by the server and the migrate initContainer. */ -}}
+{{- define "any-rag.env" -}}
+- name: ANY_RAG_DATABASE__DRIVER
+  value: {{ .Values.database.driver | quote }}
+{{- if eq .Values.database.driver "sqlite" }}
+- name: ANY_RAG_DATABASE__URL
+  value: {{ .Values.database.sqliteUrl | quote }}
+{{- else }}
+- name: ANY_RAG_DATABASE__URL
+  valueFrom:
+    secretKeyRef:
+      name: {{ .Values.secretEnv.databaseUrl.secretName }}
+      key: {{ .Values.secretEnv.databaseUrl.key }}
+{{- end }}
+{{- with .Values.secretEnv.uiSessionKey.secretName }}
+- name: ANY_RAG_UI_SESSION_KEY
+  valueFrom:
+    secretKeyRef:
+      name: {{ . }}
+      key: {{ $.Values.secretEnv.uiSessionKey.key }}
+{{- end }}
+{{- with .Values.extraEnv }}
+{{ toYaml . }}
+{{- end }}
+{{- end -}}

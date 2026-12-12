@@ -27,6 +27,11 @@ out=$(helm template rel $chart -f $pg)
 grep -q '^kind: Ingress$' <<<"$out" || { echo "ingress values rendered no Ingress" >&2; exit 1; }
 grep -q 'secretKeyRef' <<<"$out" || { echo "postgres values reference no Secret" >&2; exit 1; }
 grep -q 'path: /readyz' <<<"$out" || { echo "readiness probe missing" >&2; exit 1; }
+grep -q 'args: \[migrate,' <<<"$out" || { echo "postgres values rendered no migrate initContainer" >&2; exit 1; }
+out=$(helm template rel $chart -f $pg --set migrate.enabled=false)
+! grep -q 'initContainers:' <<<"$out" || { echo "migrate.enabled=false still renders the initContainer" >&2; exit 1; }
+out=$(helm template rel $chart)
+! grep -q 'initContainers:' <<<"$out" || { echo "sqlite renders a migrate initContainer" >&2; exit 1; }
 
 out=$(helm template rel $chart --set metrics.scrapeAnnotations=true --set metrics.serviceMonitor.enabled=true)
 grep -q 'prometheus.io/path: /metrics' <<<"$out" || { echo "scrape annotations missing" >&2; exit 1; }

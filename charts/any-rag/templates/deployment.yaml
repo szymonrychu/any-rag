@@ -1,4 +1,5 @@
 {{- include "any-rag.validate" . -}}
+{{- $image := printf "%s:%s" .Values.image.repository (.Values.image.tag | default .Chart.AppVersion) -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -28,9 +29,24 @@ spec:
     spec:
       securityContext:
         {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      {{- if and (eq .Values.database.driver "postgres") .Values.migrate.enabled }}
+      initContainers:
+        - name: migrate
+          image: {{ $image | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: [migrate, --config, /etc/any-rag/any-rag.yaml]
+          env:
+            {{- include "any-rag.env" . | nindent 12 }}
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          volumeMounts:
+            - name: config
+              mountPath: /etc/any-rag
+              readOnly: true
+      {{- end }}
       containers:
         - name: any-rag
-          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          image: {{ $image | quote }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           args:
             - serve
@@ -42,28 +58,7 @@ spec:
             - --insecure
             {{- end }}
           env:
-            - name: ANY_RAG_DATABASE__DRIVER
-              value: {{ .Values.database.driver | quote }}
-            {{- if eq .Values.database.driver "sqlite" }}
-            - name: ANY_RAG_DATABASE__URL
-              value: {{ .Values.database.sqliteUrl | quote }}
-            {{- else }}
-            - name: ANY_RAG_DATABASE__URL
-              valueFrom:
-                secretKeyRef:
-                  name: {{ .Values.secretEnv.databaseUrl.secretName }}
-                  key: {{ .Values.secretEnv.databaseUrl.key }}
-            {{- end }}
-            {{- with .Values.secretEnv.uiSessionKey.secretName }}
-            - name: ANY_RAG_UI_SESSION_KEY
-              valueFrom:
-                secretKeyRef:
-                  name: {{ . }}
-                  key: {{ $.Values.secretEnv.uiSessionKey.key }}
-            {{- end }}
-            {{- with .Values.extraEnv }}
-            {{- toYaml . | nindent 12 }}
-            {{- end }}
+            {{- include "any-rag.env" . | nindent 12 }}
           ports:
             - name: http
               containerPort: {{ .Values.containerPort }}

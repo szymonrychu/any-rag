@@ -14,7 +14,7 @@ Keep the password out of the file: set `ANY_RAG_DATABASE__URL` to the full URL f
 
 ### Migrating ahead of startup
 
-`any-rag migrate` applies every pending migration to the configured local database (the SQLite file of the local tenant, or Postgres), prints `migrated <driver> to version N` (`-o json` gives `{driver, version}`) and exits 0. Run it as an init container or a CI step; it needs no embedder and is refused (exit 78) when `remote.url` is set. Startup migration is unchanged, so running it is optional, and running it twice is a no-op.
+`any-rag migrate` applies every pending migration to the configured local database (the SQLite file of the local tenant, or Postgres), prints `migrated <driver> to version N` (`-o json` gives `{driver, version}`) and exits 0. Run it as an init container or a CI step; it needs no embedder and is refused (exit 78) when `remote.url` is set. Startup migration is unchanged, so running it is optional, and running it twice is a no-op. The Helm chart runs it as an initContainer when `database.driver` is postgres (turn it off with `migrate.enabled: false`).
 
 ## Roles and workers
 
