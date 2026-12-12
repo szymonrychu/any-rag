@@ -4,7 +4,7 @@
 image:
   repository: ghcr.io/szymonrychu/any-rag
   # Empty means the chart appVersion, which the OCI-published chart sets to the
-  # release version. A checkout install defaults to the current release (0.2.0);
+  # release version. A checkout install defaults to the current release (0.8.0);
   # pin image.tag to the X.Y.Z you want.
   tag: ""
   pullPolicy: IfNotPresent
@@ -56,6 +56,12 @@ secretEnv:
 
 # Extra container env entries (name plus value or valueFrom.secretKeyRef).
 extraEnv: []
+
+# With Postgres, run `any-rag migrate` in an initContainer before the server
+# starts, so a failed migration shows as Init:Error instead of a crash loop.
+# SQLite has one replica and migrates on open. Needs an image of 0.7.0 or later.
+migrate:
+  enabled: true
 
 persistence:
   # SQLite data volume; ignored when database.driver is postgres.

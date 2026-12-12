@@ -230,11 +230,15 @@ Non-obvious decisions, newest last. Each entry: date, decision, why.
 ## 2026-12-08 migrate command (S-296 step 29)
 
 - `any-rag migrate` exists so an init container or CI job can migrate explicitly (S-296 Q5); startup migration is unchanged. It goes through `engine.Migrate`, which calls the same `openStore` the engine uses (store Open runs `migrations.Run`) and builds no engine, so no embedder or model is needed; the printed version is `migrations.Latest` of the driver, which is what Open leaves applied. Refused with exit 78 when `remote.url` is set.
-- No Helm initContainer: it would need the full env, secret and volume block duplicated and the chart appVersion image only has `migrate` from the release that ships it, so it is not a few lines. Skipped on purpose.
+- No Helm initContainer: it would need the full env, secret and volume block duplicated and the chart appVersion image only has `migrate` from the release that ships it, so it is not a few lines. Skipped on purpose. Superseded 2026-12-12, see the chart migrate initContainer entry.
 
 ## 2026-12-10 whole documents (S-334)
 
 - `GetDocument` takes `rag.GetOptions{Content}`; content comes from `store.DocumentContent` (same read ACL), skipped for tombstones. Search `include_content` fills `document_content` on the first hit of each document only. No extra size cap: stored markdown is already bounded by the ingest limit (`MaxUpload` / MCP `MaxContent`), so the response holds at most `limit` such documents.
+
+## 2026-12-12 chart migrate initContainer
+
+- The chart runs `any-rag migrate` in an initContainer for Postgres only (`migrate.enabled`, default true), aligned with the any-sdd chart. Why now: both 2026-12-08 objections are gone. The env block lives once in the `any-rag.env` helper shared by the server and the initContainer (the initContainer needs only the config volume, no data or tmp volume), and `migrate` ships since v0.7.0, so the checkout appVersion moved from 0.2.0 to 0.8.0. Startup migration stays (goose advisory lock), so the initContainer is about failing visibly (Init:Error, not a crash loop) and keeping replicas from racing on start, not correctness. SQLite has one replica and migrates on open, so it renders none.
 
 ## 2026-12-12 short chunk merging
 

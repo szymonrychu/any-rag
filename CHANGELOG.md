@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- Chart: with `database.driver: postgres`, `any-rag migrate` runs in an initContainer before the server (`migrate.enabled`, default true), as in the any-sdd chart. The checkout chart's appVersion moves from 0.2.0 to 0.8.0 (the initContainer needs an image with `migrate`, 0.7.0 or later).
+
 ### Changed
 
 - Short chunks merge: consecutive chunks of one heading section are joined until they reach 64 estimated tokens (cap 256), so one-line paragraphs and single list items no longer embed alone. A merged chunk cites the line and byte range from its first to its last part. Applies to documents ingested or changed after upgrading; unchanged documents keep their chunks until their content changes.
