@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## v0.11.0 - 2026-12-13
+
+Web UI redesign: sidebar layout, search result cards and a document source view.
+
 ### Changed
 
 - Web UI redesign: sidebar shell (Search, Collections, Graph, Jobs), compact layout that fills the window, light and dark themes, bundled Inter and JetBrains Mono fonts (SIL OFL, served from `/static/fonts`, CSP `font-src 'self'`). Search shows method pills and result cards with collection, heading path, score and via line; status badges on documents and jobs.
