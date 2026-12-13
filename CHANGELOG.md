@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## v0.10.1 - 2026-12-13
+
+Embed finalizer plan fix: documents of a new tenant become ready in seconds instead of hours on Postgres.
+
 ### Fixed
 
 - Postgres embed finalizer (S-369, T-1553): the UPDATE that marks documents ready no longer filters chunks by tenant, so a tenant missing from the planner statistics (new or under-represented) no longer makes it probe every tenant chunk and embedding per candidate document (a 256-hash batch took 20-35 minutes). Migration 00011 sets `autovacuum_analyze_scale_factor = 0.01` on chunks, embeddings and documents so statistics follow large ingests. SQLite is unchanged.
