@@ -65,17 +65,28 @@ type ProtectedResource struct {
 	Resource               string   `json:"resource"`
 	AuthorizationServers   []string `json:"authorization_servers"`
 	BearerMethodsSupported []string `json:"bearer_methods_supported"`
+	ScopesSupported        []string `json:"scopes_supported"`
 	path                   string
 }
 
 // MetadataPath is where the protected resource metadata is served.
 const MetadataPath = "/.well-known/oauth-protected-resource"
 
+// Scopes is the space-separated scope set clients are told to request: the
+// scopes of the OIDC client the UI and MCP connectors log in with.
+const Scopes = "openid profile email offline_access"
+
 // NewProtectedResource describes the resource at publicURL (a trailing slash
 // is dropped) whose tokens issuer signs, presented in the Authorization header.
 func NewProtectedResource(publicURL, issuer string) *ProtectedResource {
 	return &ProtectedResource{Resource: strings.TrimSuffix(publicURL, "/"),
-		AuthorizationServers: []string{issuer}, BearerMethodsSupported: []string{"header"}}
+		AuthorizationServers: []string{issuer}, BearerMethodsSupported: []string{"header"}, ScopesSupported: strings.Fields(Scopes)}
+}
+
+// Challenge is the WWW-Authenticate value of a 401: the metadata document and
+// the scopes to request.
+func (p *ProtectedResource) Challenge() string {
+	return `Bearer resource_metadata="` + p.MetadataURL() + `", scope="` + Scopes + `"`
 }
 
 // MetadataURL is the absolute URL of the metadata document, as named in the
@@ -89,7 +100,7 @@ func (p *ProtectedResource) MetadataURL() string {
 // metadata resource to equal the endpoint URL they were given.
 func (p *ProtectedResource) ForPath(path string) *ProtectedResource {
 	return &ProtectedResource{Resource: p.Resource + path, AuthorizationServers: p.AuthorizationServers,
-		BearerMethodsSupported: p.BearerMethodsSupported, path: path}
+		BearerMethodsSupported: p.BearerMethodsSupported, ScopesSupported: p.ScopesSupported, path: path}
 }
 
 // Server is the HTTP server of one any-rag instance.

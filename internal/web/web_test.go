@@ -489,3 +489,16 @@ func TestViaHasNoGraphLabelWhenGraphWasNotRequested(t *testing.T) {
 		t.Errorf("linked vector hits labelled graph: %s", body)
 	}
 }
+
+func TestUIUnauthenticatedChallengeNamesMetadataAndScope(t *testing.T) {
+	deny := func(*http.Request) (rag.Principal, error) { return rag.Principal{}, rag.ErrUnauthenticated }
+	res := api.NewProtectedResource("https://rag.example.com", "https://idp.example.com")
+	ui := web.New(web.Options{Service: &fakeService{}, Auth: deny, Resource: res})
+	ts := httptest.NewServer(api.New(api.Options{Service: &fakeService{}, Auth: deny, UI: ui}).Handler())
+	defer ts.Close()
+	resp, _ := get(t, http.DefaultClient, ts.URL+"/collections")
+	want := `Bearer resource_metadata="https://rag.example.com/.well-known/oauth-protected-resource", scope="openid profile email offline_access"`
+	if got := resp.Header.Get("WWW-Authenticate"); resp.StatusCode != http.StatusUnauthorized || got != want {
+		t.Errorf("UI 401 = %d %q, want %q", resp.StatusCode, got, want)
+	}
+}

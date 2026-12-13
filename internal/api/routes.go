@@ -132,7 +132,7 @@ func (s *Server) failFor(w http.ResponseWriter, err error, res *ProtectedResourc
 	switch code {
 	case http.StatusUnauthorized:
 		if res != nil {
-			w.Header().Set("WWW-Authenticate", `Bearer resource_metadata="`+res.MetadataURL()+`"`)
+			w.Header().Set("WWW-Authenticate", res.Challenge())
 		}
 		// Routine (every expired token) and the error text may carry token
 		// or claim values: Debug, and only the fixed reason category.

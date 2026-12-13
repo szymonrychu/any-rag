@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## v0.10.2 - 2026-12-13
+
+Scope advertisement: Claude Desktop and claude.ai request only scopes the OIDC client has.
+
+### Fixed
+
+- Protected resource metadata (root and `/mcp`) lists `scopes_supported` (`openid profile email offline_access`), and a 401 `WWW-Authenticate` carries `scope="openid profile email offline_access"` (API, MCP and UI), so MCP connectors no longer request realm scopes the client lacks and fail with `invalid_scope`.
+
 ## v0.10.1 - 2026-12-13
 
 Embed finalizer plan fix: documents of a new tenant become ready in seconds instead of hours on Postgres.

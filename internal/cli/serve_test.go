@@ -188,7 +188,7 @@ func TestServeWithIssuerRequiresTokens(t *testing.T) {
 		"wrong audience": iss.Token(t, map[string]any{"org": "acme", "groups": []string{"r"}, "aud": "other"}),
 	} {
 		code, h, _ := call("GET", "/api/v1/whoami", bad, "")
-		if code != http.StatusUnauthorized || h.Get("WWW-Authenticate") != `Bearer resource_metadata="https://rag.example.com/.well-known/oauth-protected-resource"` {
+		if code != http.StatusUnauthorized || h.Get("WWW-Authenticate") != `Bearer resource_metadata="https://rag.example.com/.well-known/oauth-protected-resource", scope="openid profile email offline_access"` {
 			t.Errorf("%s: whoami = %d %q, want 401 naming the resource metadata", name, code, h.Get("WWW-Authenticate"))
 		}
 	}
