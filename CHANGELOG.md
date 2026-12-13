@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fixed
+
+- Postgres embed finalizer (S-369, T-1553): the UPDATE that marks documents ready no longer filters chunks by tenant, so a tenant missing from the planner statistics (new or under-represented) no longer makes it probe every tenant chunk and embedding per candidate document (a 256-hash batch took 20-35 minutes). Migration 00011 sets `autovacuum_analyze_scale_factor = 0.01` on chunks, embeddings and documents so statistics follow large ingests. SQLite is unchanged.
+
 ## v0.10.0 - 2026-12-12
 
 Default tenant among several: clients that cannot send `X-Any-Rag-Tenant`, such as Claude Desktop MCP connectors, work for users granted several tenants.

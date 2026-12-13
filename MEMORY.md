@@ -247,3 +247,7 @@ Non-obvious decisions, newest last. Each entry: date, decision, why.
 ## 2026-12-12 default tenant among several
 
 - With `tenancy.tenants`, `Verifier.Select` falls back to `tenancy.default_tenant` when several tenants are granted and none is selected, only if the default is among the granted (Claude Desktop MCP connectors cannot send `X-Any-Rag-Tenant`). An explicit selection is checked first, so it still wins, and the default never widens the grant. Chart appVersion is not bumped with the release, as for v0.9.0.
+
+## 2026-12-13 embed finalizer plan (S-369)
+
+- The finalizer UPDATE in `PutEmbeddings` probes chunks by `document_id` only (documents.id is the global primary key), not by tenant: with a tenant absent from the statistics the planner estimated one row for `tenant_id = X` and drove the anti join through `chunks_hash`, walking every tenant chunk and embedding per candidate document. The embeddings probe keeps the full key (tenant_id, space_id, chunk_hash). Migration 00011 (Postgres only; SQLite has no autovacuum and its migration set is numbered separately) lowers the analyze scale factor to 1 percent on chunks, embeddings and documents. A plan test seeds a tenant after ANALYZE and asserts the `chunks_document_id_ordinal_key` lookup; a conformance case covers readiness across two tenants sharing hashes.

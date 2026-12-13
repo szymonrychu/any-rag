@@ -200,6 +200,82 @@ func assertRecall(ctx context.Context, t *testing.T, s store.Store, db *sql.DB, 
 	}
 }
 
+// The embed finalizer must find a document's chunks by document id, whatever
+// the planner believes about the tenant: a tenant added after the last ANALYZE
+// is absent from the statistics, and a plan driven by the tenant filter walked
+// every tenant chunk (and every tenant embedding) per candidate document.
+func TestFinalizerPlansADocumentIDLookupForAnUnanalyzedTenant(t *testing.T) {
+	ctx := context.Background()
+	s, dbURL := openURL(t)
+	space, err := s.RegisterSpace(ctx, embed.Space{Provider: "stub", Model: "final", Dims: 4}, 256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("pgx", dbURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	for _, tenant := range []string{"big", "new"} {
+		if err := s.EnsureTenant(ctx, rag.TenantID(tenant)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.CreateCollection(ctx, rag.Principal{TenantID: rag.TenantID(tenant), Admin: true}, rag.CollectionSpec{Name: "docs"}, space); err != nil {
+			t.Fatal(err)
+		}
+	}
+	seed := func(tenant string, docs, perDoc int) {
+		t.Helper()
+		for _, q := range []string{
+			`INSERT INTO documents (id, tenant_id, collection_id, path, content_hash, origin_instance_id, status)
+				SELECT $1 || i, $1, (SELECT id FROM collections WHERE tenant_id = $1), i || '.md', 'x', 'o', 'pending' FROM generate_series(1, $2) i`,
+			`INSERT INTO chunks (id, tenant_id, document_id, ordinal, kind, chunk_hash, text, start_line, end_line, start_byte, end_byte)
+				SELECT $1 || i || '#' || j, $1, $1 || i, j, 'paragraph', $1 || i || '#' || j, 't', 0, 0, 0, 0
+				FROM generate_series(1, $2) i, generate_series(0, $3 - 1) j`,
+		} {
+			args := []any{tenant, docs}
+			if strings.Contains(q, "$3") {
+				args = append(args, perDoc)
+			}
+			if _, err := db.ExecContext(ctx, q, args...); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	seed("big", 2000, 5)
+	if _, err := db.ExecContext(ctx, "ANALYZE"); err != nil {
+		t.Fatal(err)
+	}
+	seed("new", 200, 5) // after the ANALYZE: absent from the statistics
+	hashes := []string{"new1#0", "new2#0"}
+	for _, scoped := range []bool{true, false} {
+		q := "EXPLAIN " + postgres.FinalizeQuery(scoped)
+		args := []any{"new", space}
+		if scoped {
+			args = append(args, hashes)
+		}
+		rows, err := db.QueryContext(ctx, q, args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var plan strings.Builder
+		for rows.Next() {
+			var line string
+			if err := rows.Scan(&line); err != nil {
+				t.Fatal(err)
+			}
+			plan.WriteString(line + "\n")
+		}
+		if err := rows.Err(); err != nil {
+			t.Fatal(err)
+		}
+		_ = rows.Close()
+		if !strings.Contains(plan.String(), "chunks_document_id_ordinal_key") || strings.Contains(plan.String(), "chunks_hash") {
+			t.Errorf("finalizer (scoped=%v) must look chunks up by document id, not by tenant:\n%s", scoped, plan.String())
+		}
+	}
+}
+
 // An english collection stems words at query time (run finds running) where a
 // simple one matches exact words only, and an unknown language is rejected.
 func TestLexicalHonoursTheCollectionLanguage(t *testing.T) {
