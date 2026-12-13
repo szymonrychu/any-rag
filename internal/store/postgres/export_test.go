@@ -7,3 +7,6 @@ func KNNQuery(space rag.SpaceID, dims int) string { return knnIndexQuery(space, 
 
 // LexicalQuery exposes the lexical query text for the plan test.
 func LexicalQuery() string { return lexicalQuery(andTsquery) }
+
+// FinalizeQuery exposes the embed finalizer UPDATE text for the plan test.
+func FinalizeQuery(scoped bool) string { return finalizeQuery(scoped) }

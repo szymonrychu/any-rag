@@ -79,6 +79,34 @@ func RunEmbedding(t *testing.T, open Opener) {
 		}
 	})
 
+	t.Run("PutEmbeddingsReadiesOnlyDocumentsWithEveryChunkEmbeddedPerTenant", func(t *testing.T) {
+		f := vecSetup(t, open)
+		f.put(t, f.a, "docs", "full.md", "r1", "h1", "h2")
+		f.put(t, f.a, "docs", "partial.md", "r1", "h1", "h3")
+		f.put(t, f.b, "docs", "other.md", "r1", "h1", "h2")
+		f.embed(t, f.a, store.Embedding{ChunkHash: "h1", Vector: vec(1)}, store.Embedding{ChunkHash: "h2", Vector: vec(2)})
+		if s := f.status(t, "full.md"); s != rag.DocReady {
+			t.Fatalf("every chunk embedded: status %s, want ready", s)
+		}
+		if s := f.status(t, "partial.md"); s != rag.DocPending {
+			t.Fatalf("h3 missing: status %s, want pending", s)
+		}
+		// The same hashes embedded for tenant a say nothing about tenant b.
+		d, err := f.s.GetDocument(ctx, f.b, rag.DocRef{Collection: "docs", Path: "other.md"})
+		if err != nil || d.Status != rag.DocPending {
+			t.Fatalf("other tenant: %+v, %v; want pending", d, err)
+		}
+		f.embed(t, f.a, store.Embedding{ChunkHash: "h3", Vector: vec(3)})
+		if s := f.status(t, "partial.md"); s != rag.DocReady {
+			t.Fatalf("after h3: status %s, want ready", s)
+		}
+		f.embed(t, f.b, store.Embedding{ChunkHash: "h1", Vector: vec(1)}, store.Embedding{ChunkHash: "h2", Vector: vec(2)})
+		d, err = f.s.GetDocument(ctx, f.b, rag.DocRef{Collection: "docs", Path: "other.md"})
+		if err != nil || d.Status != rag.DocReady {
+			t.Fatalf("other tenant embedded: %+v, %v; want ready", d, err)
+		}
+	})
+
 	t.Run("SetCollectionSpaceRebindsAndMarksDocumentsPending", func(t *testing.T) {
 		f := vecSetup(t, open)
 		f.put(t, f.a, "docs", "a.md", "r1", "h1")

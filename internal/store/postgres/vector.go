@@ -46,6 +46,26 @@ func spaceDims(ctx context.Context, q queryer, space rag.SpaceID) (int, error) {
 	return dims, err
 }
 
+// finalizeQuery marks ready the pending documents of tenant $1 in the
+// collections of space $2 whose chunks are all embedded; scoped adds the
+// batch filter on the hashes $3. Document ids are globally unique (the primary
+// key of documents), so the chunks probe filters by document id alone and the
+// planner walks chunks (document_id, ordinal) even when the tenant is absent
+// from the statistics (a tenant filter there made it scan every tenant chunk
+// per candidate document). The embeddings probe carries the full primary key
+// (tenant_id, space_id, chunk_hash).
+func finalizeQuery(scoped bool) string {
+	scope := ""
+	if scoped {
+		scope = " AND EXISTS (SELECT 1 FROM chunks h WHERE h.tenant_id = $1 AND h.document_id = documents.id AND h.chunk_hash = ANY($3))"
+	}
+	return `UPDATE documents SET status = 'ready'
+		WHERE tenant_id = $1 AND status = 'pending' AND deleted_at IS NULL` + scope + `
+		AND collection_id IN (SELECT id FROM collections WHERE tenant_id = $1 AND space_id = $2)
+		AND NOT EXISTS (SELECT 1 FROM chunks c WHERE c.document_id = documents.id
+			AND NOT EXISTS (SELECT 1 FROM embeddings e WHERE e.tenant_id = $1 AND e.space_id = $2 AND e.chunk_hash = c.chunk_hash))`
+}
+
 // PutEmbeddings stores new vectors as halfvec and marks ready the documents
 // whose chunk hashes are all embedded.
 func (s *Store) PutEmbeddings(ctx context.Context, p rag.Principal, space rag.SpaceID, es []store.Embedding) error {
@@ -65,20 +85,15 @@ func (s *Store) PutEmbeddings(ctx context.Context, p rag.Principal, space rag.Sp
 		}
 		// A batch only completes documents owning one of its hashes; an empty
 		// batch sweeps every pending document of the space.
-		scope, args := "", []any{p.TenantID, space}
+		args := []any{p.TenantID, space}
 		if len(es) > 0 {
 			hashes := make([]string, len(es))
 			for i, e := range es {
 				hashes[i] = e.ChunkHash
 			}
-			scope = " AND EXISTS (SELECT 1 FROM chunks h WHERE h.tenant_id = $1 AND h.document_id = documents.id AND h.chunk_hash = ANY($3))"
 			args = append(args, hashes)
 		}
-		_, err = tx.ExecContext(ctx, `UPDATE documents SET status = 'ready'
-			WHERE tenant_id = $1 AND status = 'pending' AND deleted_at IS NULL`+scope+`
-			AND collection_id IN (SELECT id FROM collections WHERE tenant_id = $1 AND space_id = $2)
-			AND NOT EXISTS (SELECT 1 FROM chunks c WHERE c.tenant_id = $1 AND c.document_id = documents.id
-				AND NOT EXISTS (SELECT 1 FROM embeddings e WHERE e.tenant_id = $1 AND e.space_id = $2 AND e.chunk_hash = c.chunk_hash))`, args...)
+		_, err = tx.ExecContext(ctx, finalizeQuery(len(es) > 0), args...)
 		return err
 	})
 }
