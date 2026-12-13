@@ -1,0 +1,8 @@
+{{template "head" .}}
+<div class="crumbs"><a href="/collections">Collections</a> / meta</div>
+<div class="head"><h1>{{.Key}}{{with .Value}} = {{.}}{{end}}</h1><span class="muted">documents sharing this meta</span></div>
+{{if .Docs}}<table>
+<tr><th>Collection</th><th>Path</th></tr>
+{{range .Docs}}<tr><td><a href="{{collectionURL .Collection}}">{{.Collection}}</a></td><td><a href="{{.URL}}">{{.Path}}</a></td></tr>
+{{end}}</table>{{with .Next}}<p><a class="btn" href="{{.}}">next page</a></p>{{end}}{{else}}<p class="muted">No documents.</p>{{end}}
+{{template "foot" .}}

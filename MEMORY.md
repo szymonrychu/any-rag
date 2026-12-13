@@ -259,3 +259,8 @@ Non-obvious decisions, newest last. Each entry: date, decision, why.
 ## 2026-12-13 web UI design system
 
 - The UI keeps Go templates and htmx (no SPA, no Node build) and owns its CSS copy in `internal/web/static/app.css`; any-sdd has its own copy and the two UIs never link to each other. Fonts are vendored woff2 Latin subsets with license and sha256 in `*.VERSION`. The document page renders the stored Markdown as numbered source lines rather than rendered HTML: no Markdown-to-HTML sanitiser is needed under the strict CSP, and chunk line numbers map one to one.
+
+## 2026-12-13 related documents in the web UI
+
+- Result cards and the document page list links from the document's point of view: one entry per other document, relation and direction (origin does not split entries; an ingest-made one is badged). Outgoing first, then relation order of `rag.Relations()`, collection, path. Result cards use the hit's own `Links` (so only edges within the searched collections, like the graph list); the document page calls `Service.Links` (every readable edge, any collection). A tombstoned document skips the call.
+- Meta values are not resolved to documents (a value such as `parent: n-16` names something in the writer's own scheme, not a path); they link to `/meta`, a FindByMeta listing of documents sharing the key and value, which gives siblings without coupling to any writer's id scheme.
