@@ -32,7 +32,7 @@ var staticFS embed.FS
 
 // csp forbids everything but same-origin scripts, styles and forms: the vendored
 // htmx, cytoscape and graph.js are served from /static and no page carries an inline script or style.
-const csp = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
+const csp = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
 
 const (
 	csrfCookie = "anyrag_csrf"
@@ -245,6 +245,7 @@ func (h *handler) render(w http.ResponseWriter, r *http.Request, code int, name 
 		data["Subject"] = ""
 	}
 	data["Logout"] = h.o.OIDC != nil
+	data["Nav"] = navSection(r.URL.Path)
 	if h.o.OIDC != nil {
 		data["Tenants"], data["Tenant"] = h.o.OIDC.picker(r)
 		data["Next"] = r.URL.RequestURI()
@@ -261,6 +262,20 @@ func (h *handler) render(w http.ResponseWriter, r *http.Request, code int, name 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(code)
 	_, _ = w.Write(buf.Bytes())
+}
+
+// navSection is the sidebar entry a path belongs to: a document page belongs
+// to collections, a job page to jobs.
+func navSection(path string) string {
+	if strings.HasPrefix(path, "/documents/") {
+		return "collections"
+	}
+	for _, s := range []string{"search", "collections", "graph", "jobs"} {
+		if path == "/"+s || strings.HasPrefix(path, "/"+s+"/") {
+			return s
+		}
+	}
+	return ""
 }
 
 func isHTMX(r *http.Request) bool { return r.Header.Get("HX-Request") == "true" }
@@ -432,6 +447,9 @@ func docURL(collection, path, chunk, query string) string {
 	if len(v) > 0 {
 		u += "?" + v.Encode()
 	}
+	if chunk != "" {
+		u += "#hit"
+	}
 	return u
 }
 
@@ -445,7 +463,7 @@ func escapePath(p string) string {
 
 func (h *handler) document(p rag.Principal, w http.ResponseWriter, r *http.Request) error {
 	ref := rag.DocRef{Collection: r.PathValue("c"), Path: r.PathValue("path")}
-	doc, err := h.o.Service.GetDocument(r.Context(), p, ref, rag.GetOptions{})
+	doc, err := h.o.Service.GetDocument(r.Context(), p, ref, rag.GetOptions{Content: true})
 	if err != nil {
 		return err
 	}
@@ -454,13 +472,16 @@ func (h *handler) document(p rag.Principal, w http.ResponseWriter, r *http.Reque
 		b, _ := json.MarshalIndent(doc.FrontMatter, "", "  ")
 		data["Front"] = string(b)
 	}
+	lo, hi := 0, -1
 	if id := r.URL.Query().Get("chunk"); id != "" {
 		// A chunk of another document is ignored: the page never shows text
 		// outside the document it was asked for.
 		if c, err := h.o.Service.GetChunk(r.Context(), p, rag.ChunkID(id)); err == nil && c.DocumentID == doc.ID {
 			data["Chunk"], data["Passage"] = c, highlight(c.Text, r.URL.Query().Get("q"))
+			lo, hi = c.StartLine, c.EndLine
 		}
 	}
+	data["Lines"] = sourceLines(doc.Content, lo, hi)
 	h.render(w, r, http.StatusOK, "document.html", data)
 	return nil
 }
@@ -487,4 +508,29 @@ func (h *handler) job(p rag.Principal, w http.ResponseWriter, r *http.Request) e
 	}
 	h.render(w, r, http.StatusOK, name, data)
 	return nil
+}
+
+// srcLine is one numbered line of a document's markdown source; Hit marks the
+// lines of the matched chunk.
+type srcLine struct {
+	N    int
+	Text string
+	Hit  bool
+	// First is the first line of the chunk, the #hit anchor of a search result.
+	First bool
+}
+
+// sourceLines numbers the lines of content from 1 and marks lines lo to hi
+// (1-based, inclusive). A trailing newline adds no empty last line.
+func sourceLines(content string, lo, hi int) []srcLine {
+	if content == "" {
+		return nil
+	}
+	parts := strings.Split(strings.TrimSuffix(content, "\n"), "\n")
+	out := make([]srcLine, len(parts))
+	for i, t := range parts {
+		n := i + 1
+		out[i] = srcLine{N: n, Text: strings.TrimSuffix(t, "\r"), Hit: n >= lo && n <= hi, First: n == lo}
+	}
+	return out
 }

@@ -9,16 +9,23 @@
 <script src="/static/htmx.min.js" defer></script>
 </head>
 <body>
-<header>
-<span class="brand">any-rag</span>
-<nav><a href="/collections">Collections</a> <a href="/search">Search</a> <a href="/graph">Graph</a> <a href="/jobs">Jobs</a></nav>
-<span class="muted">{{.Subject}}</span>
+<div class="app">
+<nav class="side" aria-label="Main">
+<a class="brand" href="/search">any-rag</a>
+<div class="nav">
+<a href="/search"{{if eq .Nav "search"}} class="on" aria-current="page"{{end}}>Search</a>
+<a href="/collections"{{if eq .Nav "collections"}} class="on" aria-current="page"{{end}}>Collections</a>
+<a href="/graph"{{if eq .Nav "graph"}} class="on" aria-current="page"{{end}}>Graph</a>
+<a href="/jobs"{{if eq .Nav "jobs"}} class="on" aria-current="page"{{end}}>Jobs</a>
+</div>
 {{if .Tenants}}<form method="post" action="/auth/tenant"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="next" value="{{.Next}}"><label>Tenant <select name="tenant">{{$cur := .Tenant}}{{range .Tenants}}<option value="{{.}}"{{if eq (printf "%s" .) $cur}} selected{{end}}>{{.}}</option>{{end}}</select></label> <button type="submit">Switch</button></form>{{end}}
-{{if and .Logout .Subject}}<form method="post" action="/auth/logout"><input type="hidden" name="csrf" value="{{.CSRF}}"><button type="submit">Log out</button></form>{{end}}
-</header>
+<div class="who">{{with .Subject}}<b>{{.}}</b>{{end}}
+{{if and .Logout .Subject}}<form method="post" action="/auth/logout"><input type="hidden" name="csrf" value="{{.CSRF}}"><button type="submit">Log out</button></form>{{end}}</div>
+</nav>
 <main>
 {{end}}
 {{define "foot"}}</main>
+</div>
 </body>
 </html>
 {{end}}

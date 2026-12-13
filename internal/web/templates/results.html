@@ -1,4 +1,7 @@
-{{define "results"}}{{if .Searched}}{{if .Hits}}{{range .Hits}}<div class="hit">
-<a href="{{.URL}}">{{.Collection}}/{{.Path}}</a> <span class="muted">{{.Heading}} - score {{printf "%.4f" .Score}}{{if .Via.Methods}} - via {{.Via}}{{end}}</span>
+{{define "results"}}{{if .Searched}}{{if .Hits}}<div class="rbar"><span class="muted">{{len .Hits}} results</span><a class="btn push" href="{{.GraphURL}}">show as graph</a></div>
+<div class="hits">{{range .Hits}}<article class="hit">
+<h2><a href="{{.URL}}">{{.Path}}</a><span class="badge coll">{{.Collection}}</span></h2>
+{{with .Heading}}<div class="hp">{{.}}</div>{{end}}
 <p>{{range .Snippet}}{{if .Match}}<mark>{{.Text}}</mark>{{else}}{{.Text}}{{end}}{{end}}</p>
-</div>{{end}}<p><a href="{{.GraphURL}}">show as graph</a></p>{{else}}<p class="muted">No results.</p>{{end}}{{end}}{{end}}
+<div class="hm"><span class="score">score {{printf "%.4f" .Score}}</span>{{if .Via.Methods}}<span>via {{.Via}}</span>{{end}}</div>
+</article>{{end}}</div>{{else}}<p class="muted">No results.</p>{{end}}{{else}}<p class="muted">Type a query. Methods combine: vector finds meaning, lexical finds words, graph adds documents linked to the hits.</p>{{end}}{{end}}

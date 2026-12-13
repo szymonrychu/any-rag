@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Changed
+
+- Web UI redesign: sidebar shell (Search, Collections, Graph, Jobs), compact layout that fills the window, light and dark themes, bundled Inter and JetBrains Mono fonts (SIL OFL, served from `/static/fonts`, CSP `font-src 'self'`). Search shows method pills and result cards with collection, heading path, score and via line; status badges on documents and jobs.
+- Document page shows the full Markdown source with line numbers next to a details, meta and front matter rail; the matched chunk's lines are marked and a search result opens the page at them (`#hit`).
+
 ## v0.10.2 - 2026-12-13
 
 Scope advertisement: Claude Desktop and claude.ai request only scopes the OIDC client has.

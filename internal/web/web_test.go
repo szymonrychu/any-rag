@@ -41,21 +41,25 @@ func (f *fakeService) Search(_ context.Context, _ rag.Principal, req rag.SearchR
 	}}, nil
 }
 
-func (f *fakeService) GetDocument(_ context.Context, _ rag.Principal, ref rag.DocRef, _ rag.GetOptions) (rag.Document, error) {
+func (f *fakeService) GetDocument(_ context.Context, _ rag.Principal, ref rag.DocRef, o rag.GetOptions) (rag.Document, error) {
 	if ref.Path == "gone.md" {
 		return rag.Document{ID: "d3", Collection: ref.Collection, Path: ref.Path, Status: rag.DocReady, Deleted: true, UpdatedAt: time.Now()}, nil
 	}
 	if ref.Path != "dir/a b.md" {
 		return rag.Document{}, rag.ErrNotFound
 	}
-	return rag.Document{ID: "d1", Collection: ref.Collection, Path: ref.Path, Status: rag.DocReady, UpdatedAt: time.Now(),
-		Meta: map[string]string{"topic": "<b>x</b>"}, InternalMeta: map[string]string{"task-uid": "secret-uid"}}, nil
+	d := rag.Document{ID: "d1", Collection: ref.Collection, Path: ref.Path, Status: rag.DocReady, UpdatedAt: time.Now(),
+		Meta: map[string]string{"topic": "<b>x</b>"}, InternalMeta: map[string]string{"task-uid": "secret-uid"}}
+	if o.Content {
+		d.Content = "# A <b>\nthe Needle in a haystack\ntail\n"
+	}
+	return d, nil
 }
 
 func (f *fakeService) GetChunk(_ context.Context, _ rag.Principal, id rag.ChunkID) (rag.Chunk, error) {
 	switch id {
 	case "c1":
-		return rag.Chunk{ID: id, DocumentID: "d1", HeadingPath: "A > B", Text: "the Needle in a haystack"}, nil
+		return rag.Chunk{ID: id, DocumentID: "d1", HeadingPath: "A > B", Text: "the Needle in a haystack", StartLine: 2, EndLine: 2}, nil
 	case "other":
 		return rag.Chunk{ID: id, DocumentID: "d2", Text: "foreign passage"}, nil
 	}
@@ -137,7 +141,7 @@ func TestPagesRenderWithStrictCSP(t *testing.T) {
 			t.Fatalf("GET %s = %d: %s", p, resp.StatusCode, body)
 		}
 		csp := resp.Header.Get("Content-Security-Policy")
-		if !strings.Contains(csp, "script-src 'self'") || strings.Contains(csp, "unsafe") {
+		if !strings.Contains(csp, "script-src 'self'") || !strings.Contains(csp, "font-src 'self'") || strings.Contains(csp, "unsafe") {
 			t.Errorf("%s CSP = %q", p, csp)
 		}
 		if strings.Contains(body, "<script>") || strings.Contains(body, " onclick=") || strings.Contains(body, "<style") {
@@ -158,7 +162,7 @@ func TestSearchEscapesAndHighlights(t *testing.T) {
 	if strings.Contains(body, "<script>alert") {
 		t.Fatalf("snippet markup was not escaped: %s", body)
 	}
-	for _, want := range []string{"<mark>Alpha</mark>", "&lt;script&gt;", `href="/documents/docs/dir/a%20b.md?chunk=c1&amp;q=alpha"`} {
+	for _, want := range []string{"<mark>Alpha</mark>", "&lt;script&gt;", `href="/documents/docs/dir/a%20b.md?chunk=c1&amp;q=alpha#hit"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("search page lacks %q", want)
 		}
@@ -270,13 +274,16 @@ func TestJobPageKeepsPollingOnlyWhileActive(t *testing.T) {
 
 func TestVendoredScriptsMatchRecordedChecksum(t *testing.T) {
 	base, c := start(t, &fakeService{}, local(), 0)
-	for _, name := range []string{"htmx", "cytoscape"} {
+	for name, file := range map[string]string{
+		"htmx": "htmx.min.js", "cytoscape": "cytoscape.min.js",
+		"fonts/inter": "fonts/inter.woff2", "fonts/jetbrains-mono": "fonts/jetbrains-mono.woff2",
+	} {
 		ver, err := os.ReadFile("static/" + name + ".VERSION")
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, js := get(t, c, base+"/static/"+name+".min.js")
-		sum := sha256.Sum256([]byte(js))
+		_, body := get(t, c, base+"/static/"+file)
+		sum := sha256.Sum256([]byte(body))
 		if !strings.Contains(string(ver), hex.EncodeToString(sum[:])) {
 			t.Errorf("served %s checksum %x is not the one in %s.VERSION", name, sum, name)
 		}
@@ -500,5 +507,33 @@ func TestUIUnauthenticatedChallengeNamesMetadataAndScope(t *testing.T) {
 	want := `Bearer resource_metadata="https://rag.example.com/.well-known/oauth-protected-resource", scope="openid profile email offline_access"`
 	if got := resp.Header.Get("WWW-Authenticate"); resp.StatusCode != http.StatusUnauthorized || got != want {
 		t.Errorf("UI 401 = %d %q, want %q", resp.StatusCode, got, want)
+	}
+}
+
+func TestDocumentViewShowsNumberedSourceWithTheChunkLinesMarked(t *testing.T) {
+	base, c := start(t, &fakeService{}, local(), 0)
+	_, body := get(t, c, base+"/documents/docs/dir/a%20b.md?chunk=c1&q=needle")
+	for _, want := range []string{`<span data-n="1"># A &lt;b&gt;</span>`, `<span data-n="2" id="hit" class="hl">the Needle in a haystack</span>`, `<span data-n="3">tail</span>`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("source lacks %q: %s", want, body)
+		}
+	}
+	if strings.Contains(body, `data-n="4"`) {
+		t.Errorf("trailing newline added an empty line: %s", body)
+	}
+}
+
+func TestSidebarMarksTheCurrentSection(t *testing.T) {
+	base, c := start(t, &fakeService{}, local(), 0)
+	for path, want := range map[string]string{
+		"/search":                      `href="/search" class="on"`,
+		"/collections/docs":            `href="/collections" class="on"`,
+		"/documents/docs/dir/a%20b.md": `href="/collections" class="on"`,
+		"/jobs":                        `href="/jobs" class="on"`,
+	} {
+		_, body := get(t, c, base+path)
+		if !strings.Contains(body, want) || strings.Count(body, `class="on"`) != 1 {
+			t.Errorf("%s: want exactly one current entry %q", path, want)
+		}
 	}
 }
