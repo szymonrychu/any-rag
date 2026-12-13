@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## v0.12.0 - 2026-12-13
+
+Web UI: related documents on results and the document page, and a readable graph view.
 
 ### Changed
 
