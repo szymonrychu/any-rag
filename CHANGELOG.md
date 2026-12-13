@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Changed
+
+- Web UI graph: fcose force layout (vendored layout-base 2.0.1, cose-base 2.2.0, cytoscape-fcose 2.2.0, MIT) with connected components packed and unlinked documents tiled; nodes colored by collection (or top folder in a single collection) with a legend that toggles groups; short file-name labels shown by link rank and zoom at a constant screen size, full path on hover; edge labels only on hover or focus; click focuses a node's neighbourhood with a details panel, double-click opens it; toolbar with collection and map size (50, 100, 200), node find, all labels, hide unlinked, fit and re-layout. `/graph/data` nodes carry `collection` and `path`, and `label` is the file name without the Markdown extension.
+
 ## v0.11.0 - 2026-12-13
 
 Web UI redesign: sidebar layout, search result cards and a document source view.

@@ -5,7 +5,7 @@ Pages for collections, Markdown upload, search with highlighted snippets and a v
 - `any-rag ui` on your machine: serves the UI over the local database (or the remote, when `remote.url` is set) as one fixed principal, so it refuses a non-loopback listen without `--insecure`. Config: [`examples/web-ui/.any-rag/config.yaml`](../../examples/web-ui/.any-rag/config.yaml) (`127.0.0.1:7880`).
 - `any-rag serve` with the `ui` role (the default roles include it): the shared UI of a [compose](service-compose.md) or [chart](kubernetes.md) deployment. With `auth.oidc.issuer` set it signs users in through the identity provider and needs `ui.session_key` (from `ANY_RAG_UI__SESSION_KEY`) and `auth.oidc.client_id` ([OIDC guide](../guides/oidc-and-access.md)).
 
-The graph is drawn by cytoscape.js, vendored under `internal/web/static`, so the strict CSP is unchanged and no external script loads.
+The graph is drawn by cytoscape.js with the fcose force layout (layout-base, cose-base and cytoscape-fcose), all vendored under `internal/web/static`, so the strict CSP is unchanged and no external script loads. Nodes are colored by collection, or by top folder when the graph holds one collection, and the legend hides or shows a group. Labels are file names; the best linked documents are labelled first and more labels appear as you zoom in. Hover a node for its full path and its edge labels; click it to fade everything outside its neighbourhood and open a details panel with its neighbours; double-click opens the document. The toolbar filters by collection, picks the map size (top 50, 100 or 200), finds nodes by name, and can show all labels, hide unlinked documents, fit and re-run the layout.
 
 ```sh ci
 cd examples/web-ui

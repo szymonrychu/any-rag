@@ -259,3 +259,9 @@ Non-obvious decisions, newest last. Each entry: date, decision, why.
 ## 2026-12-13 web UI design system
 
 - The UI keeps Go templates and htmx (no SPA, no Node build) and owns its CSS copy in `internal/web/static/app.css`; any-sdd has its own copy and the two UIs never link to each other. Fonts are vendored woff2 Latin subsets with license and sha256 in `*.VERSION`. The document page renders the stored Markdown as numbered source lines rather than rendered HTML: no Markdown-to-HTML sanitiser is needed under the strict CSP, and chunk line numbers map one to one.
+
+## 2026-12-13 graph view
+
+- The graph stays on cytoscape (canvas, fine to a few hundred nodes; the map caps at 200) and adds the fcose layout instead of switching to sigma/graphology: the problem was layout and labelling, not rendering. fcose and its two dependencies are served verbatim from their npm tarballs (UMD globals, no eval, no injected styles), checksummed in `*.VERSION` like cytoscape. They are older than any two-week floor (2021 and 2023 releases, latest on npm).
+- Labels: a node shows its label only when it is in the label budget (best linked first, about 10% of nodes at fit zoom, growing with zoom squared, all from 2.5x), hovered, focused, matched or with "all labels"; font size is reset to 12px divided by the zoom on every zoom so labels keep one screen size. Fit never zooms past 1.4 so small query graphs do not blow up.
+- The cytoscape CSP console error ("Applying inline style violates ... style-src") is cytoscape's own injected stylesheet and predates the fcose change; it is blocked and harmless.
