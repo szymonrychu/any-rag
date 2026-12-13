@@ -4,4 +4,6 @@
 {{with .Heading}}<div class="hp">{{.}}</div>{{end}}
 <p>{{range .Snippet}}{{if .Match}}<mark>{{.Text}}</mark>{{else}}{{.Text}}{{end}}{{end}}</p>
 <div class="hm"><span class="score">score {{printf "%.4f" .Score}}</span>{{if .Via.Methods}}<span>via {{.Via}}</span>{{end}}</div>
+{{if .Related}}<div class="rel"><span class="muted">related</span>{{range .Related}}{{template "relitem" .}}{{end}}{{if .More}}<details><summary>{{len .More}} more</summary>{{range .More}}{{template "relitem" .}}{{end}}</details>{{end}}</div>{{end}}
 </article>{{end}}</div>{{else}}<p class="muted">No results.</p>{{end}}{{else}}<p class="muted">Type a query. Methods combine: vector finds meaning, lexical finds words, graph adds documents linked to the hits.</p>{{end}}{{end}}
+{{define "relitem"}}<span class="ri" title="{{if .Out}}this document {{.Relation}} {{.Path}}{{else}}{{.Path}} {{.Relation}} this document{{end}}"><span class="badge rk{{if not .Out}} in{{end}}">{{if not .Out}}in: {{end}}{{.Relation}}</span> <a href="{{.URL}}">{{.Path}}</a>{{if .Foreign}} <span class="badge coll">{{.Collection}}</span>{{end}}{{if .Ingest}} <span class="badge">ingest</span>{{end}}</span>{{end}}

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Added
+
+- Web UI shows related documents: each search result card lists the documents linked to its document (relation, direction, other collection, ingest-made links marked; first 4 shown, the rest under "more"), and the document page has a Related panel split into "This document links to" and "Linked from". Every entry opens that document, so the knowledge pool can be browsed by clicking through.
+- Document page meta values link to a new `/meta?key=&value=` page listing the readable documents sharing that label (for example the same parent or map).
+
 ## v0.11.0 - 2026-12-13
 
 Web UI redesign: sidebar layout, search result cards and a document source view.

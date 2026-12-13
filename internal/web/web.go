@@ -76,6 +76,7 @@ func New(o Options) http.Handler {
 		"collectionURL": collectionURL,
 		"uploadURL":     func(c string) string { return collectionURL(c) + "/upload" },
 		"jobURL":        jobURL,
+		"metaURL":       metaURL,
 	}).ParseFS(templateFS, "templates/*.html"))}
 	static, err := fs.Sub(staticFS, "static")
 	if err != nil {
@@ -96,6 +97,7 @@ func New(o Options) http.Handler {
 	page("GET /graph", (*handler).graphPage)
 	page("GET /graph/data", (*handler).graphJSON)
 	page("GET /documents/{c}/{path...}", (*handler).document)
+	page("GET /meta", (*handler).metaPage)
 	page("GET /jobs", (*handler).jobs)
 	page("GET /jobs/{id}", (*handler).job)
 	if o.OIDC != nil {
@@ -267,7 +269,7 @@ func (h *handler) render(w http.ResponseWriter, r *http.Request, code int, name 
 // navSection is the sidebar entry a path belongs to: a document page belongs
 // to collections, a job page to jobs.
 func navSection(path string) string {
-	if strings.HasPrefix(path, "/documents/") {
+	if strings.HasPrefix(path, "/documents/") || path == "/meta" {
 		return "collections"
 	}
 	for _, s := range []string{"search", "collections", "graph", "jobs"} {
@@ -416,10 +418,12 @@ func (h *handler) search(p rag.Principal, w http.ResponseWriter, r *http.Request
 			Score                          float64
 			Snippet                        []Seg
 			Via                            via
+			Related, More                  []Related
 		}
 		views := make([]hit, 0, len(hits))
 		for i, x := range hits {
-			views = append(views, hit{x.Collection, x.Path, x.Chunk.HeadingPath, docURL(x.Collection, x.Path, string(x.Chunk.ID), query), x.Score, highlight(x.Snippet, query), viaOf(hits, i)})
+			rel, more := splitRelated(related(rag.DocRef{Collection: x.Collection, Path: x.Path}, x.Links), relatedShown)
+			views = append(views, hit{x.Collection, x.Path, x.Chunk.HeadingPath, docURL(x.Collection, x.Path, string(x.Chunk.ID), query), x.Score, highlight(x.Snippet, query), viaOf(hits, i), rel, more})
 		}
 		gv := url.Values{"q": {query}, "method": methodStrings(methods)}
 		if c := q.Get("collection"); c != "" {
@@ -468,6 +472,19 @@ func (h *handler) document(p rag.Principal, w http.ResponseWriter, r *http.Reque
 		return err
 	}
 	data := map[string]any{"Title": doc.Path, "Subject": p.Subject, "Doc": doc}
+	if !doc.Deleted {
+		links, err := h.o.Service.Links(r.Context(), p, ref)
+		if err != nil {
+			return err
+		}
+		rs := related(ref, links)
+		// related sorts outgoing first: split where incoming starts.
+		n := slices.IndexFunc(rs, func(x Related) bool { return !x.Out })
+		if n < 0 {
+			n = len(rs)
+		}
+		data["LinksOut"], data["LinksIn"] = rs[:n], rs[n:]
+	}
 	if len(doc.FrontMatter) > 0 {
 		b, _ := json.MarshalIndent(doc.FrontMatter, "", "  ")
 		data["Front"] = string(b)
