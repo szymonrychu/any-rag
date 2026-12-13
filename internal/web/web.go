@@ -96,6 +96,7 @@ func New(o Options) http.Handler {
 	page("GET /search", (*handler).search)
 	page("GET /graph", (*handler).graphPage)
 	page("GET /graph/data", (*handler).graphJSON)
+	page("GET /graph/preview", (*handler).graphPreviewJSON)
 	page("GET /documents/{c}/{path...}", (*handler).document)
 	page("GET /meta", (*handler).metaPage)
 	page("GET /jobs", (*handler).jobs)

@@ -33,6 +33,14 @@ func (f *fakeService) ListCollections(context.Context, rag.Principal) ([]rag.Col
 	return []rag.Collection{{Name: "docs", FTSLanguage: "english"}}, nil
 }
 
+// Similar pairs the first two documents asked about.
+func (f *fakeService) Similar(_ context.Context, _ rag.Principal, req rag.SimilarRequest) ([]rag.SimilarLink, error) {
+	if len(req.Docs) < 2 {
+		return nil, nil
+	}
+	return []rag.SimilarLink{{From: req.Docs[0], To: req.Docs[1], Score: 0.81}}, nil
+}
+
 func (f *fakeService) Search(_ context.Context, _ rag.Principal, req rag.SearchRequest) ([]rag.SearchHit, error) {
 	return []rag.SearchHit{{
 		Collection: "docs", Path: "dir/a b.md", Score: 0.5,
@@ -318,7 +326,7 @@ func (*graphService) Search(context.Context, rag.Principal, rag.SearchRequest) (
 
 func TestGraphDataMapNamesTopNodeAndRelation(t *testing.T) {
 	base, c := start(t, &graphService{}, local(), 0)
-	resp, body := get(t, c, base+"/graph/data")
+	resp, body := get(t, c, base+"/graph/data?similar=0")
 	if resp.StatusCode != http.StatusOK || !strings.Contains(resp.Header.Get("Content-Type"), "application/json") {
 		t.Fatalf("graph data = %d %s", resp.StatusCode, resp.Header.Get("Content-Type"))
 	}
@@ -541,5 +549,36 @@ func TestSidebarMarksTheCurrentSection(t *testing.T) {
 		if !strings.Contains(body, want) || strings.Count(body, `class="on"`) != 1 {
 			t.Errorf("%s: want exactly one current entry %q", path, want)
 		}
+	}
+}
+
+func TestGraphDataAddsSimilarEdgesUnlessTurnedOff(t *testing.T) {
+	base, c := start(t, &graphService{}, local(), 0)
+	_, body := get(t, c, base+"/graph/data")
+	for _, want := range []string{`"similar":true`, `"label":"similar 0.81"`, `"source":"docs/hub.md","target":"docs/leaf.md"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("graph data lacks %s: %s", want, body)
+		}
+	}
+	if _, off := get(t, c, base+"/graph/data?similar=0"); strings.Contains(off, `"similar":true`) {
+		t.Errorf("similar=0 still has similar edges: %s", off)
+	}
+}
+
+func TestGraphPreviewReturnsDocumentTextAsJSON(t *testing.T) {
+	base, c := start(t, &fakeService{}, local(), 0)
+	resp, body := get(t, c, base+"/graph/preview?collection=docs&path="+url.QueryEscape("dir/a b.md"))
+	var pv struct {
+		Content string
+		Meta    map[string]string
+	}
+	if err := json.Unmarshal([]byte(body), &pv); resp.StatusCode != http.StatusOK || err != nil || pv.Content == "" || pv.Meta["topic"] != "<b>x</b>" {
+		t.Fatalf("preview = %d %s (%v)", resp.StatusCode, body, err)
+	}
+	if resp, _ := get(t, c, base+"/graph/preview?collection=docs&path=nope.md"); resp.StatusCode != http.StatusNotFound {
+		t.Errorf("missing document preview = %d, want 404", resp.StatusCode)
+	}
+	if resp, _ := get(t, c, base+"/graph/preview?collection=docs"); resp.StatusCode != http.StatusBadRequest {
+		t.Errorf("preview without path = %d, want 400", resp.StatusCode)
 	}
 }

@@ -64,6 +64,7 @@ func (s *Server) routes() []route {
 		api("POST /api/v1/links", (*Server).link),
 		api("DELETE /api/v1/links", (*Server).unlink),
 		api("GET /api/v1/graph", (*Server).graph),
+		api("POST /api/v1/graph/similar", (*Server).similar),
 		api("GET /api/v1/chunks/{id}", (*Server).getChunk),
 		api("POST /api/v1/search", (*Server).search),
 		api("GET /api/v1/jobs", (*Server).listJobs),
@@ -410,6 +411,19 @@ func (s *Server) graph(p rag.Principal, w http.ResponseWriter, r *http.Request) 
 	}
 	g.Nodes, g.Edges = nonNil(g.Nodes), nonNil(g.Edges)
 	writeJSON(w, http.StatusOK, g)
+	return nil
+}
+
+func (s *Server) similar(p rag.Principal, w http.ResponseWriter, r *http.Request) error {
+	var req rag.SimilarRequest
+	if err := decode(r, &req); err != nil {
+		return err
+	}
+	out, err := s.o.Service.Similar(r.Context(), p, req)
+	if err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, nonNil(out))
 	return nil
 }
 
