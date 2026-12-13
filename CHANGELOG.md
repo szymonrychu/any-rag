@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## v0.13.0 - 2026-12-13
+
+Semantic neighbour edges, document preview in the graph and a realm-style tenant picker.
 
 ### Added
 
