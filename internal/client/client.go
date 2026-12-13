@@ -482,6 +482,11 @@ func (s *Service) Graph(ctx context.Context, _ rag.Principal, req rag.GraphReque
 	return g, s.call(ctx, http.MethodGet, "/graph", q, nil, &g)
 }
 
+// Similar implements rag.Service.
+func (s *Service) Similar(ctx context.Context, _ rag.Principal, req rag.SimilarRequest) (out []rag.SimilarLink, err error) {
+	return out, s.call(ctx, http.MethodPost, "/graph/similar", nil, req, &out)
+}
+
 // AdminExport is local only: a full backup reads the database directly.
 func (s *Service) AdminExport(context.Context, rag.Principal, io.Writer) (rag.BackupReport, error) {
 	return rag.BackupReport{}, errLocalBackup

@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- `Similar` on the service, `POST /api/v1/graph/similar` and the remote client: semantic neighbour pairs among up to 200 given documents, by the cosine of each document's mean chunk vector within one embedding space (k per document default 3, at most 10; min default 0.5).
+- Web UI graph: semantic neighbour edges in their own color (toggle "semantic links", `similar=0` on `/graph/data` leaves them out; they pull more loosely in the layout); the details panel shows links, semantic neighbours sorted by score, meta and a Markdown preview (`/graph/preview`, first 8 KiB) and pans the focused node clear of the panel.
+
+### Changed
+
+- Web UI: the tenant picker sits at the top of the sidebar, Keycloak-realm style, and switches on selection (`/static/app.js`; the Switch button is the no-script fallback).
+
 ## v0.12.0 - 2026-12-13
 
 Web UI: related documents on results and the document page, and a readable graph view.

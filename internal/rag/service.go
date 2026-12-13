@@ -101,6 +101,11 @@ type Service interface {
 	Links(ctx context.Context, p Principal, ref DocRef) ([]Link, error)
 	// Graph returns the most linked readable documents and the links among them.
 	Graph(ctx context.Context, p Principal, req GraphRequest) (Graph, error)
+	// Similar returns the semantic neighbours among the readable documents of
+	// req.Docs: for each, its K nearest others by the cosine of the mean of
+	// its chunk vectors, when at least Min. Documents compare only within one
+	// embedding space; unreadable, missing or unembedded ones are skipped.
+	Similar(ctx context.Context, p Principal, req SimilarRequest) ([]SimilarLink, error)
 	// SetMeta sets and unsets keys of the document's meta or internal_meta (a
 	// write group is needed) and returns the document. Values are strings; a
 	// bad key, a value over 2048 bytes or more than 64 keys is ErrInvalid. A

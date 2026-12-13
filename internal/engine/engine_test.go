@@ -785,3 +785,36 @@ func TestGraphMethodSurfacesLinkedNeighbour(t *testing.T) {
 		})
 	}
 }
+
+func TestSimilarPairsCloseReadableDocumentsOnce(t *testing.T) {
+	ctx := context.Background()
+	var n atomic.Int64
+	cfg := stubConfig(databases(t)["sqlite"](t), "a")
+	cfg.Access.Rules = append([]config.AccessRule{{Collection: "docs", Path: "secret/**", Read: []string{"x"}, Write: []string{"w"}}}, cfg.Access.Rules...)
+	e := open(t, cfg, &n)
+	files := []rag.IngestFile{
+		{Path: "a.md", Content: []byte("# Fruit\n\nalpha apples pears grapes melons\n")},
+		{Path: "b.md", Content: []byte("# Fruit\n\nalpha apples pears grapes kiwis\n")},
+		{Path: "c.md", Content: []byte("# Physics\n\nzebra quantum violin tensor orbit\n")},
+		{Path: "secret/s.md", Content: []byte("# Fruit\n\nalpha apples pears grapes melons\n")},
+	}
+	if _, err := e.Ingest(ctx, e.LocalPrincipal(), rag.IngestRequest{Collection: "docs", Files: files, Wait: true}); err != nil {
+		t.Fatal(err)
+	}
+	var docs []rag.DocRef
+	for _, f := range files {
+		docs = append(docs, rag.DocRef{Collection: "docs", Path: f.Path})
+	}
+	docs = append(docs, rag.DocRef{Collection: "docs", Path: "missing.md"}, rag.DocRef{Collection: "nope", Path: "a.md"})
+	reader := rag.Principal{Subject: "r", TenantID: "default", Groups: []string{"r"}}
+	got, err := e.Similar(ctx, reader, rag.SimilarRequest{Docs: docs, Min: 0.6})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].From.Path != "a.md" || got[0].To.Path != "b.md" || got[0].Score < 0.6 || got[0].Score > 1 {
+		t.Fatalf("similar = %+v, want only a.md-b.md", got)
+	}
+	if _, err := e.Similar(ctx, reader, rag.SimilarRequest{Docs: make([]rag.DocRef, 201)}); !errors.Is(err, rag.ErrInvalid) {
+		t.Errorf("201 docs: err = %v, want ErrInvalid", err)
+	}
+}

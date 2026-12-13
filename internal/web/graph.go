@@ -1,7 +1,9 @@
 package web
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -76,12 +78,16 @@ type graphNode struct {
 	Degree     int    `json:"degree"`
 }
 
+// graphEdge is a stored link (Dashed when it came from ingest), a query edge,
+// or with Similar a semantic neighbour pair scored by Score.
 type graphEdge struct {
-	ID     string `json:"id"`
-	Source string `json:"source"`
-	Target string `json:"target"`
-	Label  string `json:"label"`
-	Dashed bool   `json:"dashed,omitempty"`
+	ID      string  `json:"id"`
+	Source  string  `json:"source"`
+	Target  string  `json:"target"`
+	Label   string  `json:"label"`
+	Dashed  bool    `json:"dashed,omitempty"`
+	Similar bool    `json:"similar,omitempty"`
+	Score   float64 `json:"score,omitempty"`
 }
 
 type graphData struct {
@@ -200,6 +206,66 @@ func (h *handler) graphJSON(p rag.Principal, w http.ResponseWriter, r *http.Requ
 		for _, l := range g.Edges {
 			out.Edges = append(out.Edges, linkEdge(l))
 		}
+	}
+	if q.Get("similar") != "0" {
+		h.addSimilar(r.Context(), p, &out)
+	}
+	w.Header().Set("Content-Type", "application/json")
+	return json.NewEncoder(w).Encode(out)
+}
+
+// addSimilar adds the semantic neighbour pairs among the graph's documents.
+// It is best effort: a failure (an older remote without the endpoint, say)
+// leaves the graph with its stored links only.
+func (h *handler) addSimilar(ctx context.Context, p rag.Principal, g *graphData) {
+	var docs []rag.DocRef
+	for _, n := range g.Nodes {
+		if n.Path != "" {
+			docs = append(docs, rag.DocRef{Collection: n.Collection, Path: n.Path})
+		}
+	}
+	if len(docs) < 2 {
+		return
+	}
+	sim, err := h.o.Service.Similar(ctx, p, rag.SimilarRequest{Docs: docs})
+	if err != nil {
+		h.o.Log.Warn("graph similar failed", "error", err)
+		return
+	}
+	for _, l := range sim {
+		a, b := nodeID(l.From), nodeID(l.To)
+		g.Edges = append(g.Edges, graphEdge{ID: "sim>" + a + ">" + b, Source: a, Target: b, Label: fmt.Sprintf("similar %.2f", l.Score), Similar: true, Score: l.Score})
+	}
+}
+
+// previewBytes caps the document text the graph's details panel shows.
+const previewBytes = 8 << 10
+
+type graphPreview struct {
+	Content   string            `json:"content"`
+	Truncated bool              `json:"truncated,omitempty"`
+	Meta      map[string]string `json:"meta,omitempty"`
+}
+
+// graphPreviewJSON is the start of a readable document's Markdown for the
+// details panel, cut at a line end within previewBytes.
+func (h *handler) graphPreviewJSON(p rag.Principal, w http.ResponseWriter, r *http.Request) error {
+	q := r.URL.Query()
+	ref := rag.DocRef{Collection: q.Get("collection"), Path: q.Get("path")}
+	if ref.Collection == "" || ref.Path == "" {
+		return badRequest{"collection and path are required"}
+	}
+	d, err := h.o.Service.GetDocument(r.Context(), p, ref, rag.GetOptions{Content: true})
+	if err != nil {
+		return err
+	}
+	out := graphPreview{Content: d.Content, Meta: d.Meta}
+	if len(out.Content) > previewBytes {
+		cut := out.Content[:previewBytes]
+		if i := strings.LastIndexByte(cut, '\n'); i > 0 {
+			cut = cut[:i]
+		}
+		out.Content, out.Truncated = strings.ToValidUTF8(cut, ""), true
 	}
 	w.Header().Set("Content-Type", "application/json")
 	return json.NewEncoder(w).Encode(out)
