@@ -13,7 +13,7 @@ Any OIDC provider that publishes discovery at `<issuer>/.well-known/openid-confi
 
 ## 2. Configure the server
 
-Set `auth.oidc.issuer` (https; http only on loopback), `auth.oidc.audience`, `server.public_url` (the RFC 9728 resource, advertised at `/.well-known/oauth-protected-resource`; `/mcp` has its own document at `/.well-known/oauth-protected-resource/mcp` with resource `<server.public_url>/mcp`), and with the `ui` role also `auth.oidc.client_id` and `ui.session_key` (at least 32 random characters, from `ANY_RAG_UI__SESSION_KEY`). `serve` fetches the issuer's discovery document at startup. Without an issuer every client is the local principal and `serve` refuses a non-loopback listen address.
+Set `auth.oidc.issuer` (https; http only on loopback), `auth.oidc.audience`, `server.public_url` (the RFC 9728 resource, advertised at `/.well-known/oauth-protected-resource`; `/mcp` has its own document at `/.well-known/oauth-protected-resource/mcp` with resource `<server.public_url>/mcp`; both list `scopes_supported` as `openid profile email offline_access`, which a 401 also names in `WWW-Authenticate` as `scope`, so MCP clients request only scopes the OIDC client has), and with the `ui` role also `auth.oidc.client_id` and `ui.session_key` (at least 32 random characters, from `ANY_RAG_UI__SESSION_KEY`). `serve` fetches the issuer's discovery document at startup. Without an issuer every client is the local principal and `serve` refuses a non-loopback listen address.
 
 ## 3. Map claims
 

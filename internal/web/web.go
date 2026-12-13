@@ -226,7 +226,7 @@ func (h *handler) fail(w http.ResponseWriter, r *http.Request, err error) {
 		code, msg = http.StatusInternalServerError, "internal error"
 	}
 	if code == http.StatusUnauthorized && h.o.Resource != nil {
-		w.Header().Set("WWW-Authenticate", `Bearer resource_metadata="`+h.o.Resource.MetadataURL()+`"`)
+		w.Header().Set("WWW-Authenticate", h.o.Resource.Challenge())
 	}
 	if code == http.StatusInternalServerError {
 		h.o.Log.Error("ui request failed", "error", err)

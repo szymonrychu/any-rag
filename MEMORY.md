@@ -251,3 +251,7 @@ Non-obvious decisions, newest last. Each entry: date, decision, why.
 ## 2026-12-13 embed finalizer plan (S-369)
 
 - The finalizer UPDATE in `PutEmbeddings` probes chunks by `document_id` only (documents.id is the global primary key), not by tenant: with a tenant absent from the statistics the planner estimated one row for `tenant_id = X` and drove the anti join through `chunks_hash`, walking every tenant chunk and embedding per candidate document. The embeddings probe keeps the full key (tenant_id, space_id, chunk_hash). Migration 00011 (Postgres only; SQLite has no autovacuum and its migration set is numbered separately) lowers the analyze scale factor to 1 percent on chunks, embeddings and documents. A plan test seeds a tenant after ANALYZE and asserts the `chunks_document_id_ordinal_key` lookup; a conformance case covers readiness across two tenants sharing hashes.
+
+## 2026-12-13 advertised scopes (S-390)
+
+- PRM `scopes_supported` and the 401 `scope=` come from one constant, `api.Scopes` (openid profile email offline_access), because Claude Desktop requests every realm scope it can see unless told otherwise, and the `any-rag` Keycloak client has only these (an unlisted scope gives `invalid_scope`). Not configurable: the set is the OIDC client's, not the server's.
