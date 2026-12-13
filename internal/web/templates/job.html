@@ -1,5 +1,5 @@
 {{template "head" .}}
-<h1>Job {{.Job.ID}}</h1>
+<div class="crumbs"><a href="/jobs">Jobs</a></div>
+<div class="head"><h1>Job <span class="mono">{{.Job.ID}}</span></h1></div>
 {{template "jobbox" .}}
-<p><a href="/jobs">All jobs</a></p>
 {{template "foot" .}}

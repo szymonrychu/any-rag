@@ -255,3 +255,7 @@ Non-obvious decisions, newest last. Each entry: date, decision, why.
 ## 2026-12-13 advertised scopes (S-390)
 
 - PRM `scopes_supported` and the 401 `scope=` come from one constant, `api.Scopes` (openid profile email offline_access), because Claude Desktop requests every realm scope it can see unless told otherwise, and the `any-rag` Keycloak client has only these (an unlisted scope gives `invalid_scope`). Not configurable: the set is the OIDC client's, not the server's.
+
+## 2026-12-13 web UI design system
+
+- The UI keeps Go templates and htmx (no SPA, no Node build) and owns its CSS copy in `internal/web/static/app.css`; any-sdd has its own copy and the two UIs never link to each other. Fonts are vendored woff2 Latin subsets with license and sha256 in `*.VERSION`. The document page renders the stored Markdown as numbered source lines rather than rendered HTML: no Markdown-to-HTML sanitiser is needed under the strict CSP, and chunk line numbers map one to one.
