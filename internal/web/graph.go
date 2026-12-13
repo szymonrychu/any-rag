@@ -64,11 +64,16 @@ func viaOf(hits []rag.SearchHit, i int) via {
 	return v
 }
 
+// graphNode is one document of the graph, or the query node. Label is the
+// short name drawn on the canvas; Collection and Path name the document in
+// full for the hover title and the details panel.
 type graphNode struct {
-	ID     string `json:"id"`
-	Label  string `json:"label"`
-	URL    string `json:"url,omitempty"`
-	Degree int    `json:"degree"`
+	ID         string `json:"id"`
+	Label      string `json:"label"`
+	Collection string `json:"collection,omitempty"`
+	Path       string `json:"path,omitempty"`
+	URL        string `json:"url,omitempty"`
+	Degree     int    `json:"degree"`
 }
 
 type graphEdge struct {
@@ -87,7 +92,21 @@ type graphData struct {
 func nodeID(r rag.DocRef) string { return r.Collection + "/" + r.Path }
 
 func docNode(r rag.DocRef, degree int) graphNode {
-	return graphNode{ID: nodeID(r), Label: r.Path, URL: docURL(r.Collection, r.Path, "", ""), Degree: degree}
+	return graphNode{ID: nodeID(r), Label: shortName(r.Path), Collection: r.Collection, Path: r.Path, URL: docURL(r.Collection, r.Path, "", ""), Degree: degree}
+}
+
+// shortName is the file name of a document path without its Markdown
+// extension, the label the graph draws; the full path is in the details.
+func shortName(p string) string {
+	if i := strings.LastIndexByte(p, '/'); i >= 0 && i < len(p)-1 {
+		p = p[i+1:]
+	}
+	for _, ext := range []string{".md", ".markdown"} {
+		if len(p) > len(ext) && strings.EqualFold(p[len(p)-len(ext):], ext) {
+			return p[:len(p)-len(ext)]
+		}
+	}
+	return p
 }
 
 func linkEdge(l rag.Link) graphEdge {
@@ -116,7 +135,16 @@ func (h *handler) graphPage(p rag.Principal, w http.ResponseWriter, r *http.Requ
 	if r.URL.RawQuery != "" {
 		src += "?" + r.URL.RawQuery
 	}
-	h.render(w, r, http.StatusOK, "graph.html", map[string]any{"Title": "Graph", "Subject": p.Subject, "Src": src, "Query": r.URL.Query().Get("q")})
+	q := r.URL.Query()
+	cols, err := h.o.Service.ListCollections(r.Context(), p)
+	if err != nil {
+		return err
+	}
+	limit, _ := strconv.Atoi(q.Get("limit"))
+	h.render(w, r, http.StatusOK, "graph.html", map[string]any{
+		"Title": "Graph", "Subject": p.Subject, "Src": src, "Query": q.Get("q"), "Methods": q["method"],
+		"Collection": q.Get("collection"), "Collections": cols, "Limit": limit, "Limits": []int{50, 100, 200},
+	})
 	return nil
 }
 

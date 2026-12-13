@@ -22,6 +22,10 @@ mkdir -p "$out/htmx"
 cp internal/web/static/htmx.LICENSE "$out/htmx/LICENSE"
 mkdir -p "$out/cytoscape"
 cp internal/web/static/cytoscape.LICENSE "$out/cytoscape/LICENSE"
+for m in layout-base cose-base cytoscape-fcose; do
+  mkdir -p "$out/$m"
+  cp "internal/web/static/$m.LICENSE" "$out/$m/LICENSE"
+done
 mkdir -p "$out/fonts"
 cp internal/web/static/fonts/inter.LICENSE internal/web/static/fonts/jetbrains-mono.LICENSE "$out/fonts/"
 cat >"$out/README.txt" <<'TXT'
@@ -30,5 +34,6 @@ Third-party notices for any-rag.
 Each directory holds the license texts of a Go module linked into the binary.
 htmx/ is the vendored htmx script served by the web UI.
 cytoscape/ is the vendored cytoscape.js graph library served by the web UI.
+layout-base/, cose-base/ and cytoscape-fcose/ are the vendored fcose graph layout served by the web UI.
 fonts/ holds the licenses of the Inter and JetBrains Mono fonts served by the web UI.
 TXT

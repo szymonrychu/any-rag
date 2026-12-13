@@ -280,6 +280,7 @@ func TestVendoredScriptsMatchRecordedChecksum(t *testing.T) {
 	base, c := start(t, &fakeService{}, local(), 0)
 	for name, file := range map[string]string{
 		"htmx": "htmx.min.js", "cytoscape": "cytoscape.min.js",
+		"layout-base": "layout-base.js", "cose-base": "cose-base.js", "cytoscape-fcose": "cytoscape-fcose.js",
 		"fonts/inter": "fonts/inter.woff2", "fonts/jetbrains-mono": "fonts/jetbrains-mono.woff2",
 	} {
 		ver, err := os.ReadFile("static/" + name + ".VERSION")
@@ -322,7 +323,7 @@ func TestGraphDataMapNamesTopNodeAndRelation(t *testing.T) {
 		t.Fatalf("graph data = %d %s", resp.StatusCode, resp.Header.Get("Content-Type"))
 	}
 	var g struct {
-		Nodes []struct{ ID, URL string }
+		Nodes []struct{ ID, URL, Label, Collection, Path string }
 		Edges []struct {
 			Label  string
 			Dashed bool
@@ -331,7 +332,8 @@ func TestGraphDataMapNamesTopNodeAndRelation(t *testing.T) {
 	if err := json.Unmarshal([]byte(body), &g); err != nil {
 		t.Fatal(err)
 	}
-	if len(g.Nodes) != 2 || g.Nodes[0].ID != "docs/hub.md" || g.Nodes[0].URL != "/documents/docs/hub.md" {
+	if len(g.Nodes) != 2 || g.Nodes[0].ID != "docs/hub.md" || g.Nodes[0].URL != "/documents/docs/hub.md" ||
+		g.Nodes[0].Label != "hub" || g.Nodes[0].Collection != "docs" || g.Nodes[0].Path != "hub.md" {
 		t.Errorf("nodes = %+v", g.Nodes)
 	}
 	if len(g.Edges) != 1 || g.Edges[0].Label != "builds_on" || !g.Edges[0].Dashed {

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Changed
+
+- Web UI graph: fcose force layout (vendored layout-base 2.0.1, cose-base 2.2.0, cytoscape-fcose 2.2.0, MIT) with connected components packed and unlinked documents tiled; nodes colored by collection (or top folder in a single collection) with a legend that toggles groups; short file-name labels shown by link rank and zoom at a constant screen size, full path on hover; edge labels only on hover or focus; click focuses a node's neighbourhood with a details panel, double-click opens it; toolbar with collection and map size (50, 100, 200), node find, all labels, hide unlinked, fit and re-layout. `/graph/data` nodes carry `collection` and `path`, and `label` is the file name without the Markdown extension.
+
 ### Added
 
 - Web UI shows related documents: each search result card lists the documents linked to its document (relation, direction, other collection, ingest-made links marked; first 4 shown, the rest under "more"), and the document page has a Related panel split into "This document links to" and "Linked from". Every entry opens that document, so the knowledge pool can be browsed by clicking through.

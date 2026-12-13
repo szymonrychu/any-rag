@@ -1,6 +1,26 @@
 {{template "head" .}}
-<div class="head"><h1>Graph{{if .Query}} for "{{.Query}}"{{end}}</h1><span class="muted push">Solid edges are manual links, dashed edges come from ingest. Click a node to open the document.</span></div>
+<div class="head"><h1>Graph{{if .Query}} for "{{.Query}}"{{end}}</h1><span class="muted push">Click a node to focus it and its neighbours, double-click to open the document. Solid edges are manual links, dashed edges come from ingest.</span></div>
+<div class="gbar">
+<form method="get" action="/graph" id="gform">
+{{if .Query}}<input type="hidden" name="q" value="{{.Query}}">{{range .Methods}}<input type="hidden" name="method" value="{{.}}">{{end}}{{end}}
+<select name="collection" aria-label="Collection"><option value="">All collections</option>{{range .Collections}}<option value="{{.Name}}"{{if eq .Name $.Collection}} selected{{end}}>{{.Name}}</option>{{end}}</select>
+{{if not .Query}}<select name="limit" aria-label="Most linked documents">{{range .Limits}}<option value="{{.}}"{{if or (eq . $.Limit) (and (eq $.Limit 0) (eq . 50))}} selected{{end}}>top {{.}}</option>{{end}}</select>{{end}}
+</form>
+<input type="search" id="gfind" placeholder="Find node" aria-label="Find node" autocomplete="off">
+<label class="chk"><input type="checkbox" id="glabels"> all labels</label>
+<label class="chk"><input type="checkbox" id="gisolated"> hide unlinked</label>
+<button type="button" id="gfit">Fit</button>
+<button type="button" id="grelayout">Re-layout</button>
+<span class="muted push" id="gstat" aria-live="polite"></span>
+</div>
+<div class="gstage">
 <div id="graph" data-src="{{.Src}}" aria-label="document graph"></div>
+<div id="glegend" class="glegend" hidden></div>
+<aside id="ginfo" class="ginfo" hidden aria-live="polite"></aside>
+</div>
 <script src="/static/cytoscape.min.js"></script>
+<script src="/static/layout-base.js"></script>
+<script src="/static/cose-base.js"></script>
+<script src="/static/cytoscape-fcose.js"></script>
 <script src="/static/graph.js"></script>
 {{template "foot" .}}
