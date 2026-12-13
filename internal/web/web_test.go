@@ -66,6 +66,10 @@ func (f *fakeService) GetChunk(_ context.Context, _ rag.Principal, id rag.ChunkI
 	return rag.Chunk{}, rag.ErrNotFound
 }
 
+func (f *fakeService) Links(context.Context, rag.Principal, rag.DocRef) ([]rag.Link, error) {
+	return nil, nil
+}
+
 func (f *fakeService) Ingest(_ context.Context, _ rag.Principal, req rag.IngestRequest) (rag.IngestResult, error) {
 	f.ingested = append(f.ingested, req)
 	return rag.IngestResult{JobIDs: []rag.JobID{"j1"}}, nil
