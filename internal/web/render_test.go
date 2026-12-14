@@ -262,6 +262,10 @@ func TestRenderHighlightWithLeadingLinkDefinitions(t *testing.T) {
 	if len(got) != 2 || !got[0].hl || !got[0].hit || got[1].hl {
 		t.Errorf("range 1-3: blocks = %+v", got)
 	}
+	got = blocksOf(t, string(renderMarkdown("one\n\n[a]: https://example.com\n\ntwo [a]\n", 1, 5)))
+	if len(got) != 2 || got[0].l2 != 1 {
+		t.Errorf("definition between paragraphs: blocks = %+v", got)
+	}
 }
 
 func TestAsListItem(t *testing.T) {

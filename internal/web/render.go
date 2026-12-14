@@ -328,6 +328,9 @@ func (blockTransformer) Transform(doc *ast.Document, reader text.Reader, pc pars
 	}
 	first := true
 	for i, c := range blocks {
+		if _, ok := c.(*ast.LinkReferenceDefinition); ok {
+			continue // renders nothing: it belongs to no block, so it is never highlighted
+		}
 		l2 := total
 		if i+1 < len(blocks) {
 			l2 = l1s[i+1] - 1
