@@ -201,7 +201,6 @@ func TestRenderPassageListItemIsAListNotCode(t *testing.T) {
 	}
 }
 
-
 func TestRenderPassageMarksTextNotMarkup(t *testing.T) {
 	out := string(renderPassage(rag.Chunk{Kind: rag.KindParagraph, Text: "see [example](http://example.com/x) & more"}, "example amp"))
 	for _, want := range []string{`<a href="http://example.com/x"><mark>example</mark></a>`, "&amp; more"} {
