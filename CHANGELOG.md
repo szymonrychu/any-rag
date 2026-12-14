@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- Web UI: the document page renders the stored Markdown (goldmark with tables, strikethrough, linkify and task lists; raw HTML dropped, dangerous URLs emptied, table alignment through `align` attributes so the CSP is unchanged). It is the default view; `?view=source` shows the numbered source lines and `?view=rendered` switches back, with plain links that keep `chunk` and `q`. A search hit highlights the blocks that overlap the matched chunk (`class="hl"`, each block carries `data-l1` and `data-l2`, the same line numbers as the chunker) and `#hit` anchors the first one. The matched passage panel renders as Markdown too. Search snippets and the graph preview stay plain text.
+
 ## v0.13.0 - 2026-12-13
 
 Semantic neighbour edges, document preview in the graph and a realm-style tenant picker.

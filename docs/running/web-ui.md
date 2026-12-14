@@ -1,6 +1,6 @@
 # Web UI
 
-Pages for collections, Markdown upload, search with highlighted snippets and a via line per hit, a graph map of the most linked documents and a query subgraph (`/graph`), documents (numbered Markdown source with the matched chunk marked) and jobs. Two ways to run it:
+Pages for collections, Markdown upload, search with highlighted snippets and a via line per hit, a graph map of the most linked documents and a query subgraph (`/graph`), documents (the rendered Markdown, or `?view=source` for numbered source lines, with the matched chunk marked) and jobs. Two ways to run it:
 
 - `any-rag ui` on your machine: serves the UI over the local database (or the remote, when `remote.url` is set) as one fixed principal, so it refuses a non-loopback listen without `--insecure`. Config: [`examples/web-ui/.any-rag/config.yaml`](../../examples/web-ui/.any-rag/config.yaml) (`127.0.0.1:7880`).
 - `any-rag serve` with the `ui` role (the default roles include it): the shared UI of a [compose](service-compose.md) or [chart](kubernetes.md) deployment. With `auth.oidc.issuer` set it signs users in through the identity provider and needs `ui.session_key` (from `ANY_RAG_UI__SESSION_KEY`) and `auth.oidc.client_id` ([OIDC guide](../guides/oidc-and-access.md)).
@@ -20,3 +20,7 @@ kill "$ui"
 ```
 
 In your own shell run `any-rag ui` and open `http://127.0.0.1:7880`.
+
+## Document page
+
+A document opens in the rendered view: tables, code, quotes, lists, strikethrough, links and task lists. Raw HTML in the Markdown is dropped and `javascript:` links are emptied, so a document can never run script or inject style. The Source link (`?view=source`) shows the numbered Markdown lines instead and Rendered (`?view=rendered`) switches back; both keep the `chunk` and `q` parameters. Opening a search hit highlights the blocks that overlap the matched chunk and scrolls to the first one (`#hit`) in either view. Front matter is shown in its own panel, not in the rendered text. A `mermaid` fence is an ordinary code block for now. Search snippets and the graph preview stay plain text.

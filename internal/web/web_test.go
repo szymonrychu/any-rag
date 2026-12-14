@@ -212,8 +212,8 @@ func TestDocumentViewShowsPublicMetaNotInternal(t *testing.T) {
 func TestDocumentViewHighlightsItsOwnChunkOnly(t *testing.T) {
 	base, c := start(t, &fakeService{}, local(), 0)
 	_, body := get(t, c, base+"/documents/docs/dir/a%20b.md?chunk=c1&q=needle")
-	if !strings.Contains(body, "<mark>Needle</mark>") {
-		t.Errorf("chunk not highlighted: %s", body)
+	if !strings.Contains(body, `<div class="md"><div class="blk" data-l1="1" data-l2="1"><p>the Needle in a haystack</p>`) {
+		t.Errorf("matched passage not rendered as markdown: %s", body)
 	}
 	_, body = get(t, c, base+"/documents/docs/dir/a%20b.md?chunk=other&q=foreign")
 	if strings.Contains(body, "foreign passage") {
@@ -524,9 +524,9 @@ func TestUIUnauthenticatedChallengeNamesMetadataAndScope(t *testing.T) {
 	}
 }
 
-func TestDocumentViewShowsNumberedSourceWithTheChunkLinesMarked(t *testing.T) {
+func TestDocumentSourceViewShowsNumberedSourceWithTheChunkLinesMarked(t *testing.T) {
 	base, c := start(t, &fakeService{}, local(), 0)
-	_, body := get(t, c, base+"/documents/docs/dir/a%20b.md?chunk=c1&q=needle")
+	_, body := get(t, c, base+"/documents/docs/dir/a%20b.md?chunk=c1&q=needle&view=source")
 	for _, want := range []string{`<span data-n="1"># A &lt;b&gt;</span>`, `<span data-n="2" id="hit" class="hl">the Needle in a haystack</span>`, `<span data-n="3">tail</span>`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("source lacks %q: %s", want, body)
@@ -580,5 +580,35 @@ func TestGraphPreviewReturnsDocumentTextAsJSON(t *testing.T) {
 	}
 	if resp, _ := get(t, c, base+"/graph/preview?collection=docs"); resp.StatusCode != http.StatusBadRequest {
 		t.Errorf("preview without path = %d, want 400", resp.StatusCode)
+	}
+}
+
+func TestDocumentPageDefaultsToTheRenderedViewWithTheHitHighlighted(t *testing.T) {
+	base, c := start(t, &fakeService{}, local(), 0)
+	_, body := get(t, c, base+"/documents/docs/dir/a%20b.md?chunk=c1&q=needle")
+	for _, want := range []string{
+		`<div class="blk hl" data-l1="2" data-l2="3" id="hit"><p>the Needle in a haystack`,
+		`<div class="blk" data-l1="1" data-l2="1"><h1`,
+		`href="/documents/docs/dir/a%20b.md?chunk=c1&amp;q=needle&amp;view=source#hit"`,
+		`href="/documents/docs/dir/a%20b.md?chunk=c1&amp;q=needle&amp;view=rendered#hit"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("rendered view lacks %q: %s", want, body)
+		}
+	}
+	if strings.Contains(body, `data-n="1"`) || strings.Contains(body, "style=") {
+		t.Errorf("source lines or inline style in the default view: %s", body)
+	}
+}
+
+func TestDocumentPageSwitchesToSourceAndBack(t *testing.T) {
+	base, c := start(t, &fakeService{}, local(), 0)
+	_, body := get(t, c, base+"/documents/docs/dir/a%20b.md?view=source")
+	if !strings.Contains(body, `<span data-n="2">the Needle in a haystack</span>`) || strings.Contains(body, `class="blk`) {
+		t.Errorf("?view=source did not show the source lines: %s", body)
+	}
+	_, body = get(t, c, base+"/documents/docs/dir/a%20b.md?view=rendered")
+	if !strings.Contains(body, `class="blk`) || strings.Contains(body, `data-n="2"`) {
+		t.Errorf("?view=rendered did not show the rendered view: %s", body)
 	}
 }
