@@ -441,6 +441,12 @@ func (h *handler) search(p rag.Principal, w http.ResponseWriter, r *http.Request
 }
 
 func docURL(collection, path, chunk, query string) string {
+	return docViewURL(collection, path, chunk, query, "")
+}
+
+// docViewURL is docURL with a view parameter (rendered or source) when view is
+// set. The #hit anchor is added only for a chunk.
+func docViewURL(collection, path, chunk, query, view string) string {
 	u := "/documents/" + url.PathEscape(collection) + "/" + escapePath(path)
 	v := url.Values{}
 	if chunk != "" {
@@ -448,6 +454,9 @@ func docURL(collection, path, chunk, query string) string {
 	}
 	if query != "" {
 		v.Set("q", query)
+	}
+	if view != "" {
+		v.Set("view", view)
 	}
 	if len(v) > 0 {
 		u += "?" + v.Encode()
@@ -491,12 +500,13 @@ func (h *handler) document(p rag.Principal, w http.ResponseWriter, r *http.Reque
 		data["Front"] = string(b)
 	}
 	lo, hi := 0, -1
+	chunkID := ""
 	if id := r.URL.Query().Get("chunk"); id != "" {
 		// A chunk of another document is ignored: the page never shows text
 		// outside the document it was asked for.
 		if c, err := h.o.Service.GetChunk(r.Context(), p, rag.ChunkID(id)); err == nil && c.DocumentID == doc.ID {
-			data["Chunk"], data["Passage"] = c, renderMarkdown(c.Text, 0, -1)
-			lo, hi = c.StartLine, c.EndLine
+			data["Chunk"], data["Passage"] = c, renderPassage(c, r.URL.Query().Get("q"))
+			lo, hi, chunkID = c.StartLine, c.EndLine, id
 		}
 	}
 	// The rendered view is the default; source is one link away.
@@ -510,25 +520,11 @@ func (h *handler) document(p rag.Principal, w http.ResponseWriter, r *http.Reque
 	} else if doc.Content != "" {
 		data["Rendered"] = renderMarkdown(doc.Content, lo, hi)
 	}
-	data["RenderedURL"], data["SourceURL"] = viewURL(r, "rendered", lo > 0), viewURL(r, "source", lo > 0)
+	q := r.URL.Query().Get("q")
+	data["RenderedURL"] = docViewURL(ref.Collection, ref.Path, chunkID, q, "rendered")
+	data["SourceURL"] = docViewURL(ref.Collection, ref.Path, chunkID, q, "source")
 	h.render(w, r, http.StatusOK, "document.html", data)
 	return nil
-}
-
-// viewURL is the link to this page in the given view, keeping the chunk and q
-// parameters; hit adds the #hit anchor.
-func viewURL(r *http.Request, view string, hit bool) string {
-	v := url.Values{"view": {view}}
-	for _, k := range []string{"chunk", "q"} {
-		if s := r.URL.Query().Get(k); s != "" {
-			v.Set(k, s)
-		}
-	}
-	u := r.URL.EscapedPath() + "?" + v.Encode()
-	if hit {
-		u += "#hit"
-	}
-	return u
 }
 
 func (h *handler) jobs(p rag.Principal, w http.ResponseWriter, r *http.Request) error {

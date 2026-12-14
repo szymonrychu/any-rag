@@ -68,6 +68,10 @@ func (f *fakeService) GetChunk(_ context.Context, _ rag.Principal, id rag.ChunkI
 	switch id {
 	case "c1":
 		return rag.Chunk{ID: id, DocumentID: "d1", HeadingPath: "A > B", Text: "the Needle in a haystack", StartLine: 2, EndLine: 2}, nil
+	case "code":
+		return rag.Chunk{ID: id, DocumentID: "d1", Kind: rag.KindCode, Lang: "go", Text: "x := \"<b>\" // Needle", StartLine: 2, EndLine: 2}, nil
+	case "item":
+		return rag.Chunk{ID: id, DocumentID: "d1", Kind: rag.KindListItem, Text: "Needle item\n    more text", StartLine: 2, EndLine: 3}, nil
 	case "other":
 		return rag.Chunk{ID: id, DocumentID: "d2", Text: "foreign passage"}, nil
 	}
@@ -212,7 +216,7 @@ func TestDocumentViewShowsPublicMetaNotInternal(t *testing.T) {
 func TestDocumentViewHighlightsItsOwnChunkOnly(t *testing.T) {
 	base, c := start(t, &fakeService{}, local(), 0)
 	_, body := get(t, c, base+"/documents/docs/dir/a%20b.md?chunk=c1&q=needle")
-	if !strings.Contains(body, `<div class="md"><div class="blk" data-l1="1" data-l2="1"><p>the Needle in a haystack</p>`) {
+	if !strings.Contains(body, `<div class="md"><div class="blk" data-l1="1" data-l2="1"><p>the <mark>Needle</mark> in a haystack</p>`) {
 		t.Errorf("matched passage not rendered as markdown: %s", body)
 	}
 	_, body = get(t, c, base+"/documents/docs/dir/a%20b.md?chunk=other&q=foreign")
@@ -610,5 +614,37 @@ func TestDocumentPageSwitchesToSourceAndBack(t *testing.T) {
 	_, body = get(t, c, base+"/documents/docs/dir/a%20b.md?view=rendered")
 	if !strings.Contains(body, `class="blk`) || strings.Contains(body, `data-n="2"`) {
 		t.Errorf("?view=rendered did not show the rendered view: %s", body)
+	}
+}
+
+func TestDocumentPassageRendersCodeAndListItemChunksByKind(t *testing.T) {
+	base, c := start(t, &fakeService{}, local(), 0)
+	_, body := get(t, c, base+"/documents/docs/dir/a%20b.md?chunk=code&q=needle")
+	for _, want := range []string{`<pre><code class="language-go">x := &#34;&lt;b&gt;&#34; // <mark>Needle</mark></code></pre>`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("code passage lacks %q: %s", want, body)
+		}
+	}
+	_, body = get(t, c, base+"/documents/docs/dir/a%20b.md?chunk=item&q=needle")
+	if !strings.Contains(body, `<li><mark>Needle</mark> item`) || !strings.Contains(body, "more text") {
+		t.Errorf("list item passage not a list: %s", body)
+	}
+}
+
+func TestDocumentViewSwitchKeepsQueryAndSkipsHitWithoutChunk(t *testing.T) {
+	base, c := start(t, &fakeService{}, local(), 0)
+	for _, u := range []string{"/documents/docs/dir/a%20b.md?q=needle", "/documents/docs/dir/a%20b.md?q=needle&view=bogus"} {
+		_, body := get(t, c, base+u)
+		for _, want := range []string{
+			`href="/documents/docs/dir/a%20b.md?q=needle&amp;view=source"`,
+			`href="/documents/docs/dir/a%20b.md?q=needle&amp;view=rendered" class="cur" aria-current="true"`,
+		} {
+			if !strings.Contains(body, want) {
+				t.Errorf("%s lacks %q: %s", u, want, body)
+			}
+		}
+		if strings.Contains(body, "view=source#hit") || strings.Contains(body, `data-n="1"`) {
+			t.Errorf("%s: hit anchor without a chunk, or not the rendered view: %s", u, body)
+		}
 	}
 }

@@ -2,7 +2,10 @@ package web
 
 import (
 	"bytes"
+	"html"
 	"html/template"
+	"io"
+	"log/slog"
 	"sort"
 	"strconv"
 	"strings"
@@ -16,6 +19,7 @@ import (
 	"github.com/yuin/goldmark/util"
 
 	"github.com/szymonrychu/any-rag/internal/markdown"
+	"github.com/szymonrychu/any-rag/internal/rag"
 )
 
 // blockKind is the wrapper the renderer puts around every top-level block. A
@@ -72,12 +76,15 @@ var mdRenderer = goldmark.New(
 		extension.Linkify,
 		extension.TaskList,
 	),
-	goldmark.WithParserOptions(parser.WithASTTransformers(util.Prioritized(blockTransformer{}, 100))),
+	goldmark.WithParserOptions(parser.WithASTTransformers(
+		util.Prioritized(blockTransformer{}, 100),
+		util.Prioritized(urlTransformer{}, 200),
+	)),
 	goldmark.WithRendererOptions(renderer.WithNodeRenderers(util.Prioritized(blockRenderer{}, 100))),
 	// No html.WithUnsafe: raw HTML is dropped and dangerous URLs are emptied.
 )
 
-// renderMarkdown renders stored markdown to HTML. It is the only place the UI
+// renderMarkdown renders stored markdown to HTML. With renderPassage it is the only place the UI
 // produces template.HTML. Each top-level block is wrapped in a div carrying
 // its source lines (data-l1, data-l2) numbered as the chunker numbers them,
 // front matter lines included. Blocks overlapping lines lo to hi (1-based,
@@ -85,21 +92,196 @@ var mdRenderer = goldmark.New(
 // Front matter is not rendered: the page shows it in its own panel.
 func renderMarkdown(content string, lo, hi int) template.HTML {
 	norm := markdown.Normalize([]byte(content))
-	fmLines := bytes.Count(norm[:markdown.FrontMatterLen(norm)], []byte("\n"))
+	fmLen := markdown.FrontMatterLen(norm)
+	fmLines := bytes.Count(norm[:fmLen], []byte("\n"))
+	if fmLen > 0 && norm[fmLen-1] != '\n' {
+		fmLines++ // the closing fence ends the text without a newline
+	}
 	// Render the text with only its line endings normalised: Normalize also
 	// trims trailing spaces, which would lose hard line breaks. The line
 	// numbers are the same either way.
 	body := []byte(strings.ReplaceAll(strings.ReplaceAll(strings.TrimPrefix(content, "\ufeff"), "\r\n", "\n"), "\r", "\n"))
 	for range fmLines {
-		body = body[bytes.IndexByte(body, '\n')+1:]
+		i := bytes.IndexByte(body, '\n')
+		if i < 0 {
+			body = nil
+			break
+		}
+		body = body[i+1:]
 	}
+	return convertMarkdown(mdRenderer.Convert, body, hitRange{lo, hi, fmLines})
+}
+
+// converter is goldmark's Convert, a parameter so the failure path is testable.
+type converter func(src []byte, w io.Writer, opts ...parser.ParseOption) error
+
+// convertMarkdown runs conv over body. When it fails the source is shown in an
+// escaped pre block, so content is never silently hidden.
+func convertMarkdown(conv converter, body []byte, hr hitRange) template.HTML {
 	pc := parser.NewContext()
-	pc.Set(hitKey, hitRange{lo, hi, fmLines})
+	pc.Set(hitKey, hr)
 	var buf bytes.Buffer
-	if err := mdRenderer.Convert(body, &buf, parser.WithContext(pc)); err != nil {
-		return ""
+	if err := conv(body, &buf, parser.WithContext(pc)); err != nil {
+		slog.Warn("markdown render failed", "error", err)
+		return template.HTML("<pre>" + html.EscapeString(string(body)) + "</pre>\n") //nolint:gosec // escaped
 	}
 	return template.HTML(buf.String()) //nolint:gosec // goldmark without WithUnsafe drops raw HTML and empties dangerous URLs
+}
+
+// renderPassage renders the text of one chunk, with the words of query marked.
+// Chunk text is not a whole document: it has no front matter, and the chunker
+// stores code without its fences and a list item without its marker, so the
+// kind decides how it is shown. Code is an escaped pre block, a list item gets
+// a marker back (asListItem) and the rest is Markdown.
+func renderPassage(c rag.Chunk, query string) template.HTML {
+	if c.Kind == rag.KindCode {
+		var sb strings.Builder
+		sb.WriteString("<pre><code")
+		if c.Lang != "" {
+			sb.WriteString(` class="language-` + html.EscapeString(string(c.Lang)) + `"`)
+		}
+		marked, _ := markText(c.Text, query)
+		sb.WriteString(">" + marked + "</code></pre>\n")
+		return template.HTML(sb.String()) //nolint:gosec // escaped by markText
+	}
+	src := c.Text
+	if c.Kind == rag.KindListItem {
+		src = asListItem(src)
+	}
+	h := convertMarkdown(mdRenderer.Convert, []byte(src), hitRange{0, -1, 0})
+	return template.HTML(markHTML(string(h), query)) //nolint:gosec // only <mark> is added, to escaped text
+}
+
+// asListItem turns the stored text of a list item (its marker is cut off, the
+// continuation lines keep their original indentation) back into a one-item
+// bullet list. The continuation lines are dedented to their common indent and
+// then indented to the item content, so a wide marker such as "10. " cannot
+// turn them into an indented code block.
+func asListItem(text string) string {
+	lines := strings.Split(text, "\n")
+	indent := -1
+	for _, l := range lines[1:] {
+		if strings.TrimSpace(l) == "" {
+			continue
+		}
+		if n := len(l) - len(strings.TrimLeft(l, " \t")); indent < 0 || n < indent {
+			indent = n
+		}
+	}
+	var sb strings.Builder
+	sb.WriteString("- " + lines[0])
+	for _, l := range lines[1:] {
+		sb.WriteByte('\n')
+		if strings.TrimSpace(l) != "" {
+			sb.WriteString("  " + l[indent:])
+		}
+	}
+	return sb.String()
+}
+
+// markText escapes text and wraps the matches of the query words in mark. It
+// reports whether anything matched. The words are split and matched as in the
+// search snippets (highlight).
+func markText(text, query string) (string, bool) {
+	var sb strings.Builder
+	found := false
+	for _, s := range highlight(text, query) {
+		if s.Match {
+			found = true
+			sb.WriteString("<mark>" + html.EscapeString(s.Text) + "</mark>")
+		} else {
+			sb.WriteString(html.EscapeString(s.Text))
+		}
+	}
+	return sb.String(), found
+}
+
+// markHTML marks the query words in the text runs of rendered HTML, never in
+// tags or attributes. A run is unescaped to match, so an entity cannot be
+// split by a match, and escaped again; runs without a match are kept as they
+// are.
+func markHTML(h, query string) string {
+	var out strings.Builder
+	for len(h) > 0 {
+		i := strings.IndexByte(h, '<')
+		if i != 0 { // a text run
+			if i < 0 {
+				i = len(h)
+			}
+			if marked, ok := markText(html.UnescapeString(h[:i]), query); ok {
+				out.WriteString(marked)
+			} else {
+				out.WriteString(h[:i])
+			}
+			h = h[i:]
+			continue
+		}
+		end := strings.IndexByte(h, '>') // a tag: goldmark escapes any > inside it
+		if end < 0 {
+			end = len(h) - 1
+		}
+		out.WriteString(h[:end+1])
+		h = h[end+1:]
+	}
+	return out.String()
+}
+
+// urlTransformer empties the destination of links and images whose scheme can
+// run script or carry a payload. goldmark's own check lets data:image/...
+// through, and it looks at the destination before entities are resolved. An
+// autolink with such a scheme becomes plain text.
+type urlTransformer struct{}
+
+func (urlTransformer) Transform(doc *ast.Document, reader text.Reader, _ parser.Context) {
+	var autos []*ast.AutoLink
+	_ = ast.Walk(doc, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
+		if !entering {
+			return ast.WalkContinue, nil
+		}
+		switch v := n.(type) {
+		case *ast.Link:
+			if blockedURL(v.Destination) {
+				v.Destination = nil
+			}
+		case *ast.Image:
+			if blockedURL(v.Destination) {
+				v.Destination = nil
+			}
+		case *ast.AutoLink:
+			if blockedURL(v.URL(reader.Source())) {
+				autos = append(autos, v)
+			}
+		}
+		return ast.WalkContinue, nil
+	})
+	for _, a := range autos {
+		parent := a.Parent()
+		if t, ok := a.FirstChild().(*ast.Text); ok {
+			a.RemoveChild(a, t)
+			parent.ReplaceChild(parent, a, t)
+		} else {
+			parent.RemoveChild(parent, a)
+		}
+	}
+}
+
+// blockedURL reports whether dest, as a browser will read it (backslash
+// escapes and entities resolved, whitespace and control characters dropped),
+// has a scheme the UI never links to.
+func blockedURL(dest []byte) bool {
+	s := html.UnescapeString(string(util.UnescapePunctuations(dest)))
+	s = strings.ToLower(strings.Map(func(r rune) rune {
+		if r <= ' ' || r == 0x7f {
+			return -1
+		}
+		return r
+	}, s))
+	for _, p := range []string{"javascript:", "vbscript:", "data:", "file:"} {
+		if strings.HasPrefix(s, p) {
+			return true
+		}
+	}
+	return false
 }
 
 func (blockTransformer) Transform(doc *ast.Document, reader text.Reader, pc parser.Context) {

@@ -1,6 +1,8 @@
 package web
 
 import (
+	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -8,7 +10,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/yuin/goldmark/parser"
+
 	"github.com/szymonrychu/any-rag/internal/markdown"
+	"github.com/szymonrychu/any-rag/internal/rag"
 )
 
 var blockRE = regexp.MustCompile(`<div class="blk( hl)?" data-l1="(\d+)" data-l2="(\d+)"( id="hit")?>`)
@@ -144,6 +149,131 @@ func TestRenderHighlightCoversChunkerRanges(t *testing.T) {
 					t.Errorf("%s chunk %d (lines %d-%d): line %d not in a highlighted block", filepath.Base(f), c.Ordinal, c.StartLine, c.EndLine, l)
 				}
 			}
+		}
+	}
+}
+
+func TestRenderFrontMatterOnlyDocumentHasNoBody(t *testing.T) {
+	for _, src := range []string{"---\na: 1\n---", "---\na: 1\n---\n", "---\na: 1\n---\n\n"} {
+		if out := string(renderMarkdown(src, 0, -1)); strings.TrimSpace(out) != "" {
+			t.Errorf("%q rendered %q, want nothing", src, out)
+		}
+	}
+	got := blocksOf(t, string(renderMarkdown("---\na: 1\n---\nbody", 4, 4)))
+	if len(got) != 1 || got[0].l1 != 4 || !got[0].hl {
+		t.Errorf("blocks after front matter = %+v", got)
+	}
+}
+
+func TestRenderPassageKeepsFrontMatterLookingLines(t *testing.T) {
+	text := "---\nkey: value\n---"
+	if out := string(renderPassage(rag.Chunk{Kind: rag.KindParagraph, Text: text}, "")); !strings.Contains(out, "key: value") {
+		t.Errorf("passage lost its first lines: %s", out)
+	}
+	if out := string(renderMarkdown(text+"\nbody\n", 0, -1)); strings.Contains(out, "key: value") {
+		t.Errorf("document front matter rendered: %s", out)
+	}
+}
+
+func TestRenderPassageShowsCodeEscapedAndMarked(t *testing.T) {
+	c := rag.Chunk{Kind: rag.KindCode, Lang: "go", Text: "# not a heading\nx := \"<b>\" // Needle"}
+	out := string(renderPassage(c, "needle"))
+	for _, want := range []string{`<pre><code class="language-go">`, "# not a heading", "&lt;b&gt;", "<mark>Needle</mark>"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in %s", want, out)
+		}
+	}
+	if strings.Contains(out, "<h1") || strings.Contains(out, "<b>") {
+		t.Errorf("code was rendered as markup: %s", out)
+	}
+	if out := string(renderPassage(rag.Chunk{Kind: rag.KindCode, Text: "x"}, "")); !strings.Contains(out, "<pre><code>x</code></pre>") {
+		t.Errorf("code without a language = %s", out)
+	}
+}
+
+func TestRenderPassageListItemIsAListNotCode(t *testing.T) {
+	// The stored text of "10. needle item" plus a continuation line: the marker
+	// is gone and the continuation keeps its four spaces.
+	c := rag.Chunk{Kind: rag.KindListItem, Text: "needle item\n    more text"}
+	out := string(renderPassage(c, "needle"))
+	if !strings.Contains(out, "<li><mark>needle</mark> item") || !strings.Contains(out, "more text") || strings.Contains(out, "<pre") {
+		t.Errorf("list item passage = %s", out)
+	}
+}
+
+
+func TestRenderPassageMarksTextNotMarkup(t *testing.T) {
+	out := string(renderPassage(rag.Chunk{Kind: rag.KindParagraph, Text: "see [example](http://example.com/x) & more"}, "example amp"))
+	for _, want := range []string{`<a href="http://example.com/x"><mark>example</mark></a>`, "&amp; more"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in %s", want, out)
+		}
+	}
+	if strings.Contains(out, "<mark>amp") {
+		t.Errorf("an entity was marked: %s", out)
+	}
+}
+
+func TestRenderFallsBackToEscapedSourceWhenConvertFails(t *testing.T) {
+	failing := func([]byte, io.Writer, ...parser.ParseOption) error { return errors.New("boom") }
+	out := string(convertMarkdown(failing, []byte("<b>x</b> & y\n"), hitRange{0, -1, 0}))
+	if out != "<pre>&lt;b&gt;x&lt;/b&gt; &amp; y\n</pre>\n" {
+		t.Errorf("fallback = %q", out)
+	}
+}
+
+var unsafeURLRE = regexp.MustCompile(`(?i)(href|src)="[^"]*(javascript|vbscript|data):`)
+
+func TestRenderEmptiesDangerousURLs(t *testing.T) {
+	for _, src := range []string{
+		"[x](data:text/html,hi)",
+		"![i](data:image/png;base64,AAAA)",
+		"![i](DATA:image/gif;base64,AAAA)",
+		"<data:text/html,hi>",
+		"<javascript:alert(1)>",
+		"![](javascript:alert(1))",
+		"[x](javascript&#58;alert(1))",
+		"[x](JaVa&#x73;cript:alert(1))",
+		"[x](data&colon;text/html,hi)",
+		"[x](<java&#9;script:alert(1)>)",
+		"[x][r]\n\n[r]: javascript:alert(1)",
+	} {
+		out := string(renderMarkdown(src+"\n", 0, -1))
+		if unsafeURLRE.MatchString(out) {
+			t.Errorf("%q: dangerous URL survived in %s", src, out)
+		}
+	}
+	// A normal link and image are kept.
+	out := string(renderMarkdown("[x](https://example.com/a) ![i](/img.png)\n", 0, -1))
+	if !strings.Contains(out, `href="https://example.com/a"`) || !strings.Contains(out, `src="/img.png"`) {
+		t.Errorf("safe URLs were emptied: %s", out)
+	}
+}
+
+// Link reference definitions belong to no block: a range on them highlights
+// nothing, a range reaching the next block highlights that block.
+func TestRenderHighlightWithLeadingLinkDefinitions(t *testing.T) {
+	src := "[a]: https://example.com\n\n# Title\n\ntext [a]\n"
+	got := blocksOf(t, string(renderMarkdown(src, 1, 1)))
+	if len(got) != 2 || got[0].l1 != 3 || got[0].hl || got[1].hl {
+		t.Errorf("range on the definition: blocks = %+v", got)
+	}
+	got = blocksOf(t, string(renderMarkdown(src, 1, 3)))
+	if len(got) != 2 || !got[0].hl || !got[0].hit || got[1].hl {
+		t.Errorf("range 1-3: blocks = %+v", got)
+	}
+}
+
+func TestAsListItem(t *testing.T) {
+	for _, c := range []struct{ in, want string }{
+		{"one", "- one"},
+		{"one\n    two", "- one\n  two"},
+		{"one\n  - a\n    - b", "- one\n  - a\n    - b"},
+		{"one\n\n   para", "- one\n\n  para"},
+		{"[ ] todo", "- [ ] todo"},
+	} {
+		if got := asListItem(c.in); got != c.want {
+			t.Errorf("asListItem(%q) = %q, want %q", c.in, got, c.want)
 		}
 	}
 }

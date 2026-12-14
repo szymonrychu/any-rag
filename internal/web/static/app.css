@@ -179,7 +179,7 @@ dd { overflow-wrap: anywhere; }
 /* rendered markdown */
 .views { display: flex; gap: 4px; margin: 0 0 8px; }
 .views a { padding: 2px 10px; border-radius: 5px; color: var(--muted); }
-.views a.on { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.views a.cur { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
 .md { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg); padding: 4px 16px; line-height: 1.6; overflow-wrap: anywhere; }
 .passage .md { background: none; border: 0; padding: 0; }
 .md .blk { margin: 0; padding: 2px 8px; border-left: 3px solid transparent; scroll-margin-top: 40vh; }

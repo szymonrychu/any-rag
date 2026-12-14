@@ -5,6 +5,7 @@
 ### Added
 
 - Web UI: the document page renders the stored Markdown (goldmark with tables, strikethrough, linkify and task lists; raw HTML dropped, dangerous URLs emptied, table alignment through `align` attributes so the CSP is unchanged). It is the default view; `?view=source` shows the numbered source lines and `?view=rendered` switches back, with plain links that keep `chunk` and `q`. A search hit highlights the blocks that overlap the matched chunk (`class="hl"`, each block carries `data-l1` and `data-l2`, the same line numbers as the chunker) and `#hit` anchors the first one. The matched passage panel renders as Markdown too. Search snippets and the graph preview stay plain text.
+- Web UI: the document page view switch marks the current view with `class="cur"` and `aria-current="true"`, leaving `class="on"` to the sidebar. The matched passage renders by chunk kind (code as an escaped code block, a list item as a list item) and marks the query words again; it skips front matter handling. Links, images and autolinks with `data:`, `javascript:`, `vbscript:` or `file:` destinations are emptied (entities resolved first). A document that is only front matter shows "No stored content", and a render failure shows the escaped source instead of hiding it.
 
 ## v0.13.0 - 2026-12-13
 
