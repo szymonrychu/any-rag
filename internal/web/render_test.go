@@ -71,6 +71,18 @@ func TestRenderEmptiesJavascriptLink(t *testing.T) {
 	}
 }
 
+func TestRenderBlockedAutolinkIsPlainText(t *testing.T) {
+	for _, label := range []string{"javascript:alert(1)", "data:text/html,hi"} {
+		out := string(renderMarkdown("<"+label+">\n", 0, -1))
+		if strings.Contains(out, "href") || strings.Contains(out, "<a") {
+			t.Errorf("%q still a link: %s", label, out)
+		}
+		if !strings.Contains(out, label) {
+			t.Errorf("label %q missing from %s", label, out)
+		}
+	}
+}
+
 func TestRenderBlockLinesAndHit(t *testing.T) {
 	src := "# Title\n\npara one\nstill one\n\n```go\nx := 1\n\ny := 2\n```\n\n- a\n- b\n\n---\n\nlast\n"
 	want := [][2]int{{1, 1}, {3, 4}, {6, 10}, {12, 13}, {15, 15}, {17, 17}}

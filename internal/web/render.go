@@ -254,14 +254,10 @@ func (urlTransformer) Transform(doc *ast.Document, reader text.Reader, _ parser.
 		}
 		return ast.WalkContinue, nil
 	})
+	src := reader.Source()
 	for _, a := range autos {
 		parent := a.Parent()
-		if t, ok := a.FirstChild().(*ast.Text); ok {
-			a.RemoveChild(a, t)
-			parent.ReplaceChild(parent, a, t)
-		} else {
-			parent.RemoveChild(parent, a)
-		}
+		parent.ReplaceChild(parent, a, ast.NewString(append([]byte(nil), a.Label(src)...)))
 	}
 }
 
