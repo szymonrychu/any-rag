@@ -49,4 +49,6 @@ must_fail --set ingress.enabled=true
 must_fail --set database.driver=postgres
 must_fail --set replicaCount=2
 must_fail --set unknown=1
+must_fail --set config.ui.session_ttl=soon
+helm template rel $chart $base --set config.ui.session_ttl=300000ms >/dev/null 2>&1 || { echo "config.ui.session_ttl=300000ms must render" >&2; exit 1; }
 echo "chart ok"
