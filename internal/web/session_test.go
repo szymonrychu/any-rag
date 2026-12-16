@@ -196,7 +196,9 @@ func TestPostAfterSessionEndSaysSoAndKeepsNothing(t *testing.T) {
 	}
 }
 
-func TestPostAfterSessionEndWithoutCSRFGetsThePlain401(t *testing.T) {
+// The ended page echoes nothing, so it is answered without reading the body
+// or checking the CSRF token: a request with no valid token gets the same page.
+func TestPostAfterSessionEndWithoutCSRFGetsTheSamePage(t *testing.T) {
 	e := endedWith(t, loginOpt{})
 	csrf := e.csrf(t)
 	for name, c := range map[string]struct {
@@ -208,8 +210,8 @@ func TestPostAfterSessionEndWithoutCSRFGetsThePlain401(t *testing.T) {
 		"cross-site":  {url.Values{"csrf": {csrf}, "note": {"x"}}, []string{"Sec-Fetch-Site", "cross-site"}},
 	} {
 		resp, body := e.postRaw(t, "/_test/post", c.form, c.hdr...)
-		if resp.StatusCode != http.StatusUnauthorized || strings.Contains(body, "sign-in ended") || !strings.Contains(body, "unauthenticated") {
-			t.Errorf("%s: %d, want the plain 401: %s", name, resp.StatusCode, body)
+		if resp.StatusCode != http.StatusUnauthorized || !strings.Contains(body, "Your sign-in ended") || strings.Contains(body, "posted") {
+			t.Errorf("%s: %d, want the sign-in ended page: %s", name, resp.StatusCode, body)
 		}
 	}
 }

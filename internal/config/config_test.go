@@ -163,7 +163,7 @@ func TestSessionTTLBounds(t *testing.T) {
 		{"4m59s", "ui.session_ttl"},
 		{"24h1s", "ui.session_ttl"},
 		{"0s", "ui.session_ttl"},
-		{"1m", "between 5m and 24h"},
+		{"1m", "between 5m0s and 24h0m0s"},
 		{"soon", "session_ttl"},
 	} {
 		t.Run(tc.value, func(t *testing.T) {
