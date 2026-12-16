@@ -67,13 +67,6 @@ func TestRenderDropsRawHTML(t *testing.T) {
 	}
 }
 
-func TestRenderEmptiesJavascriptLink(t *testing.T) {
-	out := string(renderMarkdown("[x](javascript:alert(1))\n", 0, -1))
-	if strings.Contains(out, "javascript:") || !strings.Contains(out, `href=""`) {
-		t.Errorf("javascript link not emptied: %s", out)
-	}
-}
-
 func TestRenderBlockedAutolinkIsPlainText(t *testing.T) {
 	for _, label := range []string{"javascript:alert(1)", "data:text/html,hi"} {
 		out := string(renderMarkdown("<"+label+">\n", 0, -1))
@@ -236,40 +229,69 @@ func TestRenderFallsBackToEscapedSourceWhenConvertFails(t *testing.T) {
 	}
 }
 
-var unsafeURLRE = regexp.MustCompile(`(?i)(href|src)="[^"]*(javascript|vbscript|data|file):`)
-
-func TestRenderEmptiesDangerousURLs(t *testing.T) {
-	for _, src := range []string{
-		"[x](data:text/html,hi)",
-		"![i](data:image/png;base64,AAAA)",
-		"![i](DATA:image/gif;base64,AAAA)",
-		"<data:text/html,hi>",
-		"<javascript:alert(1)>",
-		"![](javascript:alert(1))",
-		"[x](javascript&#58;alert(1))",
-		"[x](JaVa&#x73;cript:alert(1))",
-		"[x](data&colon;text/html,hi)",
-		"[x](<java&#9;script:alert(1)>)",
-		"[x][r]\n\n[r]: javascript:alert(1)",
-		"[x](vbscript:msgbox(1))",
-		"[x](VBScript:msgbox(1))",
-		"[x](file:///etc/passwd)",
-		"[x](FILE:///etc/passwd)",
-		"![i](file:///etc/passwd)",
-		"![i](VbScript:x)",
-		"<vbscript:msgbox(1)>",
-		"<file:///etc/passwd>",
-		"[x](fi&#10;le:///etc/passwd)",
+// goldmark's own IsDangerousURL already empties plain javascript:, vbscript:,
+// file: and data: links, so a plain case alone cannot pin urlTransformer. The
+// obfuscated forms pass goldmark's check (an entity or a control character
+// hides the scheme, or data:image/... is allowed) and are emptied only by
+// urlTransformer. Control characters that cannot sit in a link destination are
+// written as entities.
+func TestRenderBlocksDangerousURLs(t *testing.T) {
+	const emptied = `<a href="">x</a>`
+	for _, c := range []struct{ src, want string }{
+		// Blocked links.
+		{"[x](javascript:alert(1))", emptied},
+		{"[x](JaVaScRiPt:alert(1))", emptied},
+		{"[x](<java&#9;script:alert(1)>)", emptied},
+		{"[x](<java&#10;script:alert(1)>)", emptied},
+		{"[x](<java&#1;script:alert(1)>)", emptied},
+		{"[x](<java\x00script:alert(1)>)", emptied},
+		{"[x](<&#1;javascript:alert(1)>)", emptied},
+		{"[x](< javascript:alert(1)>)", emptied},
+		{"[x](javascript&#58;alert(1))", emptied},
+		{"[x](JaVa&#x73;cript:alert(1))", emptied},
+		{"[x](javascript&colon;alert(1))", emptied},
+		{"[x](vbscript:msgbox(1))", emptied},
+		{"[x](VBScript:msgbox(1))", emptied},
+		{"[x](<vb&#9;script:x>)", emptied},
+		{"[x](file:///etc/passwd)", emptied},
+		{"[x](FILE:///etc/passwd)", emptied},
+		{"[x](fi&#10;le:///etc/passwd)", emptied},
+		{"[x](data:text/html,hi)", emptied},
+		{"[x](data&colon;text/html,hi)", emptied},
+		{"[x](data:image/png;base64,AAAA)", emptied},
+		{"[x](DATA:image/gif;base64,AAAA)", emptied},
+		{"[x][r]\n\n[r]: javascript:alert(1)", emptied},
+		// Blocked images lose the img element and keep the alt text.
+		{"![i](data:image/png;base64,AAAA)", "<p>i</p>"},
+		{"![i](DATA:image/gif;base64,AAAA)", "<p>i</p>"},
+		{"![i](file:///etc/passwd)", "<p>i</p>"},
+		{"![i](VbScript:x)", "<p>i</p>"},
+		{"![](javascript:alert(1))", "<p></p>"},
+		// Blocked autolinks become their label as plain text.
+		{"<javascript:alert(1)>", "<p>javascript:alert(1)</p>"},
+		{"<data:text/html,hi>", "<p>data:text/html,hi</p>"},
+		{"<vbscript:msgbox(1)>", "<p>vbscript:msgbox(1)</p>"},
+		{"<file:///etc/passwd>", "<p>file:///etc/passwd</p>"},
+		// Allowed URLs are kept exactly.
+		{"[x](https://example.com/a)", `<a href="https://example.com/a">x</a>`},
+		{"[x](http://example.com/?q=javascript:x)", `<a href="http://example.com/?q=javascript:x">x</a>`},
+		{"[x](/docs/javascript:x)", `<a href="/docs/javascript:x">x</a>`},
+		{"[x](relative/path.md)", `<a href="relative/path.md">x</a>`},
+		{"[x](./file:x)", `<a href="./file:x">x</a>`},
+		{"[x](#frag)", `<a href="#frag">x</a>`},
+		{"[x](#javascript:x)", `<a href="#javascript:x">x</a>`},
+		{"[x](mailto:a@example.com)", `<a href="mailto:a@example.com">x</a>`},
+		{`[x](da\ta:text/html,hi)`, `<a href="da%5Cta:text/html,hi">x</a>`}, // a backslash before a letter is not an escape
+		{"![i](/img.png)", `<img src="/img.png" alt="i">`},
 	} {
-		out := string(renderMarkdown(src+"\n", 0, -1))
-		if unsafeURLRE.MatchString(out) {
-			t.Errorf("%q: dangerous URL survived in %s", src, out)
+		out := string(renderMarkdown(c.src+"\n", 0, -1))
+		if !strings.Contains(out, c.want) {
+			t.Errorf("%q: want %s in %s", c.src, c.want, out)
 		}
-	}
-	// A normal link and image are kept.
-	out := string(renderMarkdown("[x](https://example.com/a) ![i](/img.png)\n", 0, -1))
-	if !strings.Contains(out, `href="https://example.com/a"`) || !strings.Contains(out, `src="/img.png"`) {
-		t.Errorf("safe URLs were emptied: %s", out)
+		if !strings.Contains(c.want, "<a") && !strings.Contains(c.want, "<img") &&
+			(strings.Contains(out, "<a") || strings.Contains(out, "<img")) {
+			t.Errorf("%q: link or image survived in %s", c.src, out)
+		}
 	}
 }
 
@@ -350,69 +372,6 @@ func TestRenderPassageQuotedTableAndItem(t *testing.T) {
 		}
 		if strings.Contains(out, "<p>|") {
 			t.Errorf("%q: table rendered as a paragraph: %s", c.src, out)
-		}
-	}
-}
-
-// goldmark's own IsDangerousURL already empties plain javascript:, vbscript:,
-// file: and data: links, so the render test alone cannot pin urlTransformer.
-// These forms pass goldmark's check (an entity or a control character hides the
-// scheme, or data:image/... is allowed) and are emptied only by urlTransformer.
-func TestRenderEmptiesObfuscatedURLsExactly(t *testing.T) {
-	for _, src := range []string{
-		"[x](javascript&#58;alert(1))",
-		"[x](JaVa&#x73;cript:alert(1))",
-		"[x](data&colon;text/html,hi)",
-		"[x](<java&#9;script:alert(1)>)",
-		"[x](fi&#10;le:///etc/passwd)",
-		"[x](data:image/png;base64,AAAA)",
-	} {
-		out := string(renderMarkdown(src+"\n", 0, -1))
-		if !strings.Contains(out, `<a href="">x</a>`) {
-			t.Errorf("%q: href not emptied in %s", src, out)
-		}
-	}
-}
-
-func TestBlockedURL(t *testing.T) {
-	for _, c := range []struct {
-		in   string
-		want bool
-	}{
-		{"javascript:alert(1)", true},
-		{"JaVaScRiPt:alert(1)", true},
-		{"java\tscript:alert(1)", true},
-		{"java\nscript:alert(1)", true},
-		{"java\x00script:alert(1)", true},
-		{"\x01javascript:alert(1)", true},
-		{" javascript:alert(1)", true},
-		{"javascript&#58;alert(1)", true},
-		{"java&#9;script:alert(1)", true},
-		{"JaVa&#x73;cript:alert(1)", true},
-		{"javascript&colon;alert(1)", true},
-		{"vbscript:msgbox(1)", true},
-		{"VBScript:msgbox(1)", true},
-		{"vb\tscript:x", true},
-		{"file:///etc/passwd", true},
-		{"FILE:///etc/passwd", true},
-		{"fi&#10;le:///etc/passwd", true},
-		{"fi\nle:///etc/passwd", true},
-		{"data:text/html,hi", true},
-		{"data:image/png;base64,AAAA", true},
-		{"DATA:image/gif;base64,AAAA", true},
-		{"da\\ta:text/html,hi", false}, // a backslash before a letter is not an escape
-		{"https://example.com/a", false},
-		{"http://example.com/?q=javascript:x", false},
-		{"/docs/javascript:x", false},
-		{"relative/path.md", false},
-		{"./file:x", false},
-		{"#frag", false},
-		{"#javascript:x", false},
-		{"mailto:a@example.com", false},
-		{"", false},
-	} {
-		if got := blockedURL([]byte(c.in)); got != c.want {
-			t.Errorf("blockedURL(%q) = %v, want %v", c.in, got, c.want)
 		}
 	}
 }
