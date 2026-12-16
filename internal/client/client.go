@@ -43,6 +43,7 @@ type Service struct {
 	poll  time.Duration
 	// tenant is the tenant selection sent as rag.TenantHeader; "" sends none.
 	tenant string
+	login  *login.Source
 }
 
 // WithTenant returns a copy that sends tenant as rag.TenantHeader on every
@@ -59,6 +60,10 @@ type Option func(*Service)
 
 // WithHTTPClient replaces the HTTP client (tests, custom transports).
 func WithHTTPClient(hc *http.Client) Option { return func(s *Service) { s.hc = hc } }
+
+// WithLogin sends the token of the cached login, asked for per request, when
+// the client has no static token.
+func WithLogin(src *login.Source) Option { return func(s *Service) { s.login = src } }
 
 // WithPollInterval sets how often a waiting ingest re-reads its jobs.
 func WithPollInterval(d time.Duration) Option { return func(s *Service) { s.poll = d } }
@@ -84,6 +89,9 @@ func New(rawURL, token string, opts ...Option) (*Service, error) {
 	// Never follow redirects: Go keeps Authorization on same-host redirects, so
 	// an https remote redirecting to http would leak the token.
 	hc := *s.hc
+	if s.login != nil && token == "" {
+		hc.Transport = &login.Transport{Source: s.login, Base: hc.Transport}
+	}
 	hc.CheckRedirect = func(req *http.Request, _ []*http.Request) error {
 		return fmt.Errorf("remote redirected to %s: redirects are refused", req.URL.Redacted())
 	}
@@ -109,32 +117,28 @@ func defaultHTTPClient() *http.Client {
 }
 
 // Open is how the CLI turns a configured remote.url into a service. The
-// returned principal is zero: the remote knows who the caller is.
+// returned principal is zero: the remote knows who the caller is. A token in
+// remote.token is sent as it is; otherwise each request carries the token of
+// 'any-rag login', refreshed when needed.
 func Open(cfg *config.Config) (rag.Service, rag.Principal, error) {
-	token := cfg.Remote.Token
-	if token == "" {
-		var err error
-		if token, err = cachedToken(cfg); err != nil {
-			return nil, rag.Principal{}, err
-		}
+	var opts []Option
+	if c, err := login.DefaultCache(); err == nil { // no user config dir means no cache to read
+		opts = append(opts, WithLogin(login.NewSource(c, cfg.Remote.URL, login.Params{Issuer: cfg.Auth.OIDC.Issuer, ClientID: cfg.Auth.OIDC.ClientID})))
 	}
-	s, err := New(cfg.Remote.URL, token)
+	s, err := New(cfg.Remote.URL, cfg.Remote.Token, opts...)
 	if err != nil {
 		return nil, rag.Principal{}, err
 	}
 	return s, rag.Principal{}, nil
 }
 
-// cachedToken is the token 'any-rag login' stored for remote.url, refreshed
-// when it has expired; "" when none is cached.
-func cachedToken(cfg *config.Config) (string, error) {
-	c, err := login.DefaultCache()
-	if err != nil {
-		return "", nil // no user config dir, so no cache to read
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	return login.Token(ctx, c, cfg.Remote.URL, login.Params{Issuer: cfg.Auth.OIDC.Issuer, ClientID: cfg.Auth.OIDC.ClientID})
+// loginRequired is ErrLoginRequired as a refusal, so that every frontend shows
+// its text as it is.
+type loginRequired struct{}
+
+func (loginRequired) Error() string { return login.ErrLoginRequired.Error() }
+func (loginRequired) Unwrap() []error {
+	return []error{login.ErrLoginRequired, rag.Refused(rag.ErrUnauthenticated, login.ErrLoginRequired.Error())}
 }
 
 func loopback(host string) bool {
@@ -188,6 +192,9 @@ func (s *Service) request(ctx context.Context, method, path string, q url.Values
 		req.Header.Set(rag.TenantHeader, s.tenant)
 	}
 	resp, err := s.hc.Do(req)
+	if errors.Is(err, login.ErrLoginRequired) {
+		return nil, loginRequired{}
+	}
 	if err != nil {
 		// url.Error carries the URL only, never headers.
 		return nil, err
@@ -209,7 +216,7 @@ func statusErr(code int, msg string) error {
 	}
 	switch code {
 	case http.StatusUnauthorized:
-		return rag.Unauthenticated{Reason: "the remote rejected the credentials (set remote.token or ANY_RAG_REMOTE__TOKEN)"}
+		return rag.Unauthenticated{Reason: "the remote rejected the credentials (run 'any-rag login', or set remote.token or ANY_RAG_REMOTE__TOKEN)"}
 	case http.StatusForbidden:
 		return fmt.Errorf("%w: %s", rag.ErrForbidden, msg)
 	case http.StatusNotFound:

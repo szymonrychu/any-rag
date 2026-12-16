@@ -182,14 +182,16 @@ func TestServeWithIssuerRequiresTokens(t *testing.T) {
 	}
 	acme := tok("acme", "admins", "w", "r")
 
-	for name, bad := range map[string]string{
-		"no token":       "",
-		"expired":        iss.Token(t, map[string]any{"org": "acme", "groups": []string{"r"}, "exp": time.Now().Add(-time.Hour).Unix()}),
-		"wrong audience": iss.Token(t, map[string]any{"org": "acme", "groups": []string{"r"}, "aud": "other"}),
+	const challenge = `resource_metadata="https://rag.example.com/.well-known/oauth-protected-resource", scope="openid profile email offline_access"`
+	// A refused token also says error="invalid_token", no token does not.
+	for name, bad := range map[string]struct{ token, want string }{
+		"no token":       {"", `Bearer ` + challenge},
+		"expired":        {iss.Token(t, map[string]any{"org": "acme", "groups": []string{"r"}, "exp": time.Now().Add(-time.Hour).Unix()}), `Bearer error="invalid_token", ` + challenge},
+		"wrong audience": {iss.Token(t, map[string]any{"org": "acme", "groups": []string{"r"}, "aud": "other"}), `Bearer error="invalid_token", ` + challenge},
 	} {
-		code, h, _ := call("GET", "/api/v1/whoami", bad, "")
-		if code != http.StatusUnauthorized || h.Get("WWW-Authenticate") != `Bearer resource_metadata="https://rag.example.com/.well-known/oauth-protected-resource", scope="openid profile email offline_access"` {
-			t.Errorf("%s: whoami = %d %q, want 401 naming the resource metadata", name, code, h.Get("WWW-Authenticate"))
+		code, h, _ := call("GET", "/api/v1/whoami", bad.token, "")
+		if code != http.StatusUnauthorized || h.Get("WWW-Authenticate") != bad.want {
+			t.Errorf("%s: whoami = %d %q, want 401 %q", name, code, h.Get("WWW-Authenticate"), bad.want)
 		}
 	}
 	// The web UI mounted by serve sends an unauthenticated browser to the login

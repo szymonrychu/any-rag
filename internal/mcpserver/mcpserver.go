@@ -256,7 +256,14 @@ type invalid struct{ msg string }
 func (e invalid) Error() string { return e.msg }
 
 func (t tools) public(tool string, err error) error {
-	var in invalid
+	var (
+		in  invalid
+		ref *rag.Refusal
+	)
+	if errors.As(err, &ref) {
+		t.log.Info("tool call refused", "tool", tool)
+		return errors.New(ref.Text)
+	}
 	for _, m := range []struct {
 		target error
 		msg    string
