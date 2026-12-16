@@ -13,17 +13,7 @@
     },
     "replicaCount": {"type": "integer", "minimum": 1},
     "insecure": {"type": "boolean"},
-    "config": {
-      "type": "object",
-      "properties": {
-        "ui": {
-          "type": "object",
-          "properties": {
-            "session_ttl": {"oneOf": [{"type": "string", "pattern": "^[+]?(([0-9]+(\\.[0-9]*)?|\\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+$"}, {"type": "integer"}]}
-          }
-        }
-      }
-    },
+    "config": {"type": "object"},
     "database": {
       "type": "object",
       "additionalProperties": false,

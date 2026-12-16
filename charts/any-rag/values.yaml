@@ -29,11 +29,6 @@ config:
   collections:
     - name: docs
       embedder: minilm
-  # ui:
-  #   # How long a web UI session lasts from sign-in, 5m to 24h (default 8h). A group
-  #   # removed at the identity provider keeps working in the web UI until then.
-  #   # A duration string such as 8h or 300000ms, or an integer taken as nanoseconds.
-  #   session_ttl: 8h
   access:
     rules:
       - collection: docs

@@ -124,9 +124,6 @@ func (c Config) Validate() error {
 	for i, r := range c.Server.Roles {
 		oneOf(fmt.Sprintf("server.roles[%d]", i), r, roles...)
 	}
-	if c.UI.SessionTTL < MinSessionTTL || c.UI.SessionTTL > MaxSessionTTL {
-		bad("ui.session_ttl: %s must be between %s and %s", c.UI.SessionTTL, MinSessionTTL, MaxSessionTTL)
-	}
 	if c.Queue.Workers < 1 {
 		bad("queue.workers: must be at least 1")
 	}

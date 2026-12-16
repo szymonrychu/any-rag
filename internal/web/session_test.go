@@ -1,7 +1,6 @@
 package web_test
 
 import (
-	"context"
 	"net/http"
 	"net/url"
 	"strings"
@@ -9,7 +8,6 @@ import (
 	"time"
 
 	"github.com/szymonrychu/any-rag/internal/config"
-	"github.com/szymonrychu/any-rag/internal/web"
 )
 
 func wantAll(t *testing.T, body string, parts ...string) {
@@ -57,63 +55,8 @@ func (e *loginEnv) do(t *testing.T, req *http.Request) (*http.Response, string) 
 	return resp, b.String()
 }
 
-// shortToken is the claim set of a login whose ID token lives 60 seconds, the
-// default of a Keycloak realm.
-func shortToken() map[string]any { return map[string]any{"exp": time.Now().Add(time.Minute).Unix()} }
-
-func TestSessionLivesTheConfiguredTTLNotTheIDToken(t *testing.T) {
-	clock := time.Now()
-	ttl := 10 * time.Minute
-	e := startLoginWith(t, loginOpt{now: func() time.Time { return clock }, ttl: ttl, login: shortToken(), tenancy: []config.Tenancy{multiTenancy}})
-	e.follow(t, e.base+"/collections")
-	if code := e.pick(t, "beta"); code != http.StatusSeeOther {
-		t.Fatalf("pick = %d", code)
-	}
-	start := clock
-	for name, at := range map[string]time.Duration{"61s": 61 * time.Second, "ttl-1s": ttl - time.Second} {
-		clock = start.Add(at)
-		resp, _ := get(t, e.client, e.base+"/collections")
-		if resp.StatusCode != http.StatusOK || e.svc.principal().TenantID != "beta" {
-			t.Errorf("at %s: %d tenant %q, want 200 and the chosen tenant", name, resp.StatusCode, e.svc.principal().TenantID)
-		}
-	}
-	clock = start.Add(ttl)
-	resp, _ := get(t, e.client, e.base+"/collections")
-	wantLoginRedirect(t, "at ttl", resp)
-	if resp, _ := e.postRaw(t, "/_test/post", url.Values{"csrf": {e.csrf(t)}}); resp.StatusCode != http.StatusUnauthorized {
-		t.Errorf("POST at ttl = %d, want 401", resp.StatusCode)
-	}
-}
-
-func TestSessionAndChoiceCookiesEndAtTheTTL(t *testing.T) {
-	ttl := time.Hour
-	e := startLoginWith(t, loginOpt{ttl: ttl, login: shortToken(), tenancy: []config.Tenancy{multiTenancy}})
-	before := time.Now()
-	resp, _ := get(t, e.client, e.walkToCallback(t))
-	var exp time.Time
-	for _, c := range resp.Cookies() {
-		if c.Name == "anyrag_session" {
-			exp = c.Expires
-		}
-	}
-	if exp.Before(before.Add(ttl-time.Second)) || exp.After(time.Now().Add(ttl+time.Second)) {
-		t.Errorf("session cookie expires %s, want the ttl (%s) from now", exp, ttl)
-	}
-	e.follow(t, e.base+"/collections")
-	resp, _ = e.postRaw(t, "/auth/tenant", url.Values{"csrf": {e.csrf(t)}, "tenant": {"beta"}})
-	var choice time.Time
-	for _, c := range resp.Cookies() {
-		if c.Name == "anyrag_tenant" {
-			choice = c.Expires
-		}
-	}
-	if !choice.Equal(exp) {
-		t.Errorf("tenant cookie expires %s, want the session's %s", choice, exp)
-	}
-}
-
 func TestIDTokenIsStillVerifiedAtTheCallback(t *testing.T) {
-	// An ID token that is already over at sign-in gives no session, whatever the TTL.
+	// An ID token that is already over at sign-in gives no session.
 	e := startLoginWith(t, loginOpt{login: map[string]any{"exp": time.Now().Add(-time.Hour).Unix()}})
 	resp, _ := get(t, e.client, e.walkToCallback(t))
 	u, _ := url.Parse(e.base)
@@ -127,30 +70,207 @@ func TestIDTokenIsStillVerifiedAtTheCallback(t *testing.T) {
 	}
 }
 
-func TestNonPositiveSessionTTLIsRefused(t *testing.T) {
-	for _, ttl := range []time.Duration{0, -time.Minute} {
-		if _, err := web.NewOIDC(context.Background(), web.OIDCConfig{Issuer: "http://127.0.0.1:1", SessionTTL: ttl}); err == nil || !strings.Contains(err.Error(), "session TTL") {
-			t.Errorf("ttl %v: error %v, want one naming the session TTL", ttl, err)
+func TestSessionOutlivesSeveralAccessTokensWhenUsed(t *testing.T) {
+	clock := time.Now()
+	e := startLoginWith(t, loginOpt{now: func() time.Time { return clock }, access: time.Minute, idle: time.Hour})
+	e.login(t)
+	for i := range 6 {
+		clock = clock.Add(45 * time.Second)
+		if resp, _ := get(t, e.client, e.base+"/collections"); resp.StatusCode != http.StatusOK {
+			t.Fatalf("request %d = %d, want 200", i, resp.StatusCode)
+		}
+	}
+	if e.issuer.Refreshes() < 5 {
+		t.Errorf("%d refreshes, want one per request past the lead", e.issuer.Refreshes())
+	}
+}
+
+func TestUnusedSessionEndsWhenTheIssuerSaysSo(t *testing.T) {
+	clock := time.Now()
+	e := startLoginWith(t, loginOpt{now: func() time.Time { return clock }, access: time.Minute, idle: 10 * time.Minute})
+	e.login(t)
+	clock = clock.Add(11 * time.Minute) // nobody used it for longer than the issuer keeps it
+	resp, _ := get(t, e.client, e.base+"/collections")
+	wantLoginRedirect(t, "idle past the issuer's limit", resp)
+}
+
+func TestGroupRemovedAtTheIssuerStopsWorkingAtTheNextRefresh(t *testing.T) {
+	clock := time.Now()
+	e := startLoginWith(t, loginOpt{now: func() time.Time { return clock }, access: time.Minute, tenancy: []config.Tenancy{{DefaultTenant: "default", Tenants: []config.TenantConfig{{Name: "acme", Groups: []string{"eng"}}}}}})
+	e.login(t)
+	e.issuer.SetLogin(map[string]any{"sub": "alice", "groups": []string{"other"}})
+	clock = clock.Add(2 * time.Minute)
+	if resp, _ := get(t, e.client, e.base+"/collections"); resp.StatusCode != http.StatusForbidden {
+		t.Errorf("after the group was removed = %d, want 403", resp.StatusCode)
+	}
+}
+
+func TestClaimsTheMappingRefusesEndTheSessionAtARefresh(t *testing.T) {
+	clock := time.Now()
+	e := startLoginWith(t, loginOpt{now: func() time.Time { return clock }, access: time.Minute})
+	e.login(t)
+	e.failMap.Store(true)
+	clock = clock.Add(2 * time.Minute)
+	resp, _ := get(t, e.client, e.base+"/collections")
+	wantLoginRedirect(t, "mapping refuses", resp)
+	e.failMap.Store(false)
+	resp, _ = get(t, e.client, e.base+"/collections")
+	wantLoginRedirect(t, "the ended session stays ended", resp)
+}
+
+// unreachable signs in, then makes the issuer down and moves the clock past the
+// identity and its skew: the session is kept but cannot be renewed.
+func unreachable(t *testing.T) (*loginEnv, *time.Time) {
+	t.Helper()
+	clock := new(time.Time)
+	*clock = time.Now()
+	e := startLoginWith(t, loginOpt{now: func() time.Time { return *clock }, access: time.Minute})
+	e.clock = clock
+	e.follow(t, e.base+"/collections")
+	e.issuer.SetDown(true)
+	*clock = clock.Add(2 * time.Minute)
+	return e, clock
+}
+
+func TestIssuerDownPastTheIdentityIs503WithARetryAndTheSignInIsKept(t *testing.T) {
+	e, clock := unreachable(t)
+	resp, body := get(t, e.client, e.base+"/collections")
+	if resp.StatusCode != http.StatusServiceUnavailable || resp.Header.Get("Retry-After") != "5" {
+		t.Fatalf("GET = %d Retry-After %q: %s", resp.StatusCode, resp.Header.Get("Retry-After"), body)
+	}
+	wantAll(t, body, "cannot be reached", "your sign-in is kept")
+	hx, _ := get(t, e.client, e.base+"/collections", "HX-Request", "true")
+	if hx.StatusCode != http.StatusServiceUnavailable || hx.Header.Get("HX-Retarget") != "body" || hx.Header.Get("HX-Reswap") != "innerHTML" {
+		t.Errorf("htmx GET = %d %v", hx.StatusCode, hx.Header)
+	}
+	e.issuer.SetDown(false)
+	*clock = clock.Add(6 * time.Second)
+	if resp, _ := get(t, e.client, e.base+"/collections"); resp.StatusCode != http.StatusOK {
+		t.Errorf("after the issuer is back = %d, want 200 without a new sign-in", resp.StatusCode)
+	}
+}
+
+func TestUploadWhileTheIssuerIsDownGets503ThatReadsNoBody(t *testing.T) {
+	e, _ := unreachable(t)
+	req, _ := http.NewRequest(http.MethodPost, e.base+"/_test/post", strings.NewReader(multipartBody(e.csrf(t))))
+	req.Header.Set("Content-Type", "multipart/form-data; boundary=XX")
+	resp, body := e.do(t, req)
+	if resp.StatusCode != http.StatusServiceUnavailable || resp.Header.Get("Retry-After") != "5" || resp.Header.Get("Cache-Control") != "private, no-store" {
+		t.Fatalf("POST = %d Retry-After %q Cache-Control %q: %s", resp.StatusCode, resp.Header.Get("Retry-After"), resp.Header.Get("Cache-Control"), body)
+	}
+	wantAll(t, body, "Nothing was saved", "your sign-in is kept", "choose the file again")
+	if strings.Contains(body, "file text") || strings.Contains(body, "posted") {
+		t.Errorf("the page echoes the form or ran the handler: %s", body)
+	}
+	if strings.Contains(body, "Sign in in a new tab") {
+		t.Errorf("a kept sign-in is told to sign in again: %s", body)
+	}
+	// The body is not parsed before the request is authenticated: a body that
+	// cannot be a form at all gets the same page.
+	req, _ = http.NewRequest(http.MethodPost, e.base+"/_test/post", strings.NewReader("--not a multipart body"))
+	req.Header.Set("Content-Type", "multipart/form-data; boundary=XX")
+	if resp, _ := e.do(t, req); resp.StatusCode != http.StatusServiceUnavailable {
+		t.Errorf("POST with a broken body = %d, want 503", resp.StatusCode)
+	}
+	hx, _ := e.postRaw(t, "/_test/post", url.Values{"csrf": {"x"}}, "HX-Request", "true")
+	if hx.StatusCode != http.StatusServiceUnavailable || hx.Header.Get("HX-Retarget") != "body" {
+		t.Errorf("htmx POST = %d %v", hx.StatusCode, hx.Header)
+	}
+}
+
+func TestLayoutLetsHTMXSwapA503(t *testing.T) {
+	e := startLogin(t, nil)
+	_, home := e.follow(t, e.base+"/collections")
+	if !strings.Contains(home, `"code":"503","swap":true`) {
+		t.Errorf("the htmx config does not swap a 503: %s", home[:min(len(home), 600)])
+	}
+}
+
+func TestEndedSessionOnHTMXReturnsToThePageThePersonWasOn(t *testing.T) {
+	e := endedWith(t, loginOpt{})
+	host := strings.TrimPrefix(e.base, "http://")
+	for name, c := range map[string]struct{ current, want string }{
+		"this site":    {"http://" + host + "/search?q=a#x", "/auth/login?next=%2Fsearch%3Fq%3Da"},
+		"another site": {"http://evil.example.com/other", "/auth/login?next=%2Fjobs%3Ffrag%3D1"},
+		"no header":    {"", "/auth/login?next=%2Fjobs%3Ffrag%3D1"},
+		"not a url":    {"::", "/auth/login?next=%2Fjobs%3Ffrag%3D1"},
+	} {
+		hdr := []string{"HX-Request", "true"}
+		if c.current != "" {
+			hdr = append(hdr, "HX-Current-URL", c.current)
+		}
+		resp, _ := get(t, e.client, e.base+"/jobs?frag=1", hdr...)
+		if resp.StatusCode != http.StatusUnauthorized || resp.Header.Get("HX-Redirect") != c.want {
+			t.Errorf("%s: %d HX-Redirect %q, want %q", name, resp.StatusCode, resp.Header.Get("HX-Redirect"), c.want)
 		}
 	}
 }
 
-// endedWith signs in, loads a page for the CSRF cookie and moves the clock
-// past the session (ttl 5m); it returns the clock, which tests may move.
+func TestChoosePageOfAnHTMXRequestReturnsToThePageThePersonWasOn(t *testing.T) {
+	e := startLoginWith(t, loginOpt{tenancy: []config.Tenancy{multiTenancy}})
+	e.follow(t, e.base+"/collections")
+	host := strings.TrimPrefix(e.base, "http://")
+	_, body := get(t, e.client, e.base+"/jobs?frag=1", "HX-Request", "true", "HX-Current-URL", "http://"+host+"/search?q=a")
+	wantAll(t, body, `name="next" value="/search?q=a"`)
+}
+
+func TestTenantChoiceIsKeptForTheSamePersonAndIgnoredForAnother(t *testing.T) {
+	e := endedWith(t, loginOpt{tenancy: []config.Tenancy{multiTenancy}}, func(e *loginEnv) {
+		if code := e.pick(t, "beta"); code != http.StatusSeeOther {
+			t.Fatalf("pick = %d", code)
+		}
+	})
+	e.follow(t, e.base+"/collections") // the same person signs in again
+	if resp, _ := get(t, e.client, e.base+"/collections"); resp.StatusCode != http.StatusOK || e.svc.principal().TenantID != "beta" {
+		t.Errorf("same person: %d tenant %q, want the chosen beta", resp.StatusCode, e.svc.principal().TenantID)
+	}
+	e.issuer.SetLogin(map[string]any{"sub": "bob", "groups": []string{"eng"}})
+	e.follow(t, e.base+"/auth/login")
+	resp, body := get(t, e.client, e.base+"/collections")
+	if resp.StatusCode != http.StatusOK || !strings.Contains(body, "Your login is in several tenants") {
+		t.Errorf("another person: %d, want the tenant choice: %s", resp.StatusCode, body)
+	}
+}
+
+func TestLogoutOfAnEndedSessionStillGoesToTheIssuer(t *testing.T) {
+	e := endedWith(t, loginOpt{})
+	get(t, e.client, e.base+"/collections") // the refresh finds the login ended
+	resp, body := e.postRaw(t, "/auth/logout", url.Values{"csrf": {e.csrf(t)}})
+	if resp.StatusCode != http.StatusOK || !strings.Contains(body, e.issuer.URL+"/logout?client_id="+testClientID) || strings.Contains(body, "id_token_hint") {
+		t.Errorf("logout = %d: %s", resp.StatusCode, body)
+	}
+}
+
+func TestSessionCookieIsAHandleNotTheIdentity(t *testing.T) {
+	groups := make([]string, 400)
+	for i := range groups {
+		groups[i] = "group-number-" + strings.Repeat("x", 8)
+	}
+	e := startLoginWith(t, loginOpt{login: map[string]any{"groups": groups}})
+	if resp, _ := e.follow(t, e.base+"/collections"); resp.StatusCode != http.StatusOK || len(e.svc.principal().Groups) != 400 {
+		t.Fatalf("400 groups = %d, %d groups seen", resp.StatusCode, len(e.svc.principal().Groups))
+	}
+	if n := len(e.sessionCookie(t).Value); n > 100 {
+		t.Errorf("session cookie is %d bytes: it should be a handle", n)
+	}
+}
+
+// endedWith signs in, loads a page for the CSRF cookie, ends the session at the
+// issuer and moves the clock past the access token; it returns the env, whose
+// clock tests may move.
 func endedWith(t *testing.T, o loginOpt, prep ...func(*loginEnv)) *loginEnv {
 	t.Helper()
 	clock := new(time.Time)
 	*clock = time.Now()
 	o.now = func() time.Time { return *clock }
-	o.ttl = 5 * time.Minute
-	o.login = map[string]any{"exp": clock.Add(48 * time.Hour).Unix()}
 	e := startLoginWith(t, o)
 	e.clock = clock
 	e.follow(t, e.base+"/collections")
 	for _, f := range prep {
 		f(e)
 	}
-	*clock = clock.Add(time.Hour)
+	e.issuer.EndSessions()
+	*clock = clock.Add(2 * time.Hour)
 	return e
 }
 
@@ -223,9 +343,9 @@ func TestAuthRoutesKeepAPlainAnswerAfterSessionEnd(t *testing.T) {
 	if resp.StatusCode != http.StatusUnauthorized || strings.Contains(body, "sign-in ended") {
 		t.Errorf("tenant after the session ended = %d: %s", resp.StatusCode, body)
 	}
-	resp, _ = e.postRaw(t, "/auth/logout", url.Values{"csrf": {csrf}})
-	if resp.StatusCode != http.StatusSeeOther {
-		t.Errorf("logout after the session ended = %d, want 303", resp.StatusCode)
+	resp, body = e.postRaw(t, "/auth/logout", url.Values{"csrf": {csrf}})
+	if resp.StatusCode != http.StatusOK || !strings.Contains(body, "/logout?client_id=") {
+		t.Errorf("logout after the session ended = %d, want the page that goes to the issuer: %s", resp.StatusCode, body)
 	}
 }
 

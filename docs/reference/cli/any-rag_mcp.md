@@ -6,7 +6,7 @@ Run the MCP server over stdio (proxies to the remote when remote.url is set)
 
 Serve the MCP tools over stdin and stdout for a local MCP client.
 
-Stdout carries only MCP messages: logs go to stderr. With remote.url set every tool call is an API call to the remote, with the token from ANY_RAG_REMOTE__TOKEN or the login cache; otherwise the tools use the local database and the local principal.
+Stdout carries only MCP messages: logs go to stderr. With remote.url set every tool call is an API call to the remote, with the token from ANY_RAG_REMOTE__TOKEN or, without it, the login of 'any-rag login' (refreshed on use; without a valid login each call answers 'login required' and a new login is picked up without a restart); otherwise the tools use the local database and the local principal.
 
 ```
 any-rag mcp [flags]

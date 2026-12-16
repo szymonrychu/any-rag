@@ -1,5 +1,7 @@
 {{template "head" .}}
-<h1>Sign-in ended</h1>
-<p class="err">Your sign-in ended. Nothing was saved.</p>
-<p><a href="/auth/login?next=%2Fcollections" target="_blank" rel="noopener">Sign in in a new tab</a>, then go back to the page and choose the file again.</p>
+<h1>{{.Title}}</h1>
+{{if .Unavailable}}<p class="err">The sign-in service cannot be reached right now. Nothing was saved, and your sign-in is kept.</p>
+<p>Wait a few seconds, then go back to the page and choose the file again.</p>
+{{else}}<p class="err">Your sign-in ended. Nothing was saved.</p>
+<p><a href="/auth/login?next=%2Fcollections" target="_blank" rel="noopener">Sign in in a new tab</a>, then go back to the page and choose the file again.</p>{{end}}
 {{template "foot" .}}

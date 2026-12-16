@@ -110,10 +110,12 @@ func build(o Options, extra func(page pageRegistrar)) http.Handler {
 	if extra != nil {
 		extra(page)
 	}
+	var root http.Handler = mux
 	if o.OIDC != nil {
 		o.OIDC.routes(mux, h)
+		root = o.OIDC.m.Middleware(mux) // one session resolution per request
 	}
-	return secure(mux)
+	return secure(root)
 }
 
 func collectionURL(c string) string { return "/collections/" + url.PathEscape(c) }
@@ -164,20 +166,31 @@ func (h *handler) guard(f pageFunc) http.HandlerFunc {
 	}
 }
 
-// sessionEnded answers a POST whose browser session ended with a page saying so
-// and that nothing was saved, and reports whether it did. It never runs for a
-// request with an Authorization header. Nothing the form held is echoed and the
-// body is not read: for an upload the page says to choose the file again.
+// sessionEnded answers a POST whose browser session ended, or cannot be renewed
+// at the moment, with a page saying so and that nothing was saved, and reports
+// whether it did. It never runs for a request with an Authorization header.
+// Nothing the form held is echoed and the body is not read, before or after the
+// request is authenticated: for an upload the page says to choose the file again.
 func (h *handler) sessionEnded(w http.ResponseWriter, r *http.Request, err error) bool {
-	if h.o.OIDC == nil || r.Method != http.MethodPost || r.Header.Get("Authorization") != "" || !errors.Is(err, rag.ErrUnauthenticated) {
+	unavailable := errors.Is(err, errSignInUnavailable)
+	if h.o.OIDC == nil || r.Method != http.MethodPost || r.Header.Get("Authorization") != "" || !unavailable && !errors.Is(err, rag.ErrUnauthenticated) {
 		return false
 	}
 	// The page echoes nothing, so the body is never read: an unauthenticated
 	// upload is not buffered, and no CSRF check is needed before answering.
 	w.Header().Set("Cache-Control", "private, no-store")
-	h.render(w, r, http.StatusUnauthorized, "sessionended.html", map[string]any{"Title": "Sign-in ended"})
+	data := map[string]any{"Title": "Sign-in ended"}
+	code := http.StatusUnauthorized
+	if unavailable {
+		w.Header().Set("Retry-After", retryAfter)
+		code, data["Title"], data["Unavailable"] = http.StatusServiceUnavailable, "Sign-in service unreachable", true
+	}
+	h.render(w, r, code, "sessionended.html", data)
 	return true
 }
+
+// retryAfter is the Retry-After of a 503: oidcsession tries again after 5 seconds.
+const retryAfter = "5"
 
 // loginRedirect sends an unauthenticated browser to the login; other methods
 // and errors fall through to the plain 401 page.
@@ -185,7 +198,7 @@ func (h *handler) loginRedirect(w http.ResponseWriter, r *http.Request, err erro
 	if h.o.OIDC == nil || !errors.Is(err, rag.ErrUnauthenticated) || r.Method != http.MethodGet {
 		return false
 	}
-	to := loginURL(r.URL.RequestURI())
+	to := loginURL(h.o.OIDC.nextFor(r))
 	if isHTMX(r) {
 		w.Header().Set("HX-Redirect", to)
 		w.WriteHeader(http.StatusUnauthorized)
@@ -231,15 +244,23 @@ func csrfToken(w http.ResponseWriter, r *http.Request) string {
 // fail renders a fixed message per class; the detail is only logged.
 func (h *handler) fail(w http.ResponseWriter, r *http.Request, err error) {
 	if errors.Is(err, errChooseTenant) && r.Method == http.MethodGet {
-		h.render(w, r, http.StatusOK, tenantsPage, map[string]any{"Title": "Choose a tenant"})
+		// A 200 full page: an htmx request replaces the body with it.
+		h.render(w, r, http.StatusOK, "tenants.html", map[string]any{"Title": "Choose a tenant", "Retarget": true})
 		return
 	}
 	var tooBig *http.MaxBytesError
 	var code int
 	var msg string
 	switch {
+	case errors.Is(err, errSignInUnavailable):
+		code, msg = http.StatusServiceUnavailable, errSignInUnavailable.Error()
+		w.Header().Set("Retry-After", retryAfter)
 	case errors.Is(err, rag.ErrUnauthenticated):
 		code, msg = http.StatusUnauthorized, "unauthenticated"
+		var ref *rag.Refusal
+		if errors.As(err, &ref) {
+			msg = ref.Text // a login that is gone: the text says how to sign in
+		}
 	case errors.Is(err, errLogin):
 		code, msg = http.StatusBadRequest, "login failed, try again"
 	case errors.Is(err, errCSRF):
@@ -282,12 +303,13 @@ func (h *handler) render(w http.ResponseWriter, r *http.Request, code int, name 
 	data["Nav"] = navSection(r.URL.Path)
 	if h.o.OIDC != nil {
 		data["Tenants"], data["Tenant"] = h.o.OIDC.picker(r)
-		data["Next"] = r.URL.RequestURI()
+		data["Next"] = h.o.OIDC.nextFor(r)
 	}
 	if _, ok := data["CSRF"]; !ok {
 		data["CSRF"] = csrfToken(w, r)
 	}
-	retargetHTMX(w, r, code, name)
+	retarget, _ := data["Retarget"].(bool)
+	retargetHTMX(w, r, code, retarget)
 	var buf bytes.Buffer
 	if err := h.tmpl.ExecuteTemplate(&buf, name, data); err != nil {
 		h.o.Log.Error("ui render failed", "page", name, "error", err)
@@ -313,16 +335,14 @@ func navSection(path string) string {
 	return ""
 }
 
-// tenantsPage is the choose-a-tenant template, rendered and retargeted by name.
-const tenantsPage = "tenants.html"
-
 // retargetHTMX makes a full page answer to an htmx request replace the body.
-// htmx swaps no 4xx answer unless the layout's responseHandling says so (it does
-// for 401 and 403), and without a target the whole layout would land inside a
-// partial hx-target. Every page of those statuses goes through render. The
-// choose-a-tenant page is a 200 full page and is retargeted the same way.
-func retargetHTMX(w http.ResponseWriter, r *http.Request, code int, page string) {
-	if isHTMX(r) && (code == http.StatusUnauthorized || code == http.StatusForbidden || page == tenantsPage) {
+// htmx swaps no 4xx or 5xx answer unless the layout's responseHandling says so
+// (it does for 401, 403 and 503), and without a target the whole layout would
+// land inside a partial hx-target. Every page of those statuses goes through
+// render, and so does a full page the caller marks with full (the
+// choose-a-tenant page is a 200).
+func retargetHTMX(w http.ResponseWriter, r *http.Request, code int, full bool) {
+	if isHTMX(r) && (full || code == http.StatusUnauthorized || code == http.StatusForbidden || code == http.StatusServiceUnavailable) {
 		w.Header().Set("HX-Retarget", "body")
 		w.Header().Set("HX-Reswap", "innerHTML")
 	}

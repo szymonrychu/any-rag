@@ -182,16 +182,8 @@ type Metrics struct {
 
 // UI configures the web UI.
 type UI struct {
-	SessionKey string        `koanf:"session_key" yaml:"session_key"` // Secret that signs UI session cookies.
-	SessionTTL time.Duration `koanf:"session_ttl" yaml:"session_ttl"` // How long a web UI session lasts from sign-in, a duration such as 8h between 5m and 24h, whatever the ID token's own expiry is. A group removed in the identity provider keeps working in the web UI until the session ends.
+	SessionKey string `koanf:"session_key" yaml:"session_key"` // Secret that seals UI sessions and cookies, at least 32 characters. How long a web login lasts is decided by the identity provider, not here.
 }
-
-// UI session lifetime: the default and the bounds of ui.session_ttl.
-const (
-	DefaultSessionTTL = 8 * time.Hour
-	MinSessionTTL     = 5 * time.Minute
-	MaxSessionTTL     = 24 * time.Hour
-)
 
 // Queue configures the job workers.
 type Queue struct {
@@ -228,7 +220,7 @@ func Default() Config {
 		Log:      Log{Level: "info", Format: "text"},
 		Skills:   Skills{Instructions: true},
 		Auth:     Auth{Claims: Claims{Groups: "groups"}},
-		UI:       UI{SessionKey: varOpen + envSessionKey + "}", SessionTTL: DefaultSessionTTL},
+		UI:       UI{SessionKey: varOpen + envSessionKey + "}"},
 	}
 }
 

@@ -242,3 +242,23 @@ func TestLogoutNeverSendsTheRefreshTokenToAnotherIssuer(t *testing.T) {
 		t.Fatal("the entry is still cached")
 	}
 }
+
+// `any-rag ui` browses a remote with the cached login, per request: a dead
+// login shows the page that says how to sign in, and a new login is picked up
+// without a restart.
+func TestUIWithADeadLoginSaysHowToSignInAndRecoversAfterANewOne(t *testing.T) {
+	r := newLoggedInRemote(t)
+	r.iss.SetEnded(true)
+	r.clock.Advance(2 * time.Minute)
+	base := runUntilListening(t, []string{"ui", "--listen", "127.0.0.1:0", "--config", r.cfg}, r.opts...)
+	if code, body := fetch(t, base+"/collections"); code != http.StatusUnauthorized || !strings.Contains(body, "login required: run &#39;any-rag login&#39;") {
+		t.Fatalf("ui with a dead login = %d %s", code, body)
+	}
+	r.iss.SetEnded(false)
+	if err := r.cache.Save(r.url, r.iss.Login()); err != nil {
+		t.Fatal(err)
+	}
+	if code, body := fetch(t, base+"/collections"); code != http.StatusOK {
+		t.Fatalf("ui after a new login = %d %s", code, body)
+	}
+}

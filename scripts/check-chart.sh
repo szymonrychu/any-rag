@@ -49,11 +49,4 @@ must_fail --set ingress.enabled=true
 must_fail --set database.driver=postgres
 must_fail --set replicaCount=2
 must_fail --set unknown=1
-must_fail --set config.ui.session_ttl=soon
-must_fail --set config.ui.session_ttl=h
-helm template rel $chart $base --set config.ui.session_ttl=300000ms >/dev/null 2>&1 || { echo "config.ui.session_ttl=300000ms must render" >&2; exit 1; }
-helm template rel $chart $base --set config.ui.session_ttl=.5h >/dev/null 2>&1 || { echo "config.ui.session_ttl=.5h must render" >&2; exit 1; }
-helm template rel $chart $base --set config.ui.session_ttl=1h30m >/dev/null 2>&1 || { echo "config.ui.session_ttl=1h30m must render" >&2; exit 1; }
-helm template rel $chart $base --set config.ui.session_ttl=+8h >/dev/null 2>&1 || { echo "config.ui.session_ttl=+8h must render" >&2; exit 1; }
-helm template rel $chart $base --set-json config.ui.session_ttl=28800000000000 >/dev/null 2>&1 || { echo "integer config.ui.session_ttl must render" >&2; exit 1; }
 echo "chart ok"

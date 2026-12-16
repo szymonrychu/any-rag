@@ -1,14 +1,18 @@
 package web_test
 
 import (
-	"cmp"
 	"context"
+	"errors"
+	"io"
+	"log/slog"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
+	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -17,6 +21,7 @@ import (
 	"github.com/szymonrychu/any-rag/internal/auth/authtest"
 	"github.com/szymonrychu/any-rag/internal/config"
 	"github.com/szymonrychu/any-rag/internal/rag"
+	"github.com/szymonrychu/any-rag/internal/store/sqlite"
 	"github.com/szymonrychu/any-rag/internal/web"
 )
 
@@ -45,17 +50,19 @@ func (s *principalService) principal() rag.Principal {
 }
 
 type loginEnv struct {
-	base   string
-	client *http.Client
-	issuer *authtest.Issuer
-	svc    *principalService
-	clock  *time.Time // the UI clock of endedWith, which tests move
+	base    string
+	client  *http.Client
+	issuer  *authtest.Issuer
+	svc     *principalService
+	clock   *time.Time  // the UI clock of endedWith, which tests move
+	failMap atomic.Bool // the mapping of claims refuses, like an unreadable tenant claim
 }
 
 // loginOpt tunes startLoginWith.
 type loginOpt struct {
 	now     func() time.Time // the clock of the UI, time.Now when nil
-	ttl     time.Duration    // ui.session_ttl; the default when zero
+	access  time.Duration    // the issuer's token lifetime; an hour when zero
+	idle    time.Duration    // how long the issuer keeps a login unused; for ever when zero
 	tenancy []config.Tenancy // tenancy.* (the default tenant only when empty)
 	login   map[string]any   // extra claims of the login ID token
 }
@@ -71,6 +78,20 @@ func startLogin(t *testing.T, now func() time.Time, tenancy ...config.Tenancy) *
 func startLoginWith(t *testing.T, o loginOpt) *loginEnv {
 	t.Helper()
 	iss := authtest.New(t)
+	if o.now != nil {
+		iss.SetClock(o.now)
+	}
+	iss.SetRotation(true)
+	if o.access > 0 {
+		iss.SetLifetimes(o.access, o.idle)
+	} else if o.idle > 0 {
+		iss.SetLifetimes(time.Hour, o.idle)
+	}
+	st, err := sqlite.Open(t.Context(), filepath.Join(t.TempDir(), "s.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
 	claims := map[string]any{"sub": "alice", "groups": []string{"eng"}}
 	for k, v := range o.login {
 		claims[k] = v
@@ -88,7 +109,14 @@ func startLoginWith(t *testing.T, o loginOpt) *loginEnv {
 	ts := httptest.NewUnstartedServer(nil)
 	cfg := web.OIDCConfig{
 		Issuer: iss.URL, ClientID: testClientID, RedirectURL: "http://" + ts.Listener.Addr().String() + "/auth/callback",
-		SessionKey: testKey, SigningAlgs: auth.SigningAlgs, Map: v.MapClaims, Select: v.Select, Tenants: v.Tenants, Resolve: func(p rag.Principal) rag.Principal { return p }, Now: o.now, SessionTTL: cmp.Or(o.ttl, 8*time.Hour),
+		SessionKey: testKey, SigningAlgs: auth.SigningAlgs, Select: v.Select, Tenants: v.Tenants, Resolve: func(p rag.Principal) rag.Principal { return p }, Now: o.now,
+		Sessions: st.Sessions(), Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Map: func(claims map[string]any, subject string) (rag.Principal, error) {
+			if env.failMap.Load() {
+				return rag.Principal{}, errors.New("claims refused")
+			}
+			return v.MapClaims(claims, subject)
+		},
 	}
 	login, err := web.NewOIDC(ctx, cfg)
 	if err != nil {
@@ -230,14 +258,15 @@ func TestTamperedOrForeignSessionCookieIsRejected(t *testing.T) {
 	}
 }
 
-func TestExpiredSessionLogsInAgain(t *testing.T) {
+func TestSessionEndedByTheIssuerLogsInAgain(t *testing.T) {
 	clock := time.Now()
 	e := startLogin(t, func() time.Time { return clock })
 	e.login(t)
-	clock = clock.Add(9 * time.Hour) // the session lives ui.session_ttl, 8h by default
+	e.issuer.EndSessions()
+	clock = clock.Add(2 * time.Hour) // the token is old: the refresh finds the session ended
 	resp, _ := get(t, e.client, e.base+"/collections")
-	if resp.StatusCode != http.StatusSeeOther || !strings.HasPrefix(resp.Header.Get("Location"), "/auth/login") {
-		t.Errorf("expired session = %d Location %q, want redirect to login", resp.StatusCode, resp.Header.Get("Location"))
+	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/auth/login?next=%2Fcollections" {
+		t.Errorf("ended session = %d Location %q, want redirect to login", resp.StatusCode, resp.Header.Get("Location"))
 	}
 }
 
@@ -287,11 +316,14 @@ func TestLogoutEndsTheSessionAndNeedsTheCSRFToken(t *testing.T) {
 	if csrf == "" {
 		t.Fatal("no csrf cookie issued")
 	}
+	var logoutBody string
 	post := func(token string) *http.Response {
 		resp, err := e.client.PostForm(e.base+"/auth/logout", url.Values{"csrf": {token}})
 		if err != nil {
 			t.Fatal(err)
 		}
+		b, _ := io.ReadAll(resp.Body)
+		logoutBody = string(b)
 		_ = resp.Body.Close()
 		return resp
 	}
@@ -301,8 +333,16 @@ func TestLogoutEndsTheSessionAndNeedsTheCSRFToken(t *testing.T) {
 	if resp, _ := get(t, e.client, e.base+"/collections"); resp.StatusCode != http.StatusOK {
 		t.Fatalf("session did not survive a rejected logout: %d", resp.StatusCode)
 	}
-	if resp := post(csrf); resp.StatusCode != http.StatusSeeOther {
-		t.Errorf("logout = %d, want 303", resp.StatusCode)
+	// The end session endpoint is another origin: a form POST that redirects
+	// there is blocked by form-action 'self' in Chromium, so the POST answers
+	// with a page of this site that carries the browser on.
+	hint := e.issuer.URL + "/logout?client_id=" + testClientID + "&amp;id_token_hint="
+	if resp := post(csrf); resp.StatusCode != http.StatusOK || resp.Header.Get("Location") != "" ||
+		!strings.Contains(logoutBody, `<meta http-equiv="refresh" content="0;url=`+hint) || !strings.Contains(logoutBody, `<a href="`+hint) {
+		t.Errorf("logout = %d Location %q: %s", resp.StatusCode, resp.Header.Get("Location"), logoutBody)
+	}
+	if e.issuer.Revokes() != 1 {
+		t.Errorf("the refresh token was revoked %d times, want 1", e.issuer.Revokes())
 	}
 	if resp, _ := get(t, e.client, e.base+"/collections"); resp.StatusCode != http.StatusSeeOther {
 		t.Errorf("after logout GET /collections = %d, want redirect to login", resp.StatusCode)
@@ -352,10 +392,10 @@ func TestCallbackRejectsBadIDTokens(t *testing.T) {
 func TestLoginCookieCannotBeReplayed(t *testing.T) {
 	e := startLogin(t, nil)
 	cb := e.walkToCallback(t)
-	u, _ := url.Parse(e.base)
+	u, _ := url.Parse(cb) // the login cookie is sent to the callback path only
 	var login *http.Cookie
 	for _, c := range e.client.Jar.Cookies(u) {
-		if c.Name == "anyrag_login" {
+		if strings.HasPrefix(c.Name, "anyrag_login_") {
 			login = c
 		}
 	}
@@ -370,7 +410,7 @@ func TestLoginCookieCannotBeReplayed(t *testing.T) {
 	}
 	// An attacker holding the old cookie value does no better.
 	jar, _ := cookiejar.New(nil)
-	jar.SetCookies(u, []*http.Cookie{{Name: "anyrag_login", Value: login.Value, Path: "/"}})
+	jar.SetCookies(u, []*http.Cookie{{Name: login.Name, Value: login.Value, Path: "/auth/callback"}})
 	c := &http.Client{Jar: jar, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	if r, _ := get(t, c, cb); r.StatusCode != http.StatusBadRequest {
 		t.Errorf("replay with the old cookie = %d, want 400", r.StatusCode)
@@ -513,19 +553,6 @@ func TestUnusableTenantCookieIsIgnored(t *testing.T) {
 			e := startLogin(t, nil, multiTenancy)
 			e.follow(t, e.base+"/collections")
 			e.setCookie("not-a-choice")
-			return e
-		},
-		"expired": func(t *testing.T) *loginEnv {
-			clock := time.Now()
-			e := startLogin(t, func() time.Time { return clock }, multiTenancy)
-			e.issuer.SetLogin(map[string]any{"sub": "alice", "groups": []string{"eng"}, "exp": clock.Add(10 * time.Minute).Unix()})
-			e.follow(t, e.base+"/collections")
-			e.pick(t, "beta")
-			old := e.cookie(t, "anyrag_tenant").Value
-			clock = clock.Add(9 * time.Hour) // the first session (8h) and its choice have ended
-			e.issuer.SetLogin(map[string]any{"sub": "alice", "groups": []string{"eng"}, "exp": clock.Add(time.Hour).Unix()})
-			e.follow(t, e.base+"/collections") // logs in again
-			e.setCookie(old)
 			return e
 		},
 	}
