@@ -152,28 +152,36 @@ collections:
 	}
 }
 
-func TestSessionTTLDefaultAndBounds(t *testing.T) {
-	cfg, _, err := config.Load(config.Options{Path: writeYAML(t, "log:\n  level: warn\n")})
-	if err != nil || cfg.UI.SessionTTL != 8*time.Hour {
-		t.Fatalf("default session_ttl = %v, %v; want 8h", cfg.UI.SessionTTL, err)
+func TestSessionTTLBounds(t *testing.T) {
+	for _, tc := range []struct {
+		value string
+		want  string // "" when accepted, else a part of the error
+	}{
+		{"5m", ""},
+		{"90m", ""},
+		{"24h", ""},
+		{"4m59s", "ui.session_ttl"},
+		{"24h1s", "ui.session_ttl"},
+		{"0s", "ui.session_ttl"},
+		{"1m", "between 5m and 24h"},
+		{"soon", "session_ttl"},
+	} {
+		t.Run(tc.value, func(t *testing.T) {
+			_, _, err := config.Load(config.Options{Path: writeYAML(t, "ui:\n  session_ttl: "+tc.value+"\n")})
+			switch {
+			case tc.want == "" && err != nil:
+				t.Errorf("rejected: %v", err)
+			case tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)):
+				t.Errorf("error %v, want one containing %q", err, tc.want)
+			}
+		})
 	}
-	for _, v := range []string{"5m", "90m", "24h"} {
-		if _, _, err = config.Load(config.Options{Path: writeYAML(t, "ui:\n  session_ttl: "+v+"\n")}); err != nil {
-			t.Errorf("session_ttl %s rejected: %v", v, err)
-		}
-	}
-	for _, v := range []string{"4m59s", "24h1s", "0s", "1m", "soon"} {
-		_, _, err = config.Load(config.Options{Path: writeYAML(t, "ui:\n  session_ttl: "+v+"\n")})
-		if err == nil || !strings.Contains(err.Error(), "session_ttl") {
-			t.Errorf("session_ttl %s: error %v, want one naming ui.session_ttl", v, err)
-		}
-	}
-	_, _, err = config.Load(config.Options{Path: writeYAML(t, "ui:\n  session_ttl: 1m\n")})
-	if err == nil || !strings.Contains(err.Error(), "between 5m and 24h") {
-		t.Errorf("message = %v, want it to name the bounds", err)
-	}
+}
+
+func TestSessionTTLFromEnv(t *testing.T) {
 	t.Setenv("ANY_RAG_UI__SESSION_TTL", "30m")
-	if cfg, _, err = config.Load(config.Options{}); err != nil || cfg.UI.SessionTTL != 30*time.Minute {
+	cfg, _, err := config.Load(config.Options{})
+	if err != nil || cfg.UI.SessionTTL != 30*time.Minute {
 		t.Errorf("env session_ttl = %v, %v; want 30m", cfg.UI.SessionTTL, err)
 	}
 }

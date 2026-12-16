@@ -1,26 +1,16 @@
 package web_test
 
 import (
-	"html"
+	"context"
 	"net/http"
 	"net/url"
-	"regexp"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/szymonrychu/any-rag/internal/config"
+	"github.com/szymonrychu/any-rag/internal/web"
 )
-
-// hidden reads the hidden inputs of a page the way a browser does: entities
-// decoded, so a CR or LF written as a numeric reference comes back as itself.
-func hidden(body string) url.Values {
-	out := url.Values{}
-	for _, m := range regexp.MustCompile(`<input type="hidden" name="([^"]*)" value="([^"]*)">`).FindAllStringSubmatch(body, -1) {
-		out.Add(html.UnescapeString(m[1]), html.UnescapeString(m[2]))
-	}
-	return out
-}
 
 func wantAll(t *testing.T, body string, parts ...string) {
 	t.Helper()
@@ -106,8 +96,8 @@ func TestSessionAndChoiceCookiesEndAtTheTTL(t *testing.T) {
 			exp = c.Expires
 		}
 	}
-	if exp.Before(before.Add(ttl+24*time.Hour-time.Second)) || exp.After(time.Now().Add(ttl+24*time.Hour+time.Second)) {
-		t.Errorf("session cookie expires %s, want the ttl plus the 24 h the browser keeps it (%s) from now", exp, ttl)
+	if exp.Before(before.Add(ttl-time.Second)) || exp.After(time.Now().Add(ttl+time.Second)) {
+		t.Errorf("session cookie expires %s, want the ttl (%s) from now", exp, ttl)
 	}
 	e.follow(t, e.base+"/collections")
 	resp, _ = e.postRaw(t, "/auth/tenant", url.Values{"csrf": {e.csrf(t)}, "tenant": {"beta"}})
@@ -137,17 +127,12 @@ func TestIDTokenIsStillVerifiedAtTheCallback(t *testing.T) {
 	}
 }
 
-func TestNonPositiveSessionTTLTakesTheDefault(t *testing.T) {
-	clock := time.Now()
-	e := startLoginWith(t, loginOpt{now: func() time.Time { return clock }, ttl: -time.Minute})
-	e.follow(t, e.base+"/collections")
-	clock = clock.Add(7 * time.Hour)
-	if resp, _ := get(t, e.client, e.base+"/collections"); resp.StatusCode != http.StatusOK {
-		t.Errorf("at 7h = %d, want the 8h default", resp.StatusCode)
+func TestNonPositiveSessionTTLIsRefused(t *testing.T) {
+	for _, ttl := range []time.Duration{0, -time.Minute} {
+		if _, err := web.NewOIDC(context.Background(), web.OIDCConfig{Issuer: "http://127.0.0.1:1", SessionTTL: ttl}); err == nil || !strings.Contains(err.Error(), "session TTL") {
+			t.Errorf("ttl %v: error %v, want one naming the session TTL", ttl, err)
+		}
 	}
-	clock = clock.Add(2 * time.Hour)
-	resp, _ := get(t, e.client, e.base+"/collections")
-	wantLoginRedirect(t, "at 9h", resp)
 }
 
 // endedWith signs in, loads a page for the CSRF cookie and moves the clock
@@ -160,6 +145,7 @@ func endedWith(t *testing.T, o loginOpt, prep ...func(*loginEnv)) *loginEnv {
 	o.ttl = 5 * time.Minute
 	o.login = map[string]any{"exp": clock.Add(48 * time.Hour).Unix()}
 	e := startLoginWith(t, o)
+	e.clock = clock
 	e.follow(t, e.base+"/collections")
 	for _, f := range prep {
 		f(e)
@@ -168,124 +154,76 @@ func endedWith(t *testing.T, o loginOpt, prep ...func(*loginEnv)) *loginEnv {
 	return e
 }
 
-const typed = "line one\r\nline <two> & \"three\" 'x'\n\ttab é世 [[x]]\r\n"
+func multipartBody(csrf string) string {
+	return "--XX\r\nContent-Disposition: form-data; name=\"csrf\"\r\n\r\n" + csrf + "\r\n" +
+		"--XX\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.txt\"\r\nContent-Type: text/plain\r\n\r\nfile text\r\n--XX--\r\n"
+}
 
-func TestPostAfterSessionEndKeepsTheText(t *testing.T) {
-	e := endedWith(t, loginOpt{})
-	csrf := e.csrf(t)
-	resp, body := e.postRaw(t, "/_test/echo?x=1", url.Values{"csrf": {csrf}, "body_json": {typed}, "title": {"T"}})
-	if resp.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("POST after the session ended = %d, want 401: %s", resp.StatusCode, body)
-	}
-	wantAll(t, body, "Sign-in ended", "Nothing was saved", `target="_blank"`, `href="/auth/login`, `<form method="post" action="/_test/echo?x=1">`, "Send again", "&#13;&#10;")
-	if strings.Contains(body, "\r") {
-		t.Errorf("a raw CR is in the page: a browser would turn it into LF")
-	}
-	if strings.Contains(body, "<two>") || strings.Contains(body, `"three"`) {
-		t.Errorf("posted text is not escaped in the raw body: %s", body)
-	}
-	if got := resp.Header.Get("Cache-Control"); got != "private, no-store" {
-		t.Errorf("Cache-Control = %q, want private, no-store", got)
-	}
-	form := hidden(body)
-	if form.Get("body_json") != typed || form.Get("title") != "T" {
-		t.Errorf("echoed fields %q, want body_json %q", form, typed)
-	}
-	if form.Get("csrf") != csrf || len(form["csrf"]) != 1 {
-		t.Errorf("echoed csrf %q, want the request's %q once", form["csrf"], csrf)
-	}
-	// Sign in again (the new tab), then send the same fields to the same path.
-	e.follow(t, e.base+"/collections")
-	resp, got := e.postRaw(t, "/_test/echo?x=1", form)
-	if resp.StatusCode != http.StatusOK || got != typed {
-		t.Errorf("resend = %d %q, want 200 and the exact text %q", resp.StatusCode, got, typed)
+func TestPostAfterSessionEndSaysSoAndKeepsNothing(t *testing.T) {
+	const secret = "private-draft-text"
+	for name, c := range map[string]struct {
+		multipart bool
+		hdr       []string
+		want      []string
+	}{
+		"form":   {false, nil, []string{"Your sign-in ended", "Nothing was saved", `target="_blank"`, `href="/auth/login`, "choose the file again"}},
+		"htmx":   {false, []string{"HX-Request", "true"}, []string{"Your sign-in ended", "Nothing was saved"}},
+		"upload": {true, nil, []string{"Your sign-in ended", "Nothing was saved", "choose the file again"}},
+	} {
+		e := endedWith(t, loginOpt{})
+		var req *http.Request
+		if c.multipart {
+			req, _ = http.NewRequest(http.MethodPost, e.base+"/_test/post", strings.NewReader(multipartBody(e.csrf(t))))
+			req.Header.Set("Content-Type", "multipart/form-data; boundary=XX")
+		} else {
+			req, _ = http.NewRequest(http.MethodPost, e.base+"/_test/post", strings.NewReader(url.Values{"csrf": {e.csrf(t)}, "note": {secret}}.Encode()))
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		}
+		for i := 0; i+1 < len(c.hdr); i += 2 {
+			req.Header.Set(c.hdr[i], c.hdr[i+1])
+		}
+		resp, body := e.do(t, req)
+		if resp.StatusCode != http.StatusUnauthorized || resp.Header.Get("Cache-Control") != "private, no-store" {
+			t.Errorf("%s: %d Cache-Control %q, want 401 and private, no-store", name, resp.StatusCode, resp.Header.Get("Cache-Control"))
+		}
+		if strings.Contains(body, secret) || strings.Contains(body, "file text") || strings.Contains(body, "posted") {
+			t.Errorf("%s: the page echoes the form or ran the handler: %s", name, body)
+		}
+		wantAll(t, body, c.want...)
+		if got := resp.Header.Get("HX-Retarget") == "body" && resp.Header.Get("HX-Reswap") == "innerHTML"; got != (len(c.hdr) > 0) {
+			t.Errorf("%s: htmx retarget = %v, headers %v", name, got, resp.Header)
+		}
 	}
 }
 
-func TestPostAfterSessionEndWithoutCSRFShowsNoField(t *testing.T) {
-	const secret = "private-draft-text"
+func TestPostAfterSessionEndWithoutCSRFGetsThePlain401(t *testing.T) {
 	e := endedWith(t, loginOpt{})
 	csrf := e.csrf(t)
 	for name, c := range map[string]struct {
 		form url.Values
 		hdr  []string
 	}{
-		"no token":    {url.Values{"body_json": {secret}}, nil},
-		"wrong token": {url.Values{"csrf": {"wrong"}, "body_json": {secret}}, nil},
-		"cross-site":  {url.Values{"csrf": {csrf}, "body_json": {secret}}, []string{"Sec-Fetch-Site", "cross-site"}},
+		"no token":    {url.Values{"note": {"x"}}, nil},
+		"wrong token": {url.Values{"csrf": {"wrong"}, "note": {"x"}}, nil},
+		"cross-site":  {url.Values{"csrf": {csrf}, "note": {"x"}}, []string{"Sec-Fetch-Site", "cross-site"}},
 	} {
-		resp, body := e.postRaw(t, "/_test/echo", c.form, c.hdr...)
-		if resp.StatusCode != http.StatusUnauthorized || strings.Contains(body, secret) || strings.Contains(body, "Send again") || !strings.Contains(body, "unauthenticated") {
-			t.Errorf("%s: %d, want the plain 401 with nothing echoed: %s", name, resp.StatusCode, body)
+		resp, body := e.postRaw(t, "/_test/post", c.form, c.hdr...)
+		if resp.StatusCode != http.StatusUnauthorized || strings.Contains(body, "sign-in ended") || !strings.Contains(body, "unauthenticated") {
+			t.Errorf("%s: %d, want the plain 401: %s", name, resp.StatusCode, body)
 		}
 	}
-}
-
-func TestPostAfterSessionEndHTMXCanShowTheMessage(t *testing.T) {
-	e := endedWith(t, loginOpt{})
-	resp, body := e.postRaw(t, "/_test/echo", url.Values{"csrf": {e.csrf(t)}, "body_json": {"x"}}, "HX-Request", "true")
-	if resp.StatusCode != http.StatusUnauthorized || resp.Header.Get("HX-Retarget") != "body" || resp.Header.Get("HX-Reswap") != "innerHTML" || !strings.Contains(body, "Send again") {
-		t.Errorf("htmx POST = %d %v: %s", resp.StatusCode, resp.Header, body)
-	}
-	// htmx swaps no 4xx answer unless told; the layout tells it for 401 and 403.
-	_, page := e.follow(t, e.base+"/collections")
-	wantAll(t, page, `"code":"401","swap":true`, `"code":"403","swap":true`)
 }
 
 func TestAuthRoutesKeepAPlainAnswerAfterSessionEnd(t *testing.T) {
 	e := endedWith(t, loginOpt{})
 	csrf := e.csrf(t)
 	resp, body := e.postRaw(t, "/auth/tenant", url.Values{"csrf": {csrf}, "tenant": {"x"}, "next": {"/"}})
-	if resp.StatusCode != http.StatusUnauthorized || strings.Contains(body, "Send again") {
+	if resp.StatusCode != http.StatusUnauthorized || strings.Contains(body, "sign-in ended") {
 		t.Errorf("tenant after the session ended = %d: %s", resp.StatusCode, body)
 	}
 	resp, _ = e.postRaw(t, "/auth/logout", url.Values{"csrf": {csrf}})
 	if resp.StatusCode != http.StatusSeeOther {
 		t.Errorf("logout after the session ended = %d, want 303", resp.StatusCode)
-	}
-}
-
-func TestPostAfterSessionEndMultipartKeepsNoFile(t *testing.T) {
-	e := endedWith(t, loginOpt{})
-	var b strings.Builder
-	b.WriteString("--XX\r\nContent-Disposition: form-data; name=\"csrf\"\r\n\r\n" + e.csrf(t) + "\r\n")
-	b.WriteString("--XX\r\nContent-Disposition: form-data; name=\"note\"\r\n\r\nprivate\r\n")
-	b.WriteString("--XX\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.txt\"\r\nContent-Type: text/plain\r\n\r\nfile text\r\n--XX--\r\n")
-	req, _ := http.NewRequest(http.MethodPost, e.base+"/_test/post", strings.NewReader(b.String()))
-	req.Header.Set("Content-Type", "multipart/form-data; boundary=XX")
-	resp, body := e.do(t, req)
-	if resp.StatusCode != http.StatusUnauthorized || strings.Contains(body, "private") || strings.Contains(body, "file text") || !strings.Contains(body, "choose the file again") || strings.Contains(body, "Send again") {
-		t.Errorf("multipart after the session ended = %d: %s", resp.StatusCode, body)
-	}
-}
-
-// typedForm posts the typed text to the echo path and returns the form the ended page offers.
-func typedForm(t *testing.T, e *loginEnv) url.Values {
-	t.Helper()
-	resp, body := e.postRaw(t, "/_test/echo", url.Values{"csrf": {e.csrf(t)}, "body_json": {typed}})
-	if resp.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("typed POST = %d: %s", resp.StatusCode, body)
-	}
-	f := hidden(body)
-	if f.Get("_resend") == "" || f.Get("body_json") != typed {
-		t.Fatalf("form %q lacks the resend field or the text", f)
-	}
-	return f
-}
-
-// wantKept checks a refusal that keeps the text: 403, the text is on the page,
-// and Send again is offered only with offered.
-func wantKept(t *testing.T, name string, resp *http.Response, body string, offered bool, parts ...string) {
-	t.Helper()
-	if resp.StatusCode != http.StatusForbidden || body == typed {
-		t.Errorf("%s: %d, want 403 and no save", name, resp.StatusCode)
-	}
-	if resp.Header.Get("Cache-Control") != "private, no-store" {
-		t.Errorf("%s: Cache-Control %q", name, resp.Header.Get("Cache-Control"))
-	}
-	wantAll(t, body, append([]string{"Nothing was saved", "line &lt;two&gt;"}, parts...)...)
-	if has := strings.Contains(body, "Send again</button>"); has != offered {
-		t.Errorf("%s: Send again offered = %v, want %v", name, has, offered)
 	}
 }
 
@@ -303,82 +241,6 @@ func TestExpiredSessionNeverAuthenticatesWithKeptCookies(t *testing.T) {
 	}
 	if got := e.svc.principal(); got.Subject != before.Subject || got.TenantID != before.TenantID {
 		t.Errorf("a service call ran for an ended session: %+v", got)
-	}
-}
-
-func TestResendRefusedForAnotherLogin(t *testing.T) {
-	e := endedWith(t, loginOpt{})
-	form := typedForm(t, e)
-	e.issuer.SetLogin(map[string]any{"sub": "bob", "groups": []string{"eng"}, "exp": time.Now().Add(48 * time.Hour).Unix()})
-	e.follow(t, e.base+"/collections")
-	resp, body := e.postRaw(t, "/_test/echo", form)
-	wantKept(t, "other login", resp, body, true, "different login", "alice")
-}
-
-func TestResendTenantMustMatch(t *testing.T) {
-	e := endedWith(t, loginOpt{tenancy: []config.Tenancy{multiTenancy}}, func(e *loginEnv) {
-		if code := e.pick(t, "beta"); code != http.StatusSeeOther {
-			t.Fatalf("pick = %d", code)
-		}
-	})
-	form := typedForm(t, e)
-	e.follow(t, e.base+"/collections") // a new sign-in: the tenant choice starts empty
-	if code := e.pick(t, "acme"); code != http.StatusSeeOther {
-		t.Fatalf("pick acme = %d", code)
-	}
-	resp, body := e.postRaw(t, "/_test/echo", form)
-	wantKept(t, "other tenant", resp, body, true, "different tenant", "beta")
-	if code := e.pick(t, "beta"); code != http.StatusSeeOther {
-		t.Fatalf("pick beta = %d", code)
-	}
-	if resp, got := e.postRaw(t, "/_test/echo", form); resp.StatusCode != http.StatusOK || got != typed {
-		t.Errorf("same login and tenant = %d %q, want the exact text", resp.StatusCode, got)
-	}
-}
-
-func TestResendFieldTamperedOrForeignIsRefused(t *testing.T) {
-	e := endedWith(t, loginOpt{})
-	form := typedForm(t, e)
-	e.follow(t, e.base+"/collections")
-	if resp, got := e.postRaw(t, "/_test/echo", form); resp.StatusCode != http.StatusOK || got != typed {
-		t.Fatalf("intact resend = %d %q", resp.StatusCode, got)
-	}
-	b := []byte(form.Get("_resend"))
-	b[len(b)/2] ^= 1
-	bad := url.Values{"csrf": form["csrf"], "body_json": form["body_json"], "_resend": {string(b)}}
-	resp, body := e.postRaw(t, "/_test/echo", bad)
-	wantKept(t, "tampered", resp, body, false, "could not be tied", "<textarea readonly")
-	resp, body = e.postRaw(t, "/_test/post", form) // made for another path
-	wantKept(t, "other path", resp, body, false, "could not be tied")
-	resp, body = e.postRaw(t, "/_test/echo", url.Values{"csrf": form["csrf"], "body_json": form["body_json"], "_resend": {"x"}})
-	wantKept(t, "garbage", resp, body, false, "could not be tied")
-}
-
-func TestResendFieldNeverReachesTheHandler(t *testing.T) {
-	e := endedWith(t, loginOpt{})
-	resp, body := e.postRaw(t, "/_test/seen", url.Values{"csrf": {e.csrf(t)}, "body_json": {typed}})
-	form := hidden(body)
-	if resp.StatusCode != http.StatusUnauthorized || form.Get("_resend") == "" {
-		t.Fatalf("setup: %d %s", resp.StatusCode, body)
-	}
-	e.follow(t, e.base+"/collections")
-	if resp, got := e.postRaw(t, "/_test/seen", form); resp.StatusCode != http.StatusOK || got != "seen:" {
-		t.Errorf("handler saw the resend field: %d %q", resp.StatusCode, got)
-	}
-}
-
-func TestEndedPageWithoutReadableCookieShowsTextReadOnly(t *testing.T) {
-	e := endedWith(t, loginOpt{})
-	csrf := e.csrf(t)
-	u, _ := url.Parse(e.base)
-	e.client.Jar.SetCookies(u, []*http.Cookie{{Name: "anyrag_session", Value: "not-a-session", Path: "/"}})
-	resp, body := e.postRaw(t, "/_test/echo", url.Values{"csrf": {csrf}, "body_json": {typed}})
-	if resp.StatusCode != http.StatusUnauthorized || strings.Contains(body, "Send again</button>") || strings.Contains(body, `name="_resend"`) {
-		t.Fatalf("unreadable cookie = %d, want 401 with no Send again: %s", resp.StatusCode, body)
-	}
-	wantAll(t, body, "Nothing was saved", "<textarea readonly", "line &lt;two&gt;")
-	if resp.Header.Get("Cache-Control") != "private, no-store" {
-		t.Errorf("Cache-Control = %q", resp.Header.Get("Cache-Control"))
 	}
 }
 
@@ -425,21 +287,4 @@ func TestSeveralTenantsNoneChosenShowsTheChoiceOnGET(t *testing.T) {
 	if resp, body := e.follow(t, e.base+"/collections"); resp.StatusCode != http.StatusOK || strings.Contains(body, "Your login is in several tenants") {
 		t.Errorf("after choosing = %d: %s", resp.StatusCode, body)
 	}
-}
-
-func TestEndedFormWithNoTenantChosenGetsNoResendToken(t *testing.T) {
-	e := endedWith(t, loginOpt{tenancy: []config.Tenancy{multiTenancy}}, func(e *loginEnv) {
-		if code := e.pick(t, "beta"); code != http.StatusSeeOther {
-			t.Fatalf("pick = %d", code)
-		}
-	})
-	// The cookies are those of a session that chose a tenant: a token is offered.
-	typedForm(t, e)
-	// A session that ended before any tenant was chosen: the text is read-only.
-	e2 := endedWith(t, loginOpt{tenancy: []config.Tenancy{multiTenancy}})
-	resp, body := e2.postRaw(t, "/_test/echo", url.Values{"csrf": {e2.csrf(t)}, "body_json": {typed}})
-	if resp.StatusCode != http.StatusUnauthorized || strings.Contains(body, "Send again</button>") || hidden(body).Get("_resend") != "" {
-		t.Errorf("no tenant chosen: %d, want the text read-only without a resend token: %s", resp.StatusCode, body)
-	}
-	wantAll(t, body, "<textarea readonly", "line &lt;two&gt;")
 }
