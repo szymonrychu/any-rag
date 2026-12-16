@@ -83,10 +83,16 @@ func NewProtectedResource(publicURL, issuer string) *ProtectedResource {
 		AuthorizationServers: []string{issuer}, BearerMethodsSupported: []string{"header"}, ScopesSupported: strings.Fields(Scopes)}
 }
 
-// Challenge is the WWW-Authenticate value of a 401: the metadata document and
-// the scopes to request.
-func (p *ProtectedResource) Challenge() string {
-	return `Bearer resource_metadata="` + p.MetadataURL() + `", scope="` + Scopes + `"`
+// ChallengeFor is the WWW-Authenticate value of a 401 to r: the metadata
+// document and the scopes to request. When r carried a bearer token that was
+// refused it adds error="invalid_token" (RFC 6750), which tells the client to
+// refresh its token and not to start a new login.
+func (p *ProtectedResource) ChallengeFor(r *http.Request) string {
+	c := `Bearer resource_metadata="` + p.MetadataURL() + `", scope="` + Scopes + `"`
+	if scheme, _, ok := strings.Cut(r.Header.Get("Authorization"), " "); ok && strings.EqualFold(scheme, "Bearer") {
+		c = strings.Replace(c, "Bearer ", `Bearer error="invalid_token", `, 1)
+	}
+	return c
 }
 
 // MetadataURL is the absolute URL of the metadata document, as named in the
@@ -165,7 +171,7 @@ func (s *Server) authenticated(h http.Handler, res *ProtectedResource) http.Hand
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p, err := s.o.Auth(r)
 		if err != nil {
-			s.failFor(w, err, res)
+			s.failFor(w, r, err, res)
 			return
 		}
 		h.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), principalKey{}, p)))
