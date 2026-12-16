@@ -58,4 +58,6 @@ test "$(curl -s -o /dev/null -w '%{http_code}' -H 'Authorization: Bearer not.a.j
 curl -sf http://127.0.0.1:7981/.well-known/oauth-protected-resource | grep -q 127.0.0.1:7980
 ```
 
+How long a web login lasts is decided by the identity provider (its SSO session and idle times); any-rag has no session lifetime setting, keeps the refresh token in its database and renews on use, see [the web UI](../running/web-ui.md).
+
 The session key above is generated for the test; use a random secret from your secret store. For the client side see the [remote client quickstart](../quickstart/remote-client.md).

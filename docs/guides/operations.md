@@ -60,7 +60,7 @@ Secrets live outside the database and should stay out of backups, or be backed u
 - The config file and its secrets: `ui.session_key`, `remote.token` and the password inside the database URL. Keep them in environment variables (`ANY_RAG_UI__SESSION_KEY`, `ANY_RAG_REMOTE__TOKEN`, `ANY_RAG_DATABASE__URL`) fed from a secret store, so a copy of the config file holds no values.
 - The cached login token of `any-rag login`: `tokens.json` in the `any-rag` directory of the user config dir (`$XDG_CONFIG_HOME` or the OS default), mode 0600. Exclude it from home-directory backups.
 
-After restoring a backup, or if any of these may have leaked, rotate `ui.session_key` (this signs out every UI session) and the other secrets.
+After restoring a backup, or if any of these may have leaked, rotate `ui.session_key` (this signs out every UI session; sessions live in the database table `ui_sessions`, which backups and exports leave out) and the other secrets.
 
 ## Upgrades and security
 

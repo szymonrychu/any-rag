@@ -33,7 +33,7 @@ A tenant with its own `access` block (admins and rules, same syntax as the globa
 
 ## Web UI
 
-A user granted several tenants gets a tenant picker in the page layout, and a choose-a-tenant page (one button per tenant) on a page load before any choice. The choice (`POST /auth/tenant`, CSRF-checked) is kept in a sealed `anyrag_tenant` cookie bound to the user and the session, and selects the tenant of every UI request. An explicit `X-Any-Rag-Tenant` header wins over the cookie. A choice the user is no longer granted is 403. Logout and a new login clear it. Users with one tenant see no picker.
+A user granted several tenants gets a tenant picker in the page layout, and a choose-a-tenant page (one button per tenant) on a page load before any choice. The choice (`POST /auth/tenant`, CSRF-checked) is kept in a sealed `anyrag_tenant` cookie bound to the user, and selects the tenant of every UI request. An explicit `X-Any-Rag-Tenant` header wins over the cookie. A choice the user is no longer granted is 403. A new login of the same person keeps it; another person's login ignores it. Users with one tenant see no picker.
 
 ## Local and remote client
 
