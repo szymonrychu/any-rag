@@ -45,7 +45,7 @@ func Open(ctx context.Context, url string) (*Store, error) {
 		return nil, err
 	}
 	return &Store{Jobs: store.NewJobs(db, jobsDialect), GraphSQL: store.NewGraph(db, db, store.GraphDialect{Rewrite: jobsDialect.Rewrite, AddChange: addChange}),
-		MetaSQL: store.NewMeta(db, db, metaDialect), sessions: store.NewSessions(db, jobsDialect.Rewrite), db: db, instance: rag.InstanceID(id)}, nil
+		MetaSQL: store.NewMeta(db, db, metaDialect), sessions: store.NewSessions(db, db, jobsDialect.Rewrite), db: db, instance: rag.InstanceID(id)}, nil
 }
 
 // metaDialect reads jsonb columns as text and a key with ->>.

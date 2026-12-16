@@ -20,6 +20,7 @@ import (
 	"github.com/szymonrychu/any-rag/internal/auth"
 	"github.com/szymonrychu/any-rag/internal/auth/authtest"
 	"github.com/szymonrychu/any-rag/internal/config"
+	"github.com/szymonrychu/any-rag/internal/metrics"
 	"github.com/szymonrychu/any-rag/internal/rag"
 	"github.com/szymonrychu/any-rag/internal/store/sqlite"
 	"github.com/szymonrychu/any-rag/internal/web"
@@ -65,6 +66,7 @@ type loginOpt struct {
 	idle    time.Duration    // how long the issuer keeps a login unused; for ever when zero
 	tenancy []config.Tenancy // tenancy.* (the default tenant only when empty)
 	login   map[string]any   // extra claims of the login ID token
+	metrics *metrics.Metrics // counts the requests of the handler when set
 }
 
 // startLogin mounts the UI with OIDC login against an in-test issuer; the
@@ -122,8 +124,8 @@ func startLoginWith(t *testing.T, o loginOpt) *loginEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ui := web.NewWithPostPage(web.Options{Service: svc, Auth: v.Authenticate, OIDC: login})
-	ts.Config.Handler = api.New(api.Options{UI: ui}).Handler()
+	ui := web.NewWithPostPage(web.Options{Service: svc, Auth: v.Authenticate, OIDC: login, Resource: api.NewProtectedResource("https://rag.example.com", iss.URL)})
+	ts.Config.Handler = api.New(api.Options{UI: ui, Metrics: o.metrics}).Handler()
 	ts.Start()
 	t.Cleanup(ts.Close)
 	jar, _ := cookiejar.New(nil)

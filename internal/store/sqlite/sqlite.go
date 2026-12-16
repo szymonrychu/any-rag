@@ -81,7 +81,7 @@ func Open(ctx context.Context, path string, opts ...Option) (*Store, error) {
 		return nil, fmt.Errorf("open sqlite %q read-only: %w", path, err)
 	}
 	s := &Store{Jobs: store.NewJobs(rw, jobsDialect), GraphSQL: store.NewGraph(rw, ro, store.GraphDialect{Rewrite: jobsDialect.Rewrite, AddChange: addChange}),
-		MetaSQL: store.NewMeta(rw, ro, metaDialect), sessions: store.NewSessions(rw, jobsDialect.Rewrite), rw: rw, ro: ro, instance: rag.InstanceID(id)}
+		MetaSQL: store.NewMeta(rw, ro, metaDialect), sessions: store.NewSessions(rw, ro, jobsDialect.Rewrite), rw: rw, ro: ro, instance: rag.InstanceID(id)}
 	for _, o := range opts {
 		o(s)
 	}

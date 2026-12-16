@@ -17,10 +17,14 @@ type holder struct {
 	err  error
 }
 
-// Middleware makes Current resolve once per request.
+// Middleware makes Current resolve once per request. The inner handler gets a
+// copy of the request, and a ServeMux sets Pattern on that copy only; it is
+// copied back so that an outer handler (metrics, logging) still sees the route.
 func (m *Manager) Middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), holderKey{}, &holder{})))
+		inner := r.WithContext(context.WithValue(r.Context(), holderKey{}, &holder{}))
+		next.ServeHTTP(w, inner)
+		r.Pattern = inner.Pattern
 	})
 }
 

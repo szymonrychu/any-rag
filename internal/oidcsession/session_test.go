@@ -398,3 +398,18 @@ func TestRequestContextEndingDuringTheTokenCallDoesNotCancelTheRefresh(t *testin
 		t.Errorf("refreshes = %d, ended = %v", r.iss.Refreshes(), r.ended())
 	}
 }
+
+func TestMiddlewareLeavesTheRoutePatternOnTheOuterRequest(t *testing.T) {
+	r := newRig(t)
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /things/{id}", func(http.ResponseWriter, *http.Request) {})
+	var got string
+	outer := http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		r.mgrs[0].Middleware(mux).ServeHTTP(w, req)
+		got = req.Pattern
+	})
+	outer.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/things/7", nil))
+	if got != "GET /things/{id}" {
+		t.Errorf("the outer request has pattern %q after the middleware, want the mux route", got)
+	}
+}

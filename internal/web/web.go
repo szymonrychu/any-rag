@@ -181,6 +181,9 @@ func (h *handler) sessionEnded(w http.ResponseWriter, r *http.Request, err error
 	w.Header().Set("Cache-Control", "private, no-store")
 	data := map[string]any{"Title": "Sign-in ended"}
 	code := http.StatusUnauthorized
+	if !unavailable && h.o.Resource != nil {
+		w.Header().Set("WWW-Authenticate", h.o.Resource.ChallengeFor(r))
+	}
 	if unavailable {
 		w.Header().Set("Retry-After", retryAfter)
 		code, data["Title"], data["Unavailable"] = http.StatusServiceUnavailable, "Sign-in service unreachable", true

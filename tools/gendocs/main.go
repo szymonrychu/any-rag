@@ -102,7 +102,7 @@ func schemaMapper(t reflect.Type) *jsonschema.Schema {
 		return nil
 	}
 	return &jsonschema.Schema{OneOf: []*jsonschema.Schema{
-		{Type: "string", Pattern: `^[+]?(([0-9]+(\.[0-9]*)?|\.[0-9]+)(ns|us|µs|μs|ms|s|m|h))+$`},
+		{Type: "string", Pattern: `^([0-9]+(\.[0-9]+)?(ns|us|ms|s|m|h))+$`},
 		{Type: "integer"},
 	}}
 }

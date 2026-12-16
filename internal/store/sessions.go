@@ -16,15 +16,17 @@ import (
 // replicas share a session without a lock held over a network call.
 type SessionsSQL struct {
 	db      *sql.DB
+	ro      *sql.DB // reads; the write pool when the store has no separate read pool
 	rewrite func(string) string
 }
 
 var _ oidcsession.Store = (*SessionsSQL)(nil)
 
-// NewSessions is the oidcsession.Store over db; rewrite turns the "?"
+// NewSessions is the oidcsession.Store writing through db and reading through
+// ro (the same pool when there is only one); rewrite turns the "?"
 // placeholders into the dialect's.
-func NewSessions(db *sql.DB, rewrite func(string) string) *SessionsSQL {
-	return &SessionsSQL{db: db, rewrite: rewrite}
+func NewSessions(db, ro *sql.DB, rewrite func(string) string) *SessionsSQL {
+	return &SessionsSQL{db: db, ro: ro, rewrite: rewrite}
 }
 
 // ms is a time as unix milliseconds, 0 for none.
@@ -59,7 +61,7 @@ func (q *SessionsSQL) Create(ctx context.Context, r oidcsession.Record) error {
 func (q *SessionsSQL) Get(ctx context.Context, id string) (oidcsession.Record, bool, error) {
 	var r oidcsession.Record
 	var refresh, expires, ends, lease, ended int64
-	err := q.db.QueryRowContext(ctx, q.rewrite(`SELECT id, version, data, refresh_at, expires_at, ends_at, lease_until, ended_at FROM ui_sessions WHERE id = ?`), id).
+	err := q.ro.QueryRowContext(ctx, q.rewrite(`SELECT id, version, data, refresh_at, expires_at, ends_at, lease_until, ended_at FROM ui_sessions WHERE id = ?`), id).
 		Scan(&r.ID, &r.Version, &r.Data, &refresh, &expires, &ends, &lease, &ended)
 	if errors.Is(err, sql.ErrNoRows) {
 		return oidcsession.Record{}, false, nil

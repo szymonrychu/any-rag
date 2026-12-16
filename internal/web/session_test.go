@@ -1,13 +1,19 @@
 package web_test
 
 import (
+	"encoding/json"
+	"html"
+	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/szymonrychu/any-rag/internal/config"
+	"github.com/szymonrychu/any-rag/internal/metrics"
 )
 
 func wantAll(t *testing.T, body string, parts ...string) {
@@ -150,27 +156,61 @@ func TestIssuerDownPastTheIdentityIs503WithARetryAndTheSignInIsKept(t *testing.T
 	}
 }
 
-func TestUploadWhileTheIssuerIsDownGets503ThatReadsNoBody(t *testing.T) {
-	e, _ := unreachable(t)
-	req, _ := http.NewRequest(http.MethodPost, e.base+"/_test/post", strings.NewReader(multipartBody(e.csrf(t))))
+// countingBody is a large upload body that counts what the server takes from it.
+type countingBody struct {
+	read, size int64
+	mu         sync.Mutex
+}
+
+func (c *countingBody) Read(p []byte) (int, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.read >= c.size {
+		return 0, io.EOF
+	}
+	n := int64(len(p))
+	if n > c.size-c.read {
+		n = c.size - c.read
+	}
+	clear(p[:n])
+	c.read += n
+	return int(n), nil
+}
+
+func (c *countingBody) count() int64 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.read
+}
+
+// uploadWithoutSession posts a 64 MiB multipart body to the real upload route
+// and returns the answer and how much of the body the client got to send.
+func uploadWithoutSession(t *testing.T, e *loginEnv) (*http.Response, string, int64) {
+	t.Helper()
+	const size = 64 << 20
+	body := &countingBody{size: size}
+	req, _ := http.NewRequest(http.MethodPost, e.base+"/collections/docs/upload", body)
+	req.ContentLength = size
 	req.Header.Set("Content-Type", "multipart/form-data; boundary=XX")
-	resp, body := e.do(t, req)
+	resp, text := e.do(t, req)
+	return resp, text, body.count()
+}
+
+func TestUploadWhileTheIssuerIsDownGets503AndTheBodyIsNotRead(t *testing.T) {
+	e, _ := unreachable(t)
+	resp, body, sent := uploadWithoutSession(t, e)
 	if resp.StatusCode != http.StatusServiceUnavailable || resp.Header.Get("Retry-After") != "5" || resp.Header.Get("Cache-Control") != "private, no-store" {
 		t.Fatalf("POST = %d Retry-After %q Cache-Control %q: %s", resp.StatusCode, resp.Header.Get("Retry-After"), resp.Header.Get("Cache-Control"), body)
 	}
-	wantAll(t, body, "Nothing was saved", "your sign-in is kept", "choose the file again")
-	if strings.Contains(body, "file text") || strings.Contains(body, "posted") {
-		t.Errorf("the page echoes the form or ran the handler: %s", body)
+	if resp.Header.Get("WWW-Authenticate") != "" {
+		t.Errorf("a 503 carries the challenge %q", resp.Header.Get("WWW-Authenticate"))
 	}
+	wantAll(t, body, "Nothing was saved", "your sign-in is kept", "choose the file again")
 	if strings.Contains(body, "Sign in in a new tab") {
 		t.Errorf("a kept sign-in is told to sign in again: %s", body)
 	}
-	// The body is not parsed before the request is authenticated: a body that
-	// cannot be a form at all gets the same page.
-	req, _ = http.NewRequest(http.MethodPost, e.base+"/_test/post", strings.NewReader("--not a multipart body"))
-	req.Header.Set("Content-Type", "multipart/form-data; boundary=XX")
-	if resp, _ := e.do(t, req); resp.StatusCode != http.StatusServiceUnavailable {
-		t.Errorf("POST with a broken body = %d, want 503", resp.StatusCode)
+	if sent > 4<<20 {
+		t.Errorf("the client sent %d of %d bytes: the server read the body of an unauthenticated upload", sent, 64<<20)
 	}
 	hx, _ := e.postRaw(t, "/_test/post", url.Values{"csrf": {"x"}}, "HX-Request", "true")
 	if hx.StatusCode != http.StatusServiceUnavailable || hx.Header.Get("HX-Retarget") != "body" {
@@ -178,12 +218,46 @@ func TestUploadWhileTheIssuerIsDownGets503ThatReadsNoBody(t *testing.T) {
 	}
 }
 
+func TestUploadAfterTheSessionEndedGets401WithAChallengeAndTheBodyIsNotRead(t *testing.T) {
+	e := endedWith(t, loginOpt{})
+	resp, body, sent := uploadWithoutSession(t, e)
+	if resp.StatusCode != http.StatusUnauthorized || resp.Header.Get("Cache-Control") != "private, no-store" {
+		t.Fatalf("POST = %d Cache-Control %q: %s", resp.StatusCode, resp.Header.Get("Cache-Control"), body)
+	}
+	if got := resp.Header.Get("WWW-Authenticate"); !strings.HasPrefix(got, "Bearer ") || strings.Contains(got, "invalid_token") {
+		t.Errorf("WWW-Authenticate %q, want a plain Bearer challenge", got)
+	}
+	wantAll(t, body, "Nothing was saved", "choose the file again")
+	if sent > 4<<20 {
+		t.Errorf("the client sent %d of %d bytes: the server read the body of an unauthenticated upload", sent, 64<<20)
+	}
+}
+
 func TestLayoutLetsHTMXSwapA503(t *testing.T) {
 	e := startLogin(t, nil)
 	_, home := e.follow(t, e.base+"/collections")
-	if !strings.Contains(home, `"code":"503","swap":true`) {
-		t.Errorf("the htmx config does not swap a 503: %s", home[:min(len(home), 600)])
+	m := regexp.MustCompile(`<meta name="htmx-config" content='([^']*)'`).FindStringSubmatch(home)
+	if m == nil {
+		t.Fatalf("no htmx config in the page: %s", home[:min(len(home), 800)])
 	}
+	var cfg struct {
+		ResponseHandling []struct {
+			Code string `json:"code"`
+			Swap bool   `json:"swap"`
+		} `json:"responseHandling"`
+	}
+	if err := json.Unmarshal([]byte(html.UnescapeString(m[1])), &cfg); err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range cfg.ResponseHandling {
+		if r.Code == "503" {
+			if !r.Swap {
+				t.Error("the 503 rule does not swap")
+			}
+			return
+		}
+	}
+	t.Errorf("no responseHandling rule for 503: %+v", cfg.ResponseHandling)
 }
 
 func TestEndedSessionOnHTMXReturnsToThePageThePersonWasOn(t *testing.T) {
@@ -408,5 +482,20 @@ func TestSeveralTenantsNoneChosenShowsTheChoiceOnGET(t *testing.T) {
 	}
 	if resp, body := e.follow(t, e.base+"/collections"); resp.StatusCode != http.StatusOK || strings.Contains(body, "Your login is in several tenants") {
 		t.Errorf("after choosing = %d: %s", resp.StatusCode, body)
+	}
+}
+
+func TestPagesBehindTheSessionAreCountedUnderTheirOwnRoute(t *testing.T) {
+	e := startLoginWith(t, loginOpt{metrics: metrics.New("test", "test")})
+	e.login(t)
+	if resp, _ := get(t, e.client, e.base+"/collections"); resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /collections = %d", resp.StatusCode)
+	}
+	_, body := get(t, e.client, e.base+"/metrics")
+	if !strings.Contains(body, `code="2xx",method="GET",route="GET /collections"} 2`) {
+		t.Errorf("no request counted under GET /collections:\n%s", body)
+	}
+	if strings.Contains(body, `route="/"`) || strings.Contains(body, `route="unmatched"`) {
+		t.Errorf("a page was counted under the root or unmatched route:\n%s", body)
 	}
 }

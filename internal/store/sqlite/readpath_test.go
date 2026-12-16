@@ -10,6 +10,7 @@ import (
 	"github.com/szymonrychu/any-rag/internal/access"
 	"github.com/szymonrychu/any-rag/internal/config"
 	"github.com/szymonrychu/any-rag/internal/embed"
+	"github.com/szymonrychu/any-rag/internal/oidcsession"
 	"github.com/szymonrychu/any-rag/internal/rag"
 	"github.com/szymonrychu/any-rag/internal/store"
 )
@@ -56,6 +57,44 @@ func TestReadDoesNotWaitForOpenWriteTx(t *testing.T) {
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("read blocked behind an open write transaction")
+	}
+}
+
+func TestSessionReadDoesNotWaitForOpenWriteTx(t *testing.T) {
+	ctx := context.Background()
+	s, err := Open(ctx, filepath.Join(t.TempDir(), "any-rag.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	if err := s.Sessions().Create(ctx, oidcsession.Record{ID: "a", Version: 1, Data: "x"}); err != nil {
+		t.Fatal(err)
+	}
+	held, release := make(chan struct{}), make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		done <- s.tx(ctx, func(*sql.Tx) error {
+			close(held)
+			<-release
+			return nil
+		})
+	}()
+	<-held
+	defer func() {
+		close(release)
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}()
+	read := make(chan bool, 1)
+	go func() { _, ok, err := s.Sessions().Get(ctx, "a"); read <- ok && err == nil }()
+	select {
+	case ok := <-read:
+		if !ok {
+			t.Fatal("session not read")
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("session read blocked behind an open write transaction")
 	}
 }
 

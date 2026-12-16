@@ -1,8 +1,7 @@
 -- +goose Up
 
 -- Browser sessions of the web UI. No tenant: a session exists before a tenant is
--- chosen, so this table is outside the tenant rule and outside backups and
--- tenant purges. Times are unix milliseconds, 0 = none.
+-- chosen, so this table is outside the tenant rule and outside backups. Times are unix milliseconds, 0 = none.
 CREATE TABLE ui_sessions (
     id          TEXT PRIMARY KEY,
     version     INTEGER NOT NULL,

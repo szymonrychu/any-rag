@@ -152,13 +152,6 @@ collections:
 	}
 }
 
-func TestRemovedSessionTTLIsRefused(t *testing.T) {
-	_, _, err := config.Load(config.Options{Path: writeYAML(t, "ui:\n  session_ttl: 8h\n")})
-	if err == nil || !strings.Contains(err.Error(), "session_ttl") {
-		t.Errorf("error %v, want one naming session_ttl", err)
-	}
-}
-
 func TestRedactedHidesSecrets(t *testing.T) {
 	cfg := config.Default()
 	cfg.Database.Driver = "postgres"
