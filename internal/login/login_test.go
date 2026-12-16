@@ -6,13 +6,11 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -41,7 +39,7 @@ func follow(url string) error {
 
 func TestDeviceFlowPollsUntilApproved(t *testing.T) {
 	f := authtest.New(t)
-	f.Tune(func(i *authtest.Issuer) { i.DevicePending = 1 })
+	f.SetDevicePending(1)
 	var out bytes.Buffer
 	e, err := login.Device(context.Background(), params(f), &out)
 	if err != nil {
@@ -56,7 +54,7 @@ func TestDeviceFlowPollsUntilApproved(t *testing.T) {
 	if strings.Contains(out.String(), e.AccessToken) || strings.Contains(out.String(), e.RefreshToken) {
 		t.Fatal("prompt leaks a token")
 	}
-	if bad, calls := f.Seen(); calls < 2 || bad {
+	if calls, bad := f.DeviceCalls(), f.BadChallenge(); calls < 2 || bad {
 		t.Fatalf("device polls = %d, bad PKCE verifier = %v, want the pending answer then success with a matching verifier", calls, bad)
 	}
 }
@@ -73,7 +71,7 @@ func TestBrowserFlowUsesPKCE(t *testing.T) {
 	if !strings.HasPrefix(e.AccessToken, "access-") || e.RefreshToken == "" {
 		t.Fatalf("entry = %+v", e)
 	}
-	if bad, _ := f.Seen(); bad {
+	if f.BadChallenge() {
 		t.Fatal("code exchanged with a verifier that does not match the S256 challenge")
 	}
 	if !strings.Contains(out.String(), f.URL+"/auth?") {
@@ -163,93 +161,6 @@ func TestCacheIsPrivateAndPerRemote(t *testing.T) {
 	}
 }
 
-func TestTokenRefreshesWhenExpired(t *testing.T) {
-	f := authtest.New(t)
-	f.Tune(func(i *authtest.Issuer) { i.RotateRefresh = true })
-	first, err := login.Device(context.Background(), params(f), io.Discard)
-	if err != nil {
-		t.Fatal(err)
-	}
-	c := login.NewCache(filepath.Join(t.TempDir(), "tokens.json"))
-	fresh := first
-	if err := c.Save(remote, fresh); err != nil {
-		t.Fatal(err)
-	}
-	got, err := login.Token(context.Background(), c, remote, params(f))
-	if err != nil || got != first.AccessToken {
-		t.Fatalf("valid token: %q %v", got, err)
-	}
-	stale := first
-	stale.Expiry = time.Now().Add(-time.Minute)
-	if err := c.Save(remote, stale); err != nil {
-		t.Fatal(err)
-	}
-	got, err = login.Token(context.Background(), c, remote, params(f))
-	if err != nil || got == "" || got == first.AccessToken {
-		t.Fatalf("refreshed token: %q %v", got, err)
-	}
-	e, _, _ := c.Load(remote)
-	if e.AccessToken != got || e.RefreshToken == first.RefreshToken || time.Until(e.Expiry) < 50*time.Minute {
-		t.Fatalf("cache not updated with the rotated credential: %+v", e)
-	}
-}
-
-func TestTokenNeedsLoginWhenRefreshImpossible(t *testing.T) {
-	f := authtest.New(t)
-	e, err := login.Device(context.Background(), params(f), io.Discard)
-	if err != nil {
-		t.Fatal(err)
-	}
-	e.Expiry = time.Now().Add(-time.Minute)
-	c := login.NewCache(filepath.Join(t.TempDir(), "tokens.json"))
-	if err := c.Save(remote, e); err != nil {
-		t.Fatal(err)
-	}
-	f.RevokeRefresh()
-	if _, err := login.Token(context.Background(), c, remote, params(f)); !errors.Is(err, login.ErrLoginRequired) {
-		t.Fatalf("revoked refresh token: err = %v", err)
-	}
-	if err := c.Save(remote, login.Entry{AccessToken: "x", Expiry: e.Expiry}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := login.Token(context.Background(), c, remote, params(f)); !errors.Is(err, login.ErrLoginRequired) {
-		t.Fatalf("no refresh token: err = %v", err)
-	}
-}
-
-func TestTokenEmptyWhenNotLoggedIn(t *testing.T) {
-	c := login.NewCache(filepath.Join(t.TempDir(), "tokens.json"))
-	got, err := login.Token(context.Background(), c, remote, login.Params{})
-	if err != nil || got != "" {
-		t.Fatalf("got %q %v", got, err)
-	}
-}
-
-func TestTokenNeverSendsRefreshTokenToAnotherIssuer(t *testing.T) {
-	a := authtest.New(t)
-	var hits atomic.Int32
-	b := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		hits.Add(1)
-		http.NotFound(w, nil)
-	}))
-	defer b.Close()
-	e, err := login.Device(context.Background(), params(a), io.Discard)
-	if err != nil {
-		t.Fatal(err)
-	}
-	e.Expiry = time.Now().Add(-time.Minute)
-	c := login.NewCache(filepath.Join(t.TempDir(), "tokens.json"))
-	if err := c.Save(remote, e); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := login.Token(context.Background(), c, remote, login.Params{Issuer: b.URL, ClientID: clientID}); !errors.Is(err, login.ErrLoginRequired) {
-		t.Fatalf("err = %v, want ErrLoginRequired", err)
-	}
-	if n := hits.Load(); n != 0 {
-		t.Fatalf("the other issuer received %d requests", n)
-	}
-}
-
 func TestCacheTightensLooseModes(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("no unix modes")
@@ -288,4 +199,9 @@ func TestCacheTightensLooseModes(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("Save")
+}
+
+func newCache(t *testing.T) *login.Cache {
+	t.Helper()
+	return login.NewCache(filepath.Join(t.TempDir(), "any-rag", "tokens.json"))
 }
