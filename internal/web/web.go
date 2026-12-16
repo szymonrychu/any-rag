@@ -505,7 +505,7 @@ func (h *handler) document(p rag.Principal, w http.ResponseWriter, r *http.Reque
 		// A chunk of another document is ignored: the page never shows text
 		// outside the document it was asked for.
 		if c, err := h.o.Service.GetChunk(r.Context(), p, rag.ChunkID(id)); err == nil && c.DocumentID == doc.ID {
-			data["Chunk"], data["Passage"] = c, renderPassage(c, r.URL.Query().Get("q"))
+			data["Chunk"], data["Passage"] = c, renderPassage(c, r.URL.Query().Get("q"), doc.Content)
 			lo, hi, chunkID = c.StartLine, c.EndLine, id
 		}
 	}

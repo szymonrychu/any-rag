@@ -2,6 +2,9 @@ package web
 
 import (
 	"errors"
+	goast "go/ast"
+	goparser "go/parser"
+	gotoken "go/token"
 	"io"
 	"os"
 	"path/filepath"
@@ -179,7 +182,7 @@ func TestRenderFrontMatterOnlyDocumentHasNoBody(t *testing.T) {
 
 func TestRenderPassageKeepsFrontMatterLookingLines(t *testing.T) {
 	text := "---\nkey: value\n---"
-	if out := string(renderPassage(rag.Chunk{Kind: rag.KindParagraph, Text: text}, "")); !strings.Contains(out, "key: value") {
+	if out := string(renderPassage(rag.Chunk{Kind: rag.KindParagraph, Text: text}, "", "")); !strings.Contains(out, "key: value") {
 		t.Errorf("passage lost its first lines: %s", out)
 	}
 	if out := string(renderMarkdown(text+"\nbody\n", 0, -1)); strings.Contains(out, "key: value") {
@@ -189,7 +192,7 @@ func TestRenderPassageKeepsFrontMatterLookingLines(t *testing.T) {
 
 func TestRenderPassageShowsCodeEscapedAndMarked(t *testing.T) {
 	c := rag.Chunk{Kind: rag.KindCode, Lang: "go", Text: "# not a heading\nx := \"<b>\" // Needle"}
-	out := string(renderPassage(c, "needle"))
+	out := string(renderPassage(c, "needle", ""))
 	for _, want := range []string{`<pre><code class="language-go">`, "# not a heading", "&lt;b&gt;", "<mark>Needle</mark>"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in %s", want, out)
@@ -198,7 +201,7 @@ func TestRenderPassageShowsCodeEscapedAndMarked(t *testing.T) {
 	if strings.Contains(out, "<h1") || strings.Contains(out, "<b>") {
 		t.Errorf("code was rendered as markup: %s", out)
 	}
-	if out := string(renderPassage(rag.Chunk{Kind: rag.KindCode, Text: "x"}, "")); !strings.Contains(out, "<pre><code>x</code></pre>") {
+	if out := string(renderPassage(rag.Chunk{Kind: rag.KindCode, Text: "x"}, "", "")); !strings.Contains(out, "<pre><code>x</code></pre>") {
 		t.Errorf("code without a language = %s", out)
 	}
 }
@@ -207,14 +210,14 @@ func TestRenderPassageListItemIsAListNotCode(t *testing.T) {
 	// The stored text of "10. needle item" plus a continuation line: the marker
 	// is gone and the continuation keeps its four spaces.
 	c := rag.Chunk{Kind: rag.KindListItem, Text: "needle item\n    more text"}
-	out := string(renderPassage(c, "needle"))
+	out := string(renderPassage(c, "needle", ""))
 	if !strings.Contains(out, "<li><mark>needle</mark> item") || !strings.Contains(out, "more text") || strings.Contains(out, "<pre") {
 		t.Errorf("list item passage = %s", out)
 	}
 }
 
 func TestRenderPassageMarksTextNotMarkup(t *testing.T) {
-	out := string(renderPassage(rag.Chunk{Kind: rag.KindParagraph, Text: "see [example](http://example.com/x) & more"}, "example amp"))
+	out := string(renderPassage(rag.Chunk{Kind: rag.KindParagraph, Text: "see [example](http://example.com/x) & more"}, "example amp", ""))
 	for _, want := range []string{`<a href="http://example.com/x"><mark>example</mark></a>`, "&amp; more"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in %s", want, out)
@@ -304,7 +307,7 @@ func TestAsListItem(t *testing.T) {
 
 func TestRenderPassageHasNoLineNumbers(t *testing.T) {
 	c := rag.Chunk{Kind: rag.KindParagraph, StartLine: 2, EndLine: 3, Text: "one\ntwo"}
-	out := string(renderPassage(c, ""))
+	out := string(renderPassage(c, "", ""))
 	if strings.Contains(out, "data-l1") || strings.Contains(out, "blk") || !strings.Contains(out, "<p>one\ntwo</p>") {
 		t.Errorf("passage = %s", out)
 	}
@@ -336,7 +339,7 @@ func TestRenderPassageQuotedTableAndItem(t *testing.T) {
 			t.Fatalf("%q: chunks %v, err %v", c.src, doc, err)
 		}
 		ch := doc.Chunks[0]
-		out := string(renderPassage(rag.Chunk{Kind: c.kind, Text: ch.Text}, ""))
+		out := string(renderPassage(rag.Chunk{Kind: c.kind, Text: ch.Text}, "", ""))
 		if ch.Kind != string(c.kind) {
 			t.Errorf("%q: chunk kind = %s", c.src, ch.Kind)
 		}
@@ -347,6 +350,172 @@ func TestRenderPassageQuotedTableAndItem(t *testing.T) {
 		}
 		if strings.Contains(out, "<p>|") {
 			t.Errorf("%q: table rendered as a paragraph: %s", c.src, out)
+		}
+	}
+}
+
+// goldmark's own IsDangerousURL already empties plain javascript:, vbscript:,
+// file: and data: links, so the render test alone cannot pin urlTransformer.
+// These forms pass goldmark's check (an entity or a control character hides the
+// scheme, or data:image/... is allowed) and are emptied only by urlTransformer.
+func TestRenderEmptiesObfuscatedURLsExactly(t *testing.T) {
+	for _, src := range []string{
+		"[x](javascript&#58;alert(1))",
+		"[x](JaVa&#x73;cript:alert(1))",
+		"[x](data&colon;text/html,hi)",
+		"[x](<java&#9;script:alert(1)>)",
+		"[x](fi&#10;le:///etc/passwd)",
+		"[x](data:image/png;base64,AAAA)",
+	} {
+		out := string(renderMarkdown(src+"\n", 0, -1))
+		if !strings.Contains(out, `<a href="">x</a>`) {
+			t.Errorf("%q: href not emptied in %s", src, out)
+		}
+	}
+}
+
+func TestBlockedURL(t *testing.T) {
+	for _, c := range []struct {
+		in   string
+		want bool
+	}{
+		{"javascript:alert(1)", true},
+		{"JaVaScRiPt:alert(1)", true},
+		{"java\tscript:alert(1)", true},
+		{"java\nscript:alert(1)", true},
+		{"java\x00script:alert(1)", true},
+		{"\x01javascript:alert(1)", true},
+		{" javascript:alert(1)", true},
+		{"javascript&#58;alert(1)", true},
+		{"java&#9;script:alert(1)", true},
+		{"JaVa&#x73;cript:alert(1)", true},
+		{"javascript&colon;alert(1)", true},
+		{"vbscript:msgbox(1)", true},
+		{"VBScript:msgbox(1)", true},
+		{"vb\tscript:x", true},
+		{"file:///etc/passwd", true},
+		{"FILE:///etc/passwd", true},
+		{"fi&#10;le:///etc/passwd", true},
+		{"fi\nle:///etc/passwd", true},
+		{"data:text/html,hi", true},
+		{"data:image/png;base64,AAAA", true},
+		{"DATA:image/gif;base64,AAAA", true},
+		{"da\\ta:text/html,hi", false}, // a backslash before a letter is not an escape
+		{"https://example.com/a", false},
+		{"http://example.com/?q=javascript:x", false},
+		{"/docs/javascript:x", false},
+		{"relative/path.md", false},
+		{"./file:x", false},
+		{"#frag", false},
+		{"#javascript:x", false},
+		{"mailto:a@example.com", false},
+		{"", false},
+	} {
+		if got := blockedURL([]byte(c.in)); got != c.want {
+			t.Errorf("blockedURL(%q) = %v, want %v", c.in, got, c.want)
+		}
+	}
+}
+
+// The chunker stores a quoted or listed item without its first marker, so the
+// passage is rebuilt from the document lines. Each shape keeps its number,
+// quote depth and continuation, and no text is lost.
+func TestRenderPassageFromSourceLines(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		src  string
+		n    int // chunk index
+		want []string
+		not  []string
+	}{
+		{"ordered quoted item", "> 3. step\n> more\n", 0, []string{"<blockquote>", `<ol start="3">`, "<li>step\nmore</li>"}, []string{"<ul>"}},
+		{"second ordered quoted item", "> 3. step\n> 4. next\n", 1, []string{`<ol start="4">`, "<li>next</li>"}, nil},
+		{"single line quoted item", "> - one\n", 0, []string{"<blockquote>", "<ul>", "<li>one</li>"}, nil},
+		{"lazy continuation", "> - one\nlazy\n", 0, []string{"<blockquote>", "<ul>", "<li>one\nlazy</li>"}, nil},
+		{"lazy ordered continuation", "> 3. step\nlazy\n", 0, []string{`<ol start="3">`, "<li>step\nlazy</li>"}, nil},
+		{"doubly quoted item", "> > - one\n> > more\n", 0, []string{"<blockquote>\n<blockquote>", "<ul>", "<li>one\nmore</li>"}, nil},
+		{"doubly quoted single line", "> > - one\n", 0, []string{"<blockquote>\n<blockquote>", "<li>one</li>"}, nil},
+		{"nested quoted item", "> - a\n>   - b\n", 0, []string{"<li>a\n<ul>", "<li>b</li>"}, nil},
+		{"quoted paragraph in item", "> - one\n>\n>   para\n", 0, []string{"<li>\n<p>one</p>", "<p>para</p>"}, nil},
+		{"ordered item", "10. a\n    more\n", 0, []string{`<ol start="10">`, "<li>a\nmore</li>"}, nil},
+		{"item with code block", "- a\n\n      code\n", 0, []string{"<p>a</p>", "<pre><code>code\n</code></pre>"}, nil},
+		{"wide item with code block", "10. a\n\n        code\n", 0, []string{"<pre><code>code\n</code></pre>"}, nil},
+		{"nested list item", "- a\n  - b\n    more\n", 0, []string{"<li>a\n<ul>", "<li>b\nmore</li>"}, []string{"<pre"}},
+	} {
+		doc, err := markdown.Parse([]byte(c.src))
+		if err != nil || len(doc.Chunks) <= c.n {
+			t.Fatalf("%s: chunks %+v, err %v", c.name, doc, err)
+		}
+		ch := doc.Chunks[c.n]
+		out := string(renderPassage(rag.Chunk{Kind: rag.ChunkKind(ch.Kind), Text: ch.Text, StartLine: ch.StartLine, EndLine: ch.EndLine}, "", c.src))
+		for _, w := range c.want {
+			if !strings.Contains(out, w) {
+				t.Errorf("%s (stored %q): missing %q in %s", c.name, ch.Text, w, out)
+			}
+		}
+		for _, w := range c.not {
+			if strings.Contains(out, w) {
+				t.Errorf("%s (stored %q): unexpected %q in %s", c.name, ch.Text, w, out)
+			}
+		}
+	}
+}
+
+// Without the document (or with changed content) the passage falls back to the
+// stored text. A quoted item then shows as a bullet and loses its number, a
+// single-line one or one with a lazy continuation shows no quote, and a doubly
+// quoted one has its continuation outside the list item. The text stays.
+func TestRenderPassageFallbackShapes(t *testing.T) {
+	for _, c := range []struct {
+		name, text string
+		kind       rag.ChunkKind
+		want       []string
+	}{
+		{"ordered quoted item", "step\n> more", rag.KindQuote, []string{"<ul>", "<li>step\nmore</li>"}},
+		{"single line", "one", rag.KindQuote, []string{"<p>one</p>"}},
+		{"lazy continuation", "one\nlazy", rag.KindQuote, []string{"<p>one\nlazy</p>"}},
+		{"doubly quoted", "one\n> > more", rag.KindQuote, []string{"more"}},
+	} {
+		out := string(renderPassage(rag.Chunk{Kind: c.kind, Text: c.text, StartLine: 1, EndLine: 1}, "", "unrelated\n"))
+		for _, w := range c.want {
+			if !strings.Contains(out, w) {
+				t.Errorf("%s: missing %q in %s", c.name, w, out)
+			}
+		}
+	}
+}
+
+// MEMORY.md rule: template.HTML is constructed only in trusted.
+func TestTemplateHTMLOnlyInTrusted(t *testing.T) {
+	files, err := filepath.Glob("*.go")
+	if err != nil || len(files) == 0 {
+		t.Fatalf("glob: %v, %v", files, err)
+	}
+	fset := gotoken.NewFileSet()
+	for _, name := range files {
+		if strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		f, err := goparser.ParseFile(fset, name, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, d := range f.Decls {
+			fn, isFn := d.(*goast.FuncDecl)
+			goast.Inspect(d, func(n goast.Node) bool {
+				call, ok := n.(*goast.CallExpr)
+				if !ok {
+					return true
+				}
+				sel, ok := call.Fun.(*goast.SelectorExpr)
+				if !ok || sel.Sel.Name != "HTML" {
+					return true
+				}
+				if x, ok := sel.X.(*goast.Ident); ok && x.Name == "template" && !(isFn && fn.Name.Name == "trusted") {
+					t.Errorf("%s: template.HTML( outside trusted", fset.Position(call.Pos()))
+				}
+				return true
+			})
 		}
 	}
 }

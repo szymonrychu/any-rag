@@ -140,12 +140,15 @@ func convertMarkdown(conv converter, body []byte, hr hitRange) string {
 
 // renderPassage renders the text of one chunk, with the words of query marked.
 // Chunk text is not a whole document: it has no front matter, and the chunker
-// stores code without its fences and a list item without its marker, so the
-// kind decides how it is shown. Code is an escaped pre block, a list item gets
-// a marker back (asListItem), a table or quote stored with mixed quote markers
-// gets its marker back (asQuoted) and the rest is Markdown. The blocks carry no
-// line numbers: they would count from the chunk, not from the document.
-func renderPassage(c rag.Chunk, query string) template.HTML {
+// stores code without its fences and a list item or quote without its first
+// marker, so the kind decides how it is shown. Code is an escaped pre block.
+// A list item, table or quote is rebuilt from its source lines in content
+// (passageLines), which keep the bullet, the number and the quote depth; when
+// they are not available a list item gets a bullet back (asListItem) and a
+// quoted table or item gets its quote back (asQuoted). The rest is Markdown.
+// The blocks carry no line numbers: they would count from the chunk, not from
+// the document.
+func renderPassage(c rag.Chunk, query, content string) template.HTML {
 	if c.Kind == rag.KindCode {
 		var sb strings.Builder
 		sb.WriteString("<pre><code")
@@ -158,19 +161,61 @@ func renderPassage(c rag.Chunk, query string) template.HTML {
 	}
 	src := c.Text
 	switch c.Kind {
-	case rag.KindListItem:
-		src = asListItem(src)
-	case rag.KindTable, rag.KindQuote:
-		src = asQuoted(src, c.Kind == rag.KindQuote)
+	case rag.KindListItem, rag.KindTable, rag.KindQuote:
+		if lines, ok := passageLines(c, content); ok {
+			src = lines
+		} else if c.Kind == rag.KindListItem {
+			src = asListItem(src)
+		} else {
+			src = asQuoted(src, c.Kind == rag.KindQuote)
+		}
 	}
 	h := convertMarkdown(mdRenderer.Convert, []byte(src), hitRange{hi: -1, bare: true})
 	return trusted(markHTML(h, query))
 }
 
-// asQuoted restores the marker of a quoted table or list item. The chunker
-// stores such a chunk as raw lines: the first line has its "> " (and for a list
-// item its bullet) cut off, the later lines keep their "> ". A chunk whose
-// later lines are not quoted is left as it is.
+// passageLines returns the source lines of a chunk (StartLine to EndLine of
+// the document, numbered as the chunker numbers them) with their common indent
+// removed, so a nested item is not read as an indented code block. It reports
+// false when the lines do not hold the chunk text, for instance when the
+// content has changed since the chunk was stored.
+func passageLines(c rag.Chunk, content string) (string, bool) {
+	all := strings.Split(strings.ReplaceAll(strings.ReplaceAll(strings.TrimPrefix(content, "\ufeff"), "\r\n", "\n"), "\r", "\n"), "\n")
+	if c.StartLine < 1 || c.EndLine < c.StartLine || c.EndLine > len(all) {
+		return "", false
+	}
+	lines := all[c.StartLine-1 : c.EndLine]
+	first, _, _ := strings.Cut(c.Text, "\n")
+	if !strings.Contains(lines[0], strings.TrimSpace(first)) {
+		return "", false
+	}
+	indent := -1
+	for _, l := range lines {
+		if strings.TrimSpace(l) == "" {
+			continue
+		}
+		if n := len(l) - len(strings.TrimLeft(l, " ")); indent < 0 || n < indent {
+			indent = n
+		}
+	}
+	var sb strings.Builder
+	for i, l := range lines {
+		if i > 0 {
+			sb.WriteByte('\n')
+		}
+		if strings.TrimSpace(l) != "" {
+			sb.WriteString(l[indent:])
+		}
+	}
+	return sb.String(), true
+}
+
+// asQuoted restores the marker of a quoted table or list item when the source
+// lines are not available. The chunker stores such a chunk as raw lines: the
+// first line has its "> " (and for a list item its bullet) cut off, the later
+// lines keep their "> ". The number of an ordered item and a quote depth above
+// one cannot be recovered from the stored text; a chunk whose later lines are
+// not quoted is left as it is.
 func asQuoted(text string, item bool) string {
 	first, rest, ok := strings.Cut(text, "\n")
 	if !ok || !strings.HasPrefix(strings.TrimLeft(rest, " \t"), ">") {
