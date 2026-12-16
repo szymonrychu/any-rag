@@ -59,7 +59,7 @@ func (f *fakeService) GetDocument(_ context.Context, _ rag.Principal, ref rag.Do
 	d := rag.Document{ID: "d1", Collection: ref.Collection, Path: ref.Path, Status: rag.DocReady, UpdatedAt: time.Now(),
 		Meta: map[string]string{"topic": "<b>x</b>"}, InternalMeta: map[string]string{"task-uid": "secret-uid"}}
 	if o.Content {
-		d.Content = "# A <b>\nthe Needle in a haystack\ntail\n"
+		d.Content = "# A <b>\nthe Needle in a haystack\ntail\n```\n# note\n```\n"
 	}
 	return d, nil
 }
@@ -68,6 +68,12 @@ func (f *fakeService) GetChunk(_ context.Context, _ rag.Principal, id rag.ChunkI
 	switch id {
 	case "c1":
 		return rag.Chunk{ID: id, DocumentID: "d1", HeadingPath: "A > B", Text: "the Needle in a haystack", StartLine: 2, EndLine: 2}, nil
+	case "code":
+		return rag.Chunk{ID: id, DocumentID: "d1", Kind: rag.KindCode, Lang: "go", Text: "x := \"<b>\" // Needle", StartLine: 2, EndLine: 2}, nil
+	case "item":
+		return rag.Chunk{ID: id, DocumentID: "d1", Kind: rag.KindListItem, Text: "Needle item\n    more text", StartLine: 2, EndLine: 3}, nil
+	case "merged":
+		return rag.Chunk{ID: id, DocumentID: "d1", Kind: rag.KindParagraph, Text: "# note", StartLine: 4, EndLine: 6}, nil
 	case "other":
 		return rag.Chunk{ID: id, DocumentID: "d2", Text: "foreign passage"}, nil
 	}
@@ -212,8 +218,8 @@ func TestDocumentViewShowsPublicMetaNotInternal(t *testing.T) {
 func TestDocumentViewHighlightsItsOwnChunkOnly(t *testing.T) {
 	base, c := start(t, &fakeService{}, local(), 0)
 	_, body := get(t, c, base+"/documents/docs/dir/a%20b.md?chunk=c1&q=needle")
-	if !strings.Contains(body, "<mark>Needle</mark>") {
-		t.Errorf("chunk not highlighted: %s", body)
+	if !strings.Contains(body, `<div class="md"><p>the <mark>Needle</mark> in a haystack</p>`) {
+		t.Errorf("matched passage not rendered as markdown: %s", body)
 	}
 	_, body = get(t, c, base+"/documents/docs/dir/a%20b.md?chunk=other&q=foreign")
 	if strings.Contains(body, "foreign passage") {
@@ -524,15 +530,15 @@ func TestUIUnauthenticatedChallengeNamesMetadataAndScope(t *testing.T) {
 	}
 }
 
-func TestDocumentViewShowsNumberedSourceWithTheChunkLinesMarked(t *testing.T) {
+func TestDocumentSourceViewShowsNumberedSourceWithTheChunkLinesMarked(t *testing.T) {
 	base, c := start(t, &fakeService{}, local(), 0)
-	_, body := get(t, c, base+"/documents/docs/dir/a%20b.md?chunk=c1&q=needle")
+	_, body := get(t, c, base+"/documents/docs/dir/a%20b.md?chunk=c1&q=needle&view=source")
 	for _, want := range []string{`<span data-n="1"># A &lt;b&gt;</span>`, `<span data-n="2" id="hit" class="hl">the Needle in a haystack</span>`, `<span data-n="3">tail</span>`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("source lacks %q: %s", want, body)
 		}
 	}
-	if strings.Contains(body, `data-n="4"`) {
+	if strings.Contains(body, `data-n="7"`) {
 		t.Errorf("trailing newline added an empty line: %s", body)
 	}
 }
@@ -580,5 +586,77 @@ func TestGraphPreviewReturnsDocumentTextAsJSON(t *testing.T) {
 	}
 	if resp, _ := get(t, c, base+"/graph/preview?collection=docs"); resp.StatusCode != http.StatusBadRequest {
 		t.Errorf("preview without path = %d, want 400", resp.StatusCode)
+	}
+}
+
+func TestDocumentPageDefaultsToTheRenderedViewWithTheHitHighlighted(t *testing.T) {
+	base, c := start(t, &fakeService{}, local(), 0)
+	_, body := get(t, c, base+"/documents/docs/dir/a%20b.md?chunk=c1&q=needle")
+	for _, want := range []string{
+		`<div class="blk hl" data-l1="2" data-l2="3" id="hit"><p>the Needle in a haystack`,
+		`<div class="blk" data-l1="1" data-l2="1"><h1`,
+		`href="/documents/docs/dir/a%20b.md?chunk=c1&amp;q=needle&amp;view=source#hit"`,
+		`href="/documents/docs/dir/a%20b.md?chunk=c1&amp;q=needle&amp;view=rendered#hit"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("rendered view lacks %q: %s", want, body)
+		}
+	}
+	if strings.Contains(body, `data-n="1"`) || strings.Contains(body, "style=") {
+		t.Errorf("source lines or inline style in the default view: %s", body)
+	}
+}
+
+func TestDocumentPageSwitchesToSourceAndBack(t *testing.T) {
+	base, c := start(t, &fakeService{}, local(), 0)
+	_, body := get(t, c, base+"/documents/docs/dir/a%20b.md?view=source")
+	if !strings.Contains(body, `<span data-n="2">the Needle in a haystack</span>`) || strings.Contains(body, `class="blk`) {
+		t.Errorf("?view=source did not show the source lines: %s", body)
+	}
+	_, body = get(t, c, base+"/documents/docs/dir/a%20b.md?view=rendered")
+	if !strings.Contains(body, `class="blk`) || strings.Contains(body, `data-n="2"`) {
+		t.Errorf("?view=rendered did not show the rendered view: %s", body)
+	}
+}
+
+func TestDocumentPassageRendersCodeAndListItemChunksByKind(t *testing.T) {
+	base, c := start(t, &fakeService{}, local(), 0)
+	_, body := get(t, c, base+"/documents/docs/dir/a%20b.md?chunk=code&q=needle")
+	for _, want := range []string{`<pre><code class="language-go">x := &#34;&lt;b&gt;&#34; // <mark>Needle</mark></code></pre>`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("code passage lacks %q: %s", want, body)
+		}
+	}
+	_, body = get(t, c, base+"/documents/docs/dir/a%20b.md?chunk=item&q=needle")
+	if !strings.Contains(body, `<li><mark>Needle</mark> item`) || !strings.Contains(body, "more text") {
+		t.Errorf("list item passage not a list: %s", body)
+	}
+}
+
+func TestDocumentViewSwitchKeepsQueryAndSkipsHitWithoutChunk(t *testing.T) {
+	base, c := start(t, &fakeService{}, local(), 0)
+	for _, u := range []string{"/documents/docs/dir/a%20b.md?q=needle", "/documents/docs/dir/a%20b.md?q=needle&view=bogus"} {
+		_, body := get(t, c, base+u)
+		for _, want := range []string{
+			`href="/documents/docs/dir/a%20b.md?q=needle&amp;view=source"`,
+			`href="/documents/docs/dir/a%20b.md?q=needle&amp;view=rendered" class="cur" aria-current="true"`,
+		} {
+			if !strings.Contains(body, want) {
+				t.Errorf("%s lacks %q: %s", u, want, body)
+			}
+		}
+		if strings.Contains(body, "view=source#hit") || strings.Contains(body, `data-n="1"`) {
+			t.Errorf("%s: hit anchor without a chunk, or not the rendered view: %s", u, body)
+		}
+	}
+}
+
+// A merged chunk stores code without its fences; the passage is rebuilt from
+// the document content, so a "#" line stays code and not a heading.
+func TestDocumentPassageIsRebuiltFromTheDocumentContent(t *testing.T) {
+	base, c := start(t, &fakeService{}, local(), 0)
+	_, body := get(t, c, base+"/documents/docs/dir/a%20b.md?chunk=merged")
+	if !strings.Contains(body, "<pre><code># note\n</code></pre>") || strings.Contains(body, "<h1>note") {
+		t.Errorf("merged passage not rendered from the source lines: %s", body)
 	}
 }

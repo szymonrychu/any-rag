@@ -5,8 +5,10 @@
 <div class="wide">
 {{if .Chunk}}<div class="panel passage"><h2>Matched passage</h2>
 <p class="muted">{{.Chunk.HeadingPath}} - lines {{.Chunk.StartLine}} to {{.Chunk.EndLine}}</p>
-<pre>{{range .Passage}}{{if .Match}}<mark>{{.Text}}</mark>{{else}}{{.Text}}{{end}}{{end}}</pre></div>{{end}}
-{{if .Lines}}<pre class="src" aria-label="Markdown source">{{range .Lines}}<span data-n="{{.N}}"{{if .First}} id="hit"{{end}}{{if .Hit}} class="hl"{{end}}>{{.Text}}</span>{{end}}</pre>{{else}}<p class="muted">No stored content.</p>{{end}}
+<div class="md">{{.Passage}}</div></div>{{end}}
+<p class="views" aria-label="View"><a href="{{.RenderedURL}}"{{if eq .View "rendered"}} class="cur" aria-current="true"{{end}}>Rendered</a> <a href="{{.SourceURL}}"{{if eq .View "source"}} class="cur" aria-current="true"{{end}}>Source</a></p>
+{{if eq .View "source"}}{{if .Lines}}<pre class="src" aria-label="Markdown source">{{range .Lines}}<span data-n="{{.N}}"{{if .First}} id="hit"{{end}}{{if .Hit}} class="hl"{{end}}>{{.Text}}</span>{{end}}</pre>{{else}}<p class="muted">No stored content.</p>{{end}}
+{{else if .Rendered}}<div class="md" aria-label="Rendered document">{{.Rendered}}</div>{{else}}<p class="muted">No stored content.</p>{{end}}
 </div>
 <div class="narrow">
 <div class="panel"><h2>Details</h2><dl>

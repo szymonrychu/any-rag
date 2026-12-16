@@ -175,3 +175,27 @@ dd { overflow-wrap: anywhere; }
 .related h3 { margin: 6px 0 2px; font-size: 11px; color: var(--muted); font-weight: 600; }
 .related ul { list-style: none; margin: 0; padding: 0; }
 .related li { padding: 2px 0; font-size: 12px; }
+
+/* rendered markdown */
+.views { display: flex; gap: 4px; margin: 0 0 8px; }
+.views a { padding: 2px 10px; border-radius: 5px; color: var(--muted); }
+.views a.cur { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.md { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg); padding: 4px 16px; line-height: 1.6; overflow-wrap: anywhere; }
+.passage .md { background: none; border: 0; padding: 0; }
+.md .blk { margin: 0; padding: 2px 8px; border-left: 3px solid transparent; scroll-margin-top: 40vh; }
+.md .blk.hl { background: var(--accent-soft); border-left-color: var(--accent); }
+.md .blk > :first-child { margin-top: 0; }
+.md .blk > :last-child { margin-bottom: 0; }
+.md table { border-collapse: collapse; margin: 6px 0; display: block; overflow-x: auto; }
+.md th, .md td { border: 1px solid var(--line-2); padding: 4px 10px; text-align: left; }
+.md th[align=right], .md td[align=right] { text-align: right; }
+.md th[align=center], .md td[align=center] { text-align: center; }
+.md th { background: var(--sunk); font-weight: 600; }
+.md code { font-family: var(--mono); font-size: 0.92em; background: var(--sunk); border-radius: 3px; padding: 0 4px; }
+.md pre code { background: none; padding: 0; }
+.md blockquote { margin: 6px 0; padding: 2px 12px; border-left: 3px solid var(--line-2); color: var(--ink-2); }
+.md ul, .md ol { margin: 6px 0; padding-left: 24px; }
+.md li > ul, .md li > ol { margin: 0; }
+.md li input[type=checkbox] { margin-right: 6px; }
+.md hr { border: 0; border-top: 1px solid var(--line); margin: 8px 0; }
+.md img { max-width: 100%; }

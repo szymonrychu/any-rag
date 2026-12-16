@@ -347,3 +347,15 @@ func (w *walker) add(kind, lang, txt string, start, end int) {
 	w.ordinal++
 	w.err = w.emit(c)
 }
+
+// FrontMatterLen is the byte length of the front matter block (fences
+// included) at the start of normalised src, 0 when there is none. It lets a
+// reader of the stored text keep the chunk line numbers, which count front
+// matter lines.
+func FrontMatterLen(src []byte) int {
+	_, n, err := splitFrontMatter(src)
+	if err != nil {
+		return 0
+	}
+	return n
+}
