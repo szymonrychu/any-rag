@@ -48,6 +48,7 @@ type loginEnv struct {
 	client *http.Client
 	issuer *authtest.Issuer
 	svc    *principalService
+	clock  *time.Time // the UI clock of endedWith, which tests move
 }
 
 // loginOpt tunes startLoginWith.

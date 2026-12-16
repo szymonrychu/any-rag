@@ -160,6 +160,7 @@ func endedWith(t *testing.T, o loginOpt, prep ...func(*loginEnv)) *loginEnv {
 	o.ttl = 5 * time.Minute
 	o.login = map[string]any{"exp": clock.Add(48 * time.Hour).Unix()}
 	e := startLoginWith(t, o)
+	e.clock = clock
 	e.follow(t, e.base+"/collections")
 	for _, f := range prep {
 		f(e)
@@ -442,4 +443,79 @@ func TestEndedFormWithNoTenantChosenGetsNoResendToken(t *testing.T) {
 		t.Errorf("no tenant chosen: %d, want the text read-only without a resend token: %s", resp.StatusCode, body)
 	}
 	wantAll(t, body, "<textarea readonly", "line &lt;two&gt;")
+}
+
+func TestResendThatMeetsAnEndedSessionKeepsItsOriginalLogin(t *testing.T) {
+	e := endedWith(t, loginOpt{})
+	form := typedForm(t, e) // typed as alice
+	e.issuer.SetLogin(map[string]any{"sub": "bob", "groups": []string{"eng"}, "exp": time.Now().Add(48 * time.Hour).Unix()})
+	e.follow(t, e.base+"/collections") // the browser now holds bob's cookies
+	*e.clock = e.clock.Add(time.Hour)  // and that session ended too
+
+	resp, body := e.postRaw(t, "/_test/echo", form)
+	if resp.StatusCode != http.StatusUnauthorized || !strings.Contains(body, "alice") || strings.Contains(body, "bob") {
+		t.Fatalf("resend into a second ended session = %d, want 401 naming alice only: %s", resp.StatusCode, body)
+	}
+	again := hidden(body)
+	if again.Get("_resend") == "" || again.Get("body_json") != typed {
+		t.Fatalf("form %q lacks the resend field or the text", again)
+	}
+	// The new token still opens to alice: signed in as bob it is refused, as alice it saves.
+	e.follow(t, e.base+"/collections")
+	resp, body = e.postRaw(t, "/_test/echo", again)
+	wantKept(t, "token of alice under bob", resp, body, true, "different login", "alice")
+	*e.clock = e.clock.Add(time.Hour)
+	e.issuer.SetLogin(map[string]any{"sub": "alice", "groups": []string{"eng"}, "exp": time.Now().Add(48 * time.Hour).Unix()})
+	e.follow(t, e.base+"/collections")
+	if resp, got := e.postRaw(t, "/_test/echo", again); resp.StatusCode != http.StatusOK || got != typed {
+		t.Errorf("resend as alice = %d %q, want the exact text", resp.StatusCode, got)
+	}
+}
+
+func TestResendThatMeetsAnEndedSessionKeepsItsOriginalTenant(t *testing.T) {
+	e := endedWith(t, loginOpt{tenancy: []config.Tenancy{multiTenancy}}, func(e *loginEnv) {
+		if code := e.pick(t, "beta"); code != http.StatusSeeOther {
+			t.Fatalf("pick = %d", code)
+		}
+	})
+	form := typedForm(t, e) // typed in beta
+	e.follow(t, e.base+"/collections")
+	if code := e.pick(t, "acme"); code != http.StatusSeeOther {
+		t.Fatalf("pick acme = %d", code)
+	}
+	*e.clock = e.clock.Add(time.Hour) // the acme session ended
+
+	resp, body := e.postRaw(t, "/_test/echo", form)
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("resend into a second ended session = %d, want 401: %s", resp.StatusCode, body)
+	}
+	again := hidden(body)
+	e.follow(t, e.base+"/collections")
+	if code := e.pick(t, "acme"); code != http.StatusSeeOther {
+		t.Fatalf("pick acme = %d", code)
+	}
+	resp, body = e.postRaw(t, "/_test/echo", again)
+	wantKept(t, "token of beta under acme", resp, body, true, "different tenant", "beta")
+	if code := e.pick(t, "beta"); code != http.StatusSeeOther {
+		t.Fatalf("pick beta = %d", code)
+	}
+	if resp, got := e.postRaw(t, "/_test/echo", again); resp.StatusCode != http.StatusOK || got != typed {
+		t.Errorf("resend in beta = %d %q, want the exact text", resp.StatusCode, got)
+	}
+}
+
+func TestResendWithBrokenTokenMeetingAnEndedSessionShowsTextReadOnly(t *testing.T) {
+	e := endedWith(t, loginOpt{})
+	form := typedForm(t, e)
+	garbage := url.Values{"csrf": form["csrf"], "body_json": form["body_json"], "_resend": {"x"}}
+	for name, c := range map[string]struct {
+		path string
+		form url.Values
+	}{"garbage": {"/_test/echo", garbage}, "wrong path": {"/_test/post", form}} {
+		resp, body := e.postRaw(t, c.path, c.form)
+		if resp.StatusCode != http.StatusUnauthorized || strings.Contains(body, `name="_resend"`) || strings.Contains(body, "Send again</button>") {
+			t.Errorf("%s: %d, want 401 read-only: %s", name, resp.StatusCode, body)
+		}
+		wantAll(t, body, "could not be tied", "Nothing was saved", "<textarea readonly", "line &lt;two&gt;")
+	}
 }

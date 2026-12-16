@@ -53,7 +53,18 @@ func (h *handler) sessionEnded(w http.ResponseWriter, r *http.Request, err error
 		return true
 	}
 	if !chooser {
-		h.endedPage(w, r, http.StatusUnauthorized, "Your sign-in ended. Nothing was saved.", nil, true)
+		// Only a form that was not resent seals a fresh token from the cookies
+		// of the session that ended. A resent one keeps the login and tenant it
+		// was first typed as, or shows the text read-only.
+		if r.PostForm.Get(resendField) == "" {
+			h.endedPage(w, r, http.StatusUnauthorized, "Your sign-in ended. Nothing was saved.", nil, true)
+			return true
+		}
+		if tok, ok := h.checkedToken(r); ok {
+			h.endedPage(w, r, http.StatusUnauthorized, "Your sign-in ended. Nothing was saved.", &tok, false)
+			return true
+		}
+		h.endedPage(w, r, http.StatusUnauthorized, "This form could not be tied to the sign-in it was sent from. Nothing was saved.", nil, false)
 		return true
 	}
 	// A login in several tenants with none chosen: only a form with a resend
