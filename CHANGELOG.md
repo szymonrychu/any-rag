@@ -1,13 +1,17 @@
 # Changelog
 
-## Unreleased
+## v0.14.0 - 2026-12-16
 
-### Fixed
+The web UI login and the CLI login now last as long as the identity provider says, and a long-running client keeps working.
 
-- Web UI: the session no longer ends with the ID token (an identity provider such as Keycloak issues one that lasts 60 seconds, which made every POST after a minute fail with a bare "unauthenticated" and lose the typed text). New `ui.session_ttl` (default `8h`, at least `5m`, at most `24h`): the session and the tenant choice last that long from sign-in. The ID token is still fully verified at sign-in; there is no refresh token and no renewal. A group removed in the identity provider keeps working in the web UI until the session ends; API and MCP bearer tokens are unchanged.
-- Web UI: a POST whose session has ended answers 401 with a `no-store` page that says the sign-in ended and nothing was saved, with a link that signs in in a new tab; for an upload it says to choose the file again. Nothing posted is echoed and the body is not read. htmx requests show the page too, and every 401 or 403 page answered to htmx replaces the body.
-- Web UI: a login in several tenants that has not chosen one (and has no default among them) gets a page with a button per tenant on GET instead of a 403, and the sidebar picker no longer shows a tenant as chosen when none is. POST, API and MCP stay 403.
-- CLI: `any-rag login --device` now sends a PKCE (S256) challenge with the device authorization request and the verifier with the token request, so it works with an identity provider whose client requires PKCE. Refresh is unchanged.
+### Added
+
+- Web UI: the session is a row in the database (table `ui_sessions`), sealed under `ui.session_key`; the cookie is only a random handle. Tokens are refreshed on use, one replica at a time, so how long a login lasts is decided by the identity provider (its SSO session and idle times) and there is no session lifetime setting. A group removed at the identity provider stops working within one token lifetime. Any number of groups fits. When the identity provider cannot be reached the session is kept and the answer is a 503 page with `Retry-After`. Logout revokes the refresh token and ends the session at the identity provider. Everybody signs in once after the upgrade. `ui_sessions` is left out of backups, exports and tenant purge, so a backup made by v0.13.0 is refused by v0.14.0 (restore it with v0.13.0, then upgrade).
+- Web UI: a POST whose session has ended answers 401, and one whose renewal fails answers 503, with a `no-store` page that says nothing was saved and, for the collection upload, to choose the file again. Nothing posted is echoed and the body is not read. htmx requests show the page too, and every 401, 403 or 503 page answered to htmx replaces the body.
+- Web UI: a login in several tenants that has not chosen one (and has no default among them) gets a page with a button per tenant on GET instead of a 403. The choice is kept across a new sign-in of the same person.
+- CLI: the cached login is used per request, refreshed under a lock file so several processes share one refresh token. `any-rag logout` revokes the token at the identity provider. `any-rag mcp` starts without a valid login, answers `login required: run 'any-rag login'` and picks up a new login without a restart.
+- API: a refused bearer token gets `WWW-Authenticate` with `error="invalid_token"`; a request without a token gets the plain challenge.
+- CLI: `any-rag login --device` sends a PKCE (S256) challenge with the device authorization request and the verifier with the token request.
 
 ## v0.13.0 - 2026-12-13
 
