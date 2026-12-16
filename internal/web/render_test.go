@@ -695,11 +695,11 @@ func TestHoldsText(t *testing.T) {
 	}{
 		{"plain", "<p>one two</p>", "one two", true},
 		{"emphasis", "<p><em>one</em> <strong>two</strong></p>", "*one* **two**", true},
-		{"link", `<p><a href="http://x.y/z">text</a></p>`, "[text](http://x.y/z \"title\")", true},
+		{"link", `<p><a href="https://example.com/z">text</a></p>`, "[text](https://example.com/z \"title\")", true},
 		{"reference link", `<p><a href="/u">text</a></p>`, "[text][ref]\n\n[ref]: /u", true},
 		{"image alt", `<p><img src="a.png" alt="the alt" /></p>`, "![the alt](a.png)", true},
 		{"entity", "<p>a &amp; b</p>", "a &amp; b &copy;", true},
-		{"autolink", `<p><a href="http://a.b">http://a.b</a></p>`, "<http://a.b>", true},
+		{"autolink", `<p><a href="https://example.com">https://example.com</a></p>`, "<https://example.com>", true},
 		{"inline html", "<p>a b</p>", "a <b>b</b>", true},
 		{"no words", "", "---", true},
 		{"dropped", "", "needle", false},
