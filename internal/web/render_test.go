@@ -702,6 +702,14 @@ func TestHoldsText(t *testing.T) {
 		{"autolink", `<p><a href="https://example.com">https://example.com</a></p>`, "<https://example.com>", true},
 		{"inline html", "<p>a b</p>", "a <b>b</b>", true},
 		{"no words", "", "---", true},
+		{"checked task", `<ul><li><input checked="" disabled="" type="checkbox"> done</li></ul>`, "[x] done", true},
+		{"upper task", `<ul><li><input checked="" disabled="" type="checkbox"> done</li></ul>`, "[X] done", true},
+		{"open task", `<ul><li><input disabled="" type="checkbox"> todo</li></ul>`, "[ ] todo", true},
+		{"nested quoted tasks", `<blockquote><ul><li><input checked="" disabled="" type="checkbox"> a</li><li><input disabled="" type="checkbox"> b</li></ul></blockquote>`, "> - [x] a\n> - [ ] b", true},
+		{"numbered task", `<ol><li><input checked="" disabled="" type="checkbox"> a</li></ol>`, "1) [x] a", true},
+		{"x word kept", "<p>a</p>", "[x] a\nsee [x] b", false},
+		{"nested fence info", "<pre><code>run it\n</code></pre>", "  - ```sh\n    run it\n    ```", true},
+		{"link with parens", `<p><a href="https://example.com/wiki/Foo_(bar)/baz">x</a> and <a href="https://example.com/wiki/Foo_(bar)">y</a></p>`, "[x](https://example.com/wiki/Foo_(bar)/baz) and [y](https://example.com/wiki/Foo_(bar))", true},
 		{"dropped", "", "needle", false},
 		{"dropped part", "<p>Intro</p>", "Intro\n\nneedle", false},
 		{"dropped repeat", "<p>needle</p>", "needle\n\nneedle", false},
@@ -709,6 +717,46 @@ func TestHoldsText(t *testing.T) {
 		if got := holdsText(c.html, c.stored); got != c.want {
 			t.Errorf("%s: got %v", c.name, got)
 		}
+	}
+}
+
+// A checked task item is stored as "[x] done"; the rendering shows a checkbox
+// instead of the marker, so the passage must stay Markdown, not escaped text.
+func TestRenderPassageCheckedTaskItem(t *testing.T) {
+	src := "# T\n\n- [x] done\n- [ ] todo\n"
+	ch := chunkOf(t, src, "[x] done", false)
+	if ch.Kind != rag.KindListItem {
+		t.Fatalf("not a list item: %+v", ch)
+	}
+	out := string(renderPassage(ch, "", src))
+	if !strings.Contains(out, `type="checkbox"`) || !strings.Contains(out, "done") || strings.Contains(out, "<pre") {
+		t.Errorf("list item passage = %s", out)
+	}
+}
+
+func TestRenderPassageMergedParagraphWithCheckedTask(t *testing.T) {
+	src := "# T\n\nShort intro.\n\n- [x] done\n- [ ] todo\n"
+	ch := chunkOf(t, src, "Short intro.", true)
+	if ch.Kind != rag.KindParagraph || !strings.Contains(ch.Text, "[x] done") {
+		t.Fatalf("not merged: %+v", ch)
+	}
+	out := string(renderPassage(ch, "", src))
+	if !strings.Contains(out, `type="checkbox"`) || !strings.Contains(out, "<p>Short intro.</p>") || strings.Contains(out, "<pre") {
+		t.Errorf("merged passage = %s", out)
+	}
+}
+
+// Accepted limit: the staleness check compares only the first and last stored
+// lines, so an edit in the middle that only adds text to an item still renders.
+func TestPassageLinesMidRangeAdditionIsNotStale(t *testing.T) {
+	src := "# T\n\nShort intro.\n\n- one\n- two\n\nLast line.\n"
+	ch := chunkOf(t, src, "Short intro.", true)
+	if ch.Kind != rag.KindParagraph || !strings.Contains(ch.Text, "Last line.") {
+		t.Fatalf("not merged: %+v", ch)
+	}
+	edited := strings.Replace(src, "- one", "- one and more words", 1)
+	if _, ok := passageLines(ch, edited); !ok {
+		t.Error("mid-range addition is accepted as fresh")
 	}
 }
 

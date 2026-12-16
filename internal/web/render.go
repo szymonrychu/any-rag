@@ -205,13 +205,16 @@ func escapedPre(text, query string) template.HTML {
 }
 
 var (
-	wordTagRe   = regexp.MustCompile(`<[^>]*>`)
-	imgAltRe    = regexp.MustCompile(`<img[^>]*\balt="([^"]*)"[^>]*>`)
-	linkDestRe  = regexp.MustCompile(`\]\([^)]*\)|\]\[[^\]]*\]`)
+	wordTagRe = regexp.MustCompile(`<[^>]*>`)
+	imgAltRe  = regexp.MustCompile(`<img[^>]*\balt="([^"]*)"[^>]*>`)
+	// linkDestRe allows one level of balanced parentheses in a destination.
+	linkDestRe  = regexp.MustCompile(`\]\((?:[^()]|\([^()]*\))*\)|\]\[[^\]]*\]`)
 	refDefRe    = regexp.MustCompile(`(?m)^ {0,3}\[[^\]]+\]:.*$`)
 	entityRe    = regexp.MustCompile(`&(#[0-9]+|#[xX][0-9a-fA-F]+|[A-Za-z][A-Za-z0-9]*);`)
-	fenceInfoRe = regexp.MustCompile("(?m)^[ >]*(```+|~~~+).*$")
-	autolinkRe  = regexp.MustCompile(`<[A-Za-z][A-Za-z0-9+.-]*:[^<>\s]*>`)
+	fenceInfoRe = regexp.MustCompile("(?m)^(?:[ >]|[-*+][ \\t]|\\d+[.)][ \\t])*(```+|~~~+).*$")
+	// taskMarkerRe matches a task list marker, which renders as a checkbox.
+	taskMarkerRe = regexp.MustCompile(`(?m)^((?:[ \t>]|[-*+][ \t]|\d+[.)][ \t])*)\[[ xX]\][ \t]`)
+	autolinkRe   = regexp.MustCompile(`<[A-Za-z][A-Za-z0-9+.-]*:[^<>\s]*>`)
 )
 
 // words counts the word tokens (runs of letters and digits, lower case) of s.
@@ -232,7 +235,7 @@ func words(s string) map[string]int {
 // as it is stored, so a block goldmark dropped (raw HTML) is noticed even when
 // its words occur elsewhere. A text without words is held by anything.
 func holdsText(rendered, stored string) bool {
-	for _, re := range []*regexp.Regexp{fenceInfoRe, refDefRe, autolinkRe, linkDestRe, entityRe, wordTagRe} {
+	for _, re := range []*regexp.Regexp{taskMarkerRe, fenceInfoRe, refDefRe, autolinkRe, linkDestRe, entityRe, wordTagRe} {
 		stored = re.ReplaceAllString(stored, " ")
 	}
 	want := words(stored)
