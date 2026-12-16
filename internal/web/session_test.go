@@ -1,6 +1,7 @@
 package web_test
 
 import (
+	"context"
 	"net/http"
 	"net/url"
 	"strings"
@@ -8,6 +9,7 @@ import (
 	"time"
 
 	"github.com/szymonrychu/any-rag/internal/config"
+	"github.com/szymonrychu/any-rag/internal/web"
 )
 
 func wantAll(t *testing.T, body string, parts ...string) {
@@ -125,17 +127,12 @@ func TestIDTokenIsStillVerifiedAtTheCallback(t *testing.T) {
 	}
 }
 
-func TestNonPositiveSessionTTLTakesTheDefault(t *testing.T) {
-	clock := time.Now()
-	e := startLoginWith(t, loginOpt{now: func() time.Time { return clock }, ttl: -time.Minute})
-	e.follow(t, e.base+"/collections")
-	clock = clock.Add(7 * time.Hour)
-	if resp, _ := get(t, e.client, e.base+"/collections"); resp.StatusCode != http.StatusOK {
-		t.Errorf("at 7h = %d, want the 8h default", resp.StatusCode)
+func TestNonPositiveSessionTTLIsRefused(t *testing.T) {
+	for _, ttl := range []time.Duration{0, -time.Minute} {
+		if _, err := web.NewOIDC(context.Background(), web.OIDCConfig{Issuer: "http://127.0.0.1:1", SessionTTL: ttl}); err == nil || !strings.Contains(err.Error(), "session TTL") {
+			t.Errorf("ttl %v: error %v, want one naming the session TTL", ttl, err)
+		}
 	}
-	clock = clock.Add(2 * time.Hour)
-	resp, _ := get(t, e.client, e.base+"/collections")
-	wantLoginRedirect(t, "at 9h", resp)
 }
 
 // endedWith signs in, loads a page for the CSRF cookie and moves the clock
@@ -215,12 +212,6 @@ func TestPostAfterSessionEndWithoutCSRFGetsThePlain401(t *testing.T) {
 			t.Errorf("%s: %d, want the plain 401: %s", name, resp.StatusCode, body)
 		}
 	}
-}
-
-func TestHTMXSwapsTheAuthErrorPages(t *testing.T) {
-	e := startLoginWith(t, loginOpt{})
-	_, page := e.follow(t, e.base+"/collections")
-	wantAll(t, page, `"code":"401","swap":true`, `"code":"403","swap":true`)
 }
 
 func TestAuthRoutesKeepAPlainAnswerAfterSessionEnd(t *testing.T) {

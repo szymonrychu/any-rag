@@ -1,6 +1,7 @@
 package web_test
 
 import (
+	"cmp"
 	"context"
 	"net/http"
 	"net/http/cookiejar"
@@ -87,7 +88,7 @@ func startLoginWith(t *testing.T, o loginOpt) *loginEnv {
 	ts := httptest.NewUnstartedServer(nil)
 	cfg := web.OIDCConfig{
 		Issuer: iss.URL, ClientID: testClientID, RedirectURL: "http://" + ts.Listener.Addr().String() + "/auth/callback",
-		SessionKey: testKey, SigningAlgs: auth.SigningAlgs, Map: v.MapClaims, Select: v.Select, Tenants: v.Tenants, Resolve: func(p rag.Principal) rag.Principal { return p }, Now: o.now, SessionTTL: o.ttl,
+		SessionKey: testKey, SigningAlgs: auth.SigningAlgs, Map: v.MapClaims, Select: v.Select, Tenants: v.Tenants, Resolve: func(p rag.Principal) rag.Principal { return p }, Now: o.now, SessionTTL: cmp.Or(o.ttl, 8*time.Hour),
 	}
 	login, err := web.NewOIDC(ctx, cfg)
 	if err != nil {

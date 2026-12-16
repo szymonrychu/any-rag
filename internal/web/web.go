@@ -239,7 +239,7 @@ func csrfToken(w http.ResponseWriter, r *http.Request) string {
 // fail renders a fixed message per class; the detail is only logged.
 func (h *handler) fail(w http.ResponseWriter, r *http.Request, err error) {
 	if errors.Is(err, errChooseTenant) && r.Method == http.MethodGet {
-		h.render(w, r, http.StatusOK, "tenants.html", map[string]any{"Title": "Choose a tenant"})
+		h.render(w, r, http.StatusOK, tenantsPage, map[string]any{"Title": "Choose a tenant"})
 		return
 	}
 	var tooBig *http.MaxBytesError
@@ -321,13 +321,16 @@ func navSection(path string) string {
 	return ""
 }
 
+// tenantsPage is the choose-a-tenant template, rendered and retargeted by name.
+const tenantsPage = "tenants.html"
+
 // retargetHTMX makes a full page answer to an htmx request replace the body.
 // htmx swaps no 4xx answer unless the layout's responseHandling says so (it does
 // for 401 and 403), and without a target the whole layout would land inside a
 // partial hx-target. Every page of those statuses goes through render. The
 // choose-a-tenant page is a 200 full page and is retargeted the same way.
 func retargetHTMX(w http.ResponseWriter, r *http.Request, code int, page string) {
-	if isHTMX(r) && (code == http.StatusUnauthorized || code == http.StatusForbidden || page == "tenants.html") {
+	if isHTMX(r) && (code == http.StatusUnauthorized || code == http.StatusForbidden || page == tenantsPage) {
 		w.Header().Set("HX-Retarget", "body")
 		w.Header().Set("HX-Reswap", "innerHTML")
 	}

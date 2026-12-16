@@ -57,8 +57,8 @@ type OIDCConfig struct {
 	// tenancy.tenants); with several the UI shows a picker.
 	Tenants func(groups []string) []rag.TenantID
 	// SessionTTL is how long a session (and the tenant choice) lasts from
-	// sign-in, whatever the ID token's own expiry is; defaultSessionTTL
-	// when zero or less. The ID token is verified, expiry included, at the callback only.
+	// sign-in, whatever the ID token's own expiry is; NewOIDC refuses zero or
+	// less. The ID token is verified, expiry included, at the callback only.
 	SessionTTL time.Duration
 	Now        func() time.Time // time.Now when nil
 }
@@ -83,7 +83,7 @@ func NewOIDC(ctx context.Context, c OIDCConfig) (*OIDC, error) {
 		c.Now = time.Now
 	}
 	if c.SessionTTL <= 0 {
-		c.SessionTTL = defaultSessionTTL
+		return nil, errors.New("web: session TTL must be positive")
 	}
 	if c.Resolve == nil {
 		c.Resolve = func(p rag.Principal) rag.Principal { return p }
@@ -392,7 +392,3 @@ func (o *OIDC) callback(w http.ResponseWriter, r *http.Request) error {
 	http.Redirect(w, r, p.Next, http.StatusSeeOther)
 	return nil
 }
-
-// defaultSessionTTL is the session length when OIDCConfig.SessionTTL is unset;
-// serve always passes ui.session_ttl, whose default is the same 8h.
-const defaultSessionTTL = 8 * time.Hour
