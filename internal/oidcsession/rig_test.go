@@ -130,7 +130,6 @@ func newRig(t *testing.T, tweak ...func(*rig, *oidcsession.Config)) *rig {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		w.Header().Set("X-Previous", l.Previous.Subject)
 		http.Redirect(w, req, l.Next, http.StatusSeeOther)
 	})
 	mux.HandleFunc("GET /who", func(w http.ResponseWriter, req *http.Request) {

@@ -82,13 +82,10 @@ func TestEveryLoginGetsANewHandleAndDeletesThePreviousRow(t *testing.T) {
 	r := newRig(t)
 	r.login("/")
 	first := r.cookie("app_session")
-	resp := r.login("/")
+	r.login("/")
 	second := r.cookie("app_session")
 	if first == second || first == "" {
 		t.Fatalf("the handle was kept: %q", second)
-	}
-	if resp.Header.Get("X-Previous") != "alice" {
-		t.Errorf("previous subject %q", resp.Header.Get("X-Previous"))
 	}
 	if _, ok, _ := r.store.Get(t.Context(), oidcsession.HandleID(first)); ok {
 		t.Error("the previous row was kept")

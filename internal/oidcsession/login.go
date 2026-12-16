@@ -37,13 +37,10 @@ func (m *Manager) Start(w http.ResponseWriter, r *http.Request, next string) {
 	http.Redirect(w, r, m.oauth.AuthCodeURL(state, oauth2.S256ChallengeOption(p.Verifier), oidc.Nonce(p.Nonce)), http.StatusSeeOther)
 }
 
-// Login is a finished sign-in. Previous is the identity of the session this
-// browser had before (zero Subject when none), so that the app can keep what
-// belongs to the same person and drop the rest.
+// Login is a finished sign-in.
 type Login struct {
-	Next     string
-	Session  Session
-	Previous Session
+	Next    string
+	Session Session
 }
 
 // Callback completes the sign-in: it verifies the answer, stores a new session
@@ -100,11 +97,6 @@ func (m *Manager) Callback(w http.ResponseWriter, r *http.Request) (Login, error
 	}
 	login := Login{Next: p.Next, Session: pl.session(expiresAt)}
 	if old := m.handle(r); old != "" {
-		if rec, ok, err := m.c.Store.Get(ctx, old); err == nil && ok {
-			if op, err := m.openRecord(rec); err == nil { // an ended session still names its person
-				login.Previous = op.session(rec.ExpiresAt)
-			}
-		}
 		if err := m.c.Store.Delete(ctx, old); err != nil {
 			m.c.Log.Warn("previous session not deleted", "reason", err.Error())
 		}
