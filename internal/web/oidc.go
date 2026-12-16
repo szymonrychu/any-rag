@@ -128,37 +128,6 @@ type session struct {
 	Expiry  int64    `json:"e"`
 }
 
-func (s session) principal() rag.Principal {
-	return rag.Principal{Subject: s.Subject, TenantID: rag.TenantID(s.Tenant), Groups: s.Groups}
-}
-
-// origin reads who and where a form was sent from out of a session that has
-// ended (the browser still sends its cookies for resendTTL after the sealed
-// expiry). It authenticates nothing: it only names the login and the tenant
-// that a resend must still match. ok is false when the cookies are gone, forged,
-// of another key or older than resendTTL past the end, and when several
-// tenants are granted but none resolves: a token for no tenant could never
-// match a later sign-in. Without tenancy.tenants the tenant is legitimately
-// empty.
-func (o *OIDC) origin(r *http.Request) (subject, tenant string, ok bool) {
-	var s session
-	if o.open("session", r, sessionCookie, &s) != nil || s.Subject == "" || !o.c.Now().Before(time.Unix(s.Expiry, 0).Add(resendTTL)) {
-		return "", "", false
-	}
-	var c tenantChoice
-	selected := ""
-	if o.open("tenant", r, tenantCookie, &c) == nil && c.Subject == s.Subject {
-		selected = c.Tenant
-	}
-	if p, err := o.c.Select(s.principal(), selected); err == nil {
-		tenant = string(p.TenantID)
-	}
-	if tenant == "" && o.c.Tenants != nil && len(o.c.Tenants(s.Groups)) > 1 {
-		return "", "", false
-	}
-	return s.Subject, tenant, true
-}
-
 // tenantChoice is the picker cookie payload: the tenant a user chose, bound to
 // the subject and ending with the session.
 type tenantChoice struct {
@@ -195,12 +164,7 @@ func (o *OIDC) open(purpose string, r *http.Request, name string, v any) error {
 	if err != nil {
 		return err
 	}
-	return o.openValue(purpose, c.Value, v)
-}
-
-// openValue reads a value sealed for purpose into v.
-func (o *OIDC) openValue(purpose, value string, v any) error {
-	raw, err := base64.RawURLEncoding.DecodeString(value)
+	raw, err := base64.RawURLEncoding.DecodeString(c.Value)
 	if err != nil || len(raw) < o.aead.NonceSize() {
 		return errors.New("malformed cookie")
 	}
@@ -211,12 +175,6 @@ func (o *OIDC) openValue(purpose, value string, v any) error {
 	}
 	return json.Unmarshal(plain, v)
 }
-
-// resendTTL is how long the browser keeps the session and tenant cookies past
-// their sealed expiry, and how long a resend field stays valid. The sealed
-// expiry alone decides whether a session is alive; the extra time only lets the
-// "sign-in ended" page name who and where a form was sent from.
-const resendTTL = 24 * time.Hour
 
 func (o *OIDC) setCookie(w http.ResponseWriter, name, value string, expires time.Time) {
 	c := &http.Cookie{Name: name, Value: value, Path: "/", HttpOnly: true, Secure: o.secure,
@@ -242,7 +200,7 @@ func (o *OIDC) Authenticate(r *http.Request) (rag.Principal, error) {
 	if selected == "" {
 		selected = o.chosen(r, s)
 	}
-	p, err := o.c.Select(s.principal(), selected)
+	p, err := o.c.Select(rag.Principal{Subject: s.Subject, TenantID: rag.TenantID(s.Tenant), Groups: s.Groups}, selected)
 	if err != nil {
 		if selected == "" && o.c.Tenants != nil && len(o.c.Tenants(s.Groups)) > 1 {
 			return rag.Principal{}, errChooseTenant
@@ -315,7 +273,7 @@ func (o *OIDC) choose(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	o.setCookie(w, tenantCookie, v, time.Unix(s.Expiry, 0).Add(resendTTL))
+	o.setCookie(w, tenantCookie, v, time.Unix(s.Expiry, 0))
 	http.Redirect(w, r, safeNext(r.PostFormValue("next")), http.StatusSeeOther)
 	return nil
 }
@@ -429,7 +387,7 @@ func (o *OIDC) callback(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	o.setCookie(w, sessionCookie, v, end.Add(resendTTL))
+	o.setCookie(w, sessionCookie, v, end)
 	o.setCookie(w, tenantCookie, "", time.Time{}) // a new login starts without a stored choice
 	http.Redirect(w, r, p.Next, http.StatusSeeOther)
 	return nil

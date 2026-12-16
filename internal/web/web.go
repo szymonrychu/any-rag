@@ -152,9 +152,6 @@ func (h *handler) guard(f pageFunc) http.HandlerFunc {
 			r.Body = http.MaxBytesReader(w, r.Body, h.o.MaxUpload)
 			err = h.checkCSRF(r)
 		}
-		if err == nil && r.Method == http.MethodPost && h.resendGate(w, r, p) {
-			return
-		}
 		if err == nil {
 			err = f(h, p, w, r)
 		}
@@ -165,6 +162,29 @@ func (h *handler) guard(f pageFunc) http.HandlerFunc {
 			h.fail(w, r, err)
 		}
 	}
+}
+
+// sessionEnded answers a POST whose browser session ended with a page saying so
+// and that nothing was saved, and reports whether it did. It never runs for a
+// request with an Authorization header, and it answers only after the CSRF
+// check passed for this very request; without that the answer is the plain
+// error. Nothing the form held is echoed: for an upload the page says to choose
+// the file again.
+func (h *handler) sessionEnded(w http.ResponseWriter, r *http.Request, err error) bool {
+	if h.o.OIDC == nil || r.Method != http.MethodPost || r.Header.Get("Authorization") != "" || !errors.Is(err, rag.ErrUnauthenticated) {
+		return false
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, h.o.MaxUpload)
+	if cerr := h.checkCSRF(r); cerr != nil {
+		if errors.Is(cerr, errCSRF) {
+			cerr = err
+		}
+		h.fail(w, r, cerr)
+		return true
+	}
+	w.Header().Set("Cache-Control", "private, no-store")
+	h.render(w, r, http.StatusUnauthorized, "sessionended.html", map[string]any{"Title": "Sign-in ended"})
+	return true
 }
 
 // loginRedirect sends an unauthenticated browser to the login; other methods
