@@ -145,8 +145,9 @@ func convertMarkdown(conv converter, body []byte, hr hitRange) string {
 // A paragraph chunk may be several small chunks of other kinds merged (code,
 // list items), so it is rebuilt from the source lines like a list item, table
 // or quote: those lines in content (passageLines) keep the fences, the bullet,
-// the number and the quote depth. When they are not available a list item gets a bullet back (asListItem) and a
-// quoted table or item gets its quote back (asQuoted). The rest is Markdown.
+// the number and the quote depth. When they are not available a list item
+// gets a bullet back (asListItem) and a quoted table or item gets its quote
+// back (asQuoted). The rest is Markdown.
 // The blocks carry no line numbers: they would count from the chunk, not from
 // the document.
 func renderPassage(c rag.Chunk, query, content string) template.HTML {
