@@ -441,6 +441,11 @@ func TestRenderPassageFromSourceLines(t *testing.T) {
 		{"item with code block", "- a\n\n      code\n", 0, []string{"<p>a</p>", "<pre><code>code\n</code></pre>"}, nil},
 		{"wide item with code block", "10. a\n\n        code\n", 0, []string{"<pre><code>code\n</code></pre>"}, nil},
 		{"nested list item", "- a\n  - b\n    more\n", 0, []string{"<li>a\n<ul>", "<li>b\nmore</li>"}, []string{"<pre"}},
+		{"table", "| a | b |\n|---|---|\n| 1 | 2 |\n", 0, []string{"<table>", "<th>a</th>", "<td>2</td>"}, []string{"<p>|"}},
+		{"quoted table", "> | a | b |\n> |---|---|\n> | 1 | 2 |\n", 0, []string{"<blockquote>", "<table>", "<td>1</td>"}, []string{"<p>|"}},
+		{"plain multi-paragraph quote", "> one\n>\n> two\n", 1, []string{"<blockquote>", "<p>two</p>"}, nil},
+		{"front matter shifts the lines", "---\ntitle: t\n---\n\n> 3. step\n> more\n", 0, []string{`<ol start="3">`, "<li>step\nmore</li>"}, []string{"title"}},
+		{"indented top-level list", "   - a\n   - b\n", 0, []string{"<ul>", "<li>a</li>"}, []string{"<pre"}},
 	} {
 		doc, err := markdown.Parse([]byte(c.src))
 		if err != nil || len(doc.Chunks) <= c.n {
@@ -511,11 +516,43 @@ func TestTemplateHTMLOnlyInTrusted(t *testing.T) {
 				if !ok || sel.Sel.Name != "HTML" {
 					return true
 				}
-				if x, ok := sel.X.(*goast.Ident); ok && x.Name == "template" && !(isFn && fn.Name.Name == "trusted") {
+				if x, ok := sel.X.(*goast.Ident); ok && x.Name == "template" && (!isFn || fn.Name.Name != "trusted") {
 					t.Errorf("%s: template.HTML( outside trusted", fset.Position(call.Pos()))
 				}
 				return true
 			})
+		}
+	}
+}
+
+// Merge joins small chunks of different kinds into one paragraph chunk whose
+// stored text has no fences and no first list marker. The passage is rebuilt
+// from the source lines, so code stays code and the bullets stay.
+func TestRenderPassageOfMergedChunks(t *testing.T) {
+	src := "# T\n\nShort intro.\n\n```sh\n# comment\nrun *args\nmake <target>\n```\n\n- one\n- two\n"
+	doc, err := markdown.Parse([]byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	merged := markdown.Merge(doc.Chunks, markdown.DefaultMinTokens, markdown.DefaultMaxTokens)
+	var ch markdown.Chunk
+	for _, m := range merged {
+		if strings.Contains(m.Text, "make <target>") {
+			ch = m
+		}
+	}
+	if ch.Kind != string(rag.KindParagraph) || !strings.Contains(ch.Text, "Short intro.") || !strings.Contains(ch.Text, "one") {
+		t.Fatalf("chunks were not merged into one paragraph: %+v", merged)
+	}
+	out := string(renderPassage(rag.Chunk{Kind: rag.ChunkKind(ch.Kind), Text: ch.Text, StartLine: ch.StartLine, EndLine: ch.EndLine}, "", src))
+	for _, w := range []string{"<p>Short intro.</p>", `<code class="language-sh"># comment` + "\n" + `run *args` + "\n" + `make &lt;target&gt;`, "<ul>", "<li>one</li>", "<li>two</li>"} {
+		if !strings.Contains(out, w) {
+			t.Errorf("missing %q in %s", w, out)
+		}
+	}
+	for _, w := range []string{"<h1", "<em>"} {
+		if strings.Contains(out, w) {
+			t.Errorf("unexpected %q in %s", w, out)
 		}
 	}
 }

@@ -142,9 +142,10 @@ func convertMarkdown(conv converter, body []byte, hr hitRange) string {
 // Chunk text is not a whole document: it has no front matter, and the chunker
 // stores code without its fences and a list item or quote without its first
 // marker, so the kind decides how it is shown. Code is an escaped pre block.
-// A list item, table or quote is rebuilt from its source lines in content
-// (passageLines), which keep the bullet, the number and the quote depth; when
-// they are not available a list item gets a bullet back (asListItem) and a
+// A paragraph chunk may be several small chunks of other kinds merged (code,
+// list items), so it is rebuilt from the source lines like a list item, table
+// or quote: those lines in content (passageLines) keep the fences, the bullet,
+// the number and the quote depth. When they are not available a list item gets a bullet back (asListItem) and a
 // quoted table or item gets its quote back (asQuoted). The rest is Markdown.
 // The blocks carry no line numbers: they would count from the chunk, not from
 // the document.
@@ -161,12 +162,12 @@ func renderPassage(c rag.Chunk, query, content string) template.HTML {
 	}
 	src := c.Text
 	switch c.Kind {
-	case rag.KindListItem, rag.KindTable, rag.KindQuote:
+	case rag.KindParagraph, rag.KindListItem, rag.KindTable, rag.KindQuote:
 		if lines, ok := passageLines(c, content); ok {
 			src = lines
 		} else if c.Kind == rag.KindListItem {
 			src = asListItem(src)
-		} else {
+		} else if c.Kind != rag.KindParagraph {
 			src = asQuoted(src, c.Kind == rag.KindQuote)
 		}
 	}
@@ -186,7 +187,14 @@ func passageLines(c rag.Chunk, content string) (string, bool) {
 	}
 	lines := all[c.StartLine-1 : c.EndLine]
 	first, _, _ := strings.Cut(c.Text, "\n")
-	if !strings.Contains(lines[0], strings.TrimSpace(first)) {
+	first = strings.TrimSpace(first)
+	if c.Kind == rag.KindParagraph {
+		// A merged chunk can start with code, whose first source line is
+		// its fence, so look for the stored first line in the whole range.
+		if !strings.Contains(strings.Join(lines, "\n"), first) {
+			return "", false
+		}
+	} else if !strings.Contains(lines[0], first) {
 		return "", false
 	}
 	indent := -1

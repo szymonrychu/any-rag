@@ -59,7 +59,7 @@ func (f *fakeService) GetDocument(_ context.Context, _ rag.Principal, ref rag.Do
 	d := rag.Document{ID: "d1", Collection: ref.Collection, Path: ref.Path, Status: rag.DocReady, UpdatedAt: time.Now(),
 		Meta: map[string]string{"topic": "<b>x</b>"}, InternalMeta: map[string]string{"task-uid": "secret-uid"}}
 	if o.Content {
-		d.Content = "# A <b>\nthe Needle in a haystack\ntail\n"
+		d.Content = "# A <b>\nthe Needle in a haystack\ntail\n```\n# note\n```\n"
 	}
 	return d, nil
 }
@@ -72,6 +72,8 @@ func (f *fakeService) GetChunk(_ context.Context, _ rag.Principal, id rag.ChunkI
 		return rag.Chunk{ID: id, DocumentID: "d1", Kind: rag.KindCode, Lang: "go", Text: "x := \"<b>\" // Needle", StartLine: 2, EndLine: 2}, nil
 	case "item":
 		return rag.Chunk{ID: id, DocumentID: "d1", Kind: rag.KindListItem, Text: "Needle item\n    more text", StartLine: 2, EndLine: 3}, nil
+	case "merged":
+		return rag.Chunk{ID: id, DocumentID: "d1", Kind: rag.KindParagraph, Text: "# note", StartLine: 4, EndLine: 6}, nil
 	case "other":
 		return rag.Chunk{ID: id, DocumentID: "d2", Text: "foreign passage"}, nil
 	}
@@ -536,7 +538,7 @@ func TestDocumentSourceViewShowsNumberedSourceWithTheChunkLinesMarked(t *testing
 			t.Errorf("source lacks %q: %s", want, body)
 		}
 	}
-	if strings.Contains(body, `data-n="4"`) {
+	if strings.Contains(body, `data-n="7"`) {
 		t.Errorf("trailing newline added an empty line: %s", body)
 	}
 }
@@ -646,5 +648,15 @@ func TestDocumentViewSwitchKeepsQueryAndSkipsHitWithoutChunk(t *testing.T) {
 		if strings.Contains(body, "view=source#hit") || strings.Contains(body, `data-n="1"`) {
 			t.Errorf("%s: hit anchor without a chunk, or not the rendered view: %s", u, body)
 		}
+	}
+}
+
+// A merged chunk stores code without its fences; the passage is rebuilt from
+// the document content, so a "#" line stays code and not a heading.
+func TestDocumentPassageIsRebuiltFromTheDocumentContent(t *testing.T) {
+	base, c := start(t, &fakeService{}, local(), 0)
+	_, body := get(t, c, base+"/documents/docs/dir/a%20b.md?chunk=merged")
+	if !strings.Contains(body, "<pre><code># note\n</code></pre>") || strings.Contains(body, "<h1>note") {
+		t.Errorf("merged passage not rendered from the source lines: %s", body)
 	}
 }
