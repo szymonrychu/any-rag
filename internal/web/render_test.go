@@ -227,13 +227,13 @@ func TestRenderPassageMarksTextNotMarkup(t *testing.T) {
 
 func TestRenderFallsBackToEscapedSourceWhenConvertFails(t *testing.T) {
 	failing := func([]byte, io.Writer, ...parser.ParseOption) error { return errors.New("boom") }
-	out := string(convertMarkdown(failing, []byte("<b>x</b> & y\n"), hitRange{0, -1, 0}))
+	out := string(convertMarkdown(failing, []byte("<b>x</b> & y\n"), hitRange{hi: -1}))
 	if out != "<pre>&lt;b&gt;x&lt;/b&gt; &amp; y\n</pre>\n" {
 		t.Errorf("fallback = %q", out)
 	}
 }
 
-var unsafeURLRE = regexp.MustCompile(`(?i)(href|src)="[^"]*(javascript|vbscript|data):`)
+var unsafeURLRE = regexp.MustCompile(`(?i)(href|src)="[^"]*(javascript|vbscript|data|file):`)
 
 func TestRenderEmptiesDangerousURLs(t *testing.T) {
 	for _, src := range []string{
@@ -248,6 +248,15 @@ func TestRenderEmptiesDangerousURLs(t *testing.T) {
 		"[x](data&colon;text/html,hi)",
 		"[x](<java&#9;script:alert(1)>)",
 		"[x][r]\n\n[r]: javascript:alert(1)",
+		"[x](vbscript:msgbox(1))",
+		"[x](VBScript:msgbox(1))",
+		"[x](file:///etc/passwd)",
+		"[x](FILE:///etc/passwd)",
+		"![i](file:///etc/passwd)",
+		"![i](VbScript:x)",
+		"<vbscript:msgbox(1)>",
+		"<file:///etc/passwd>",
+		"[x](fi&#10;le:///etc/passwd)",
 	} {
 		out := string(renderMarkdown(src+"\n", 0, -1))
 		if unsafeURLRE.MatchString(out) {
@@ -289,6 +298,55 @@ func TestAsListItem(t *testing.T) {
 	} {
 		if got := asListItem(c.in); got != c.want {
 			t.Errorf("asListItem(%q) = %q, want %q", c.in, got, c.want)
+		}
+	}
+}
+
+func TestRenderPassageHasNoLineNumbers(t *testing.T) {
+	c := rag.Chunk{Kind: rag.KindParagraph, StartLine: 2, EndLine: 3, Text: "one\ntwo"}
+	out := string(renderPassage(c, ""))
+	if strings.Contains(out, "data-l1") || strings.Contains(out, "blk") || !strings.Contains(out, "<p>one\ntwo</p>") {
+		t.Errorf("passage = %s", out)
+	}
+}
+
+func TestRenderBlockedImageShowsAltText(t *testing.T) {
+	for _, src := range []string{"![the *alt* text](data:image/png;base64,AAAA)", "![the *alt* text](javascript:x)"} {
+		out := string(renderMarkdown(src+"\n", 0, -1))
+		if strings.Contains(out, "<img") || !strings.Contains(out, "the <em>alt</em> text") {
+			t.Errorf("%q: blocked image = %s", src, out)
+		}
+	}
+}
+
+// The chunker stores a quoted table or list item as raw lines: the first line
+// without its marker, the later lines as they are.
+func TestRenderPassageQuotedTableAndItem(t *testing.T) {
+	for _, c := range []struct {
+		src  string
+		kind rag.ChunkKind
+		want []string
+	}{
+		{"> | a | b |\n> |---|---|\n> | 1 | 2 |\n", rag.KindTable, []string{"<blockquote>", "<table>", "<th>a</th>", "<td>2</td>"}},
+		{"| a | b |\n|---|---|\n| 1 | 2 |\n", rag.KindTable, []string{"<table>", "<td>1</td>"}},
+		{"> - one\n>   more\n> - two\n", rag.KindQuote, []string{"<blockquote>", "<ul>", "<li>one\nmore</li>"}},
+	} {
+		doc, err := markdown.Parse([]byte(c.src))
+		if err != nil || len(doc.Chunks) == 0 {
+			t.Fatalf("%q: chunks %v, err %v", c.src, doc, err)
+		}
+		ch := doc.Chunks[0]
+		out := string(renderPassage(rag.Chunk{Kind: c.kind, Text: ch.Text}, ""))
+		if ch.Kind != string(c.kind) {
+			t.Errorf("%q: chunk kind = %s", c.src, ch.Kind)
+		}
+		for _, w := range c.want {
+			if !strings.Contains(out, w) {
+				t.Errorf("%q (stored %q): missing %q in %s", c.src, ch.Text, w, out)
+			}
+		}
+		if strings.Contains(out, "<p>|") {
+			t.Errorf("%q: table rendered as a paragraph: %s", c.src, out)
 		}
 	}
 }

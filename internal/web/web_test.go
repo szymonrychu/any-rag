@@ -216,7 +216,7 @@ func TestDocumentViewShowsPublicMetaNotInternal(t *testing.T) {
 func TestDocumentViewHighlightsItsOwnChunkOnly(t *testing.T) {
 	base, c := start(t, &fakeService{}, local(), 0)
 	_, body := get(t, c, base+"/documents/docs/dir/a%20b.md?chunk=c1&q=needle")
-	if !strings.Contains(body, `<div class="md"><div class="blk" data-l1="1" data-l2="1"><p>the <mark>Needle</mark> in a haystack</p>`) {
+	if !strings.Contains(body, `<div class="md"><p>the <mark>Needle</mark> in a haystack</p>`) {
 		t.Errorf("matched passage not rendered as markdown: %s", body)
 	}
 	_, body = get(t, c, base+"/documents/docs/dir/a%20b.md?chunk=other&q=foreign")

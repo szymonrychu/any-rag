@@ -41,7 +41,10 @@ func (n *blockNode) Dump(src []byte, level int) { ast.DumpHelper(n, src, level, 
 // hitKey carries the matched line range of one render into the transformer.
 var hitKey = parser.NewContextKey()
 
-type hitRange struct{ lo, hi, offset int }
+type hitRange struct {
+	lo, hi, offset int
+	bare           bool // no block wrappers: a passage is not a document, its lines are not document lines
+}
 
 type blockTransformer struct{}
 
@@ -81,11 +84,18 @@ var mdRenderer = goldmark.New(
 		util.Prioritized(urlTransformer{}, 200),
 	)),
 	goldmark.WithRendererOptions(renderer.WithNodeRenderers(util.Prioritized(blockRenderer{}, 100))),
-	// No html.WithUnsafe: raw HTML is dropped and dangerous URLs are emptied.
+	// No html.WithUnsafe: raw HTML is dropped and dangerous URLs are blocked.
 )
 
-// renderMarkdown renders stored markdown to HTML. With renderPassage it is the only place the UI
-// produces template.HTML. Each top-level block is wrapped in a div carrying
+// trusted is the only place the UI constructs template.HTML. Its callers pass
+// goldmark output (no WithUnsafe: raw HTML dropped, dangerous URLs blocked by
+// urlTransformer), or text escaped by html.EscapeString or markText, with
+// <mark> added only to escaped text by markHTML.
+func trusted(s string) template.HTML {
+	return template.HTML(s) //nolint:gosec // see above
+}
+
+// renderMarkdown renders stored markdown to HTML. Each top-level block is wrapped in a div carrying
 // its source lines (data-l1, data-l2) numbered as the chunker numbers them,
 // front matter lines included. Blocks overlapping lines lo to hi (1-based,
 // inclusive; hi < lo means none) get class hl and the first of them id hit.
@@ -109,7 +119,7 @@ func renderMarkdown(content string, lo, hi int) template.HTML {
 		}
 		body = body[i+1:]
 	}
-	return convertMarkdown(mdRenderer.Convert, body, hitRange{lo, hi, fmLines})
+	return trusted(convertMarkdown(mdRenderer.Convert, body, hitRange{lo: lo, hi: hi, offset: fmLines}))
 }
 
 // converter is goldmark's Convert, a parameter so the failure path is testable.
@@ -117,22 +127,24 @@ type converter func(src []byte, w io.Writer, opts ...parser.ParseOption) error
 
 // convertMarkdown runs conv over body. When it fails the source is shown in an
 // escaped pre block, so content is never silently hidden.
-func convertMarkdown(conv converter, body []byte, hr hitRange) template.HTML {
+func convertMarkdown(conv converter, body []byte, hr hitRange) string {
 	pc := parser.NewContext()
 	pc.Set(hitKey, hr)
 	var buf bytes.Buffer
 	if err := conv(body, &buf, parser.WithContext(pc)); err != nil {
 		slog.Warn("markdown render failed", "error", err)
-		return template.HTML("<pre>" + html.EscapeString(string(body)) + "</pre>\n") //nolint:gosec // escaped
+		return "<pre>" + html.EscapeString(string(body)) + "</pre>\n"
 	}
-	return template.HTML(buf.String()) //nolint:gosec // goldmark without WithUnsafe drops raw HTML and empties dangerous URLs
+	return buf.String()
 }
 
 // renderPassage renders the text of one chunk, with the words of query marked.
 // Chunk text is not a whole document: it has no front matter, and the chunker
 // stores code without its fences and a list item without its marker, so the
 // kind decides how it is shown. Code is an escaped pre block, a list item gets
-// a marker back (asListItem) and the rest is Markdown.
+// a marker back (asListItem), a table or quote stored with mixed quote markers
+// gets its marker back (asQuoted) and the rest is Markdown. The blocks carry no
+// line numbers: they would count from the chunk, not from the document.
 func renderPassage(c rag.Chunk, query string) template.HTML {
 	if c.Kind == rag.KindCode {
 		var sb strings.Builder
@@ -142,14 +154,32 @@ func renderPassage(c rag.Chunk, query string) template.HTML {
 		}
 		marked, _ := markText(c.Text, query)
 		sb.WriteString(">" + marked + "</code></pre>\n")
-		return template.HTML(sb.String()) //nolint:gosec // escaped by markText
+		return trusted(sb.String())
 	}
 	src := c.Text
-	if c.Kind == rag.KindListItem {
+	switch c.Kind {
+	case rag.KindListItem:
 		src = asListItem(src)
+	case rag.KindTable, rag.KindQuote:
+		src = asQuoted(src, c.Kind == rag.KindQuote)
 	}
-	h := convertMarkdown(mdRenderer.Convert, []byte(src), hitRange{0, -1, 0})
-	return template.HTML(markHTML(string(h), query)) //nolint:gosec // only <mark> is added, to escaped text
+	h := convertMarkdown(mdRenderer.Convert, []byte(src), hitRange{hi: -1, bare: true})
+	return trusted(markHTML(h, query))
+}
+
+// asQuoted restores the marker of a quoted table or list item. The chunker
+// stores such a chunk as raw lines: the first line has its "> " (and for a list
+// item its bullet) cut off, the later lines keep their "> ". A chunk whose
+// later lines are not quoted is left as it is.
+func asQuoted(text string, item bool) string {
+	first, rest, ok := strings.Cut(text, "\n")
+	if !ok || !strings.HasPrefix(strings.TrimLeft(rest, " \t"), ">") {
+		return text
+	}
+	if item {
+		return "> - " + first + "\n" + rest
+	}
+	return "> " + first + "\n" + rest
 }
 
 // asListItem turns the stored text of a list item (its marker is cut off, the
@@ -226,14 +256,15 @@ func markHTML(h, query string) string {
 	return out.String()
 }
 
-// urlTransformer empties the destination of links and images whose scheme can
-// run script or carry a payload. goldmark's own check lets data:image/...
-// through, and it looks at the destination before entities are resolved. An
-// autolink with such a scheme becomes plain text.
+// urlTransformer empties the destination of links whose scheme can run script
+// or carry a payload. goldmark's own check lets data:image/... through, and it
+// looks at the destination before entities are resolved. An autolink with such
+// a scheme becomes plain text and an image becomes its alt text.
 type urlTransformer struct{}
 
 func (urlTransformer) Transform(doc *ast.Document, reader text.Reader, _ parser.Context) {
 	var autos []*ast.AutoLink
+	var imgs []*ast.Image
 	_ = ast.Walk(doc, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
 		if !entering {
 			return ast.WalkContinue, nil
@@ -245,7 +276,7 @@ func (urlTransformer) Transform(doc *ast.Document, reader text.Reader, _ parser.
 			}
 		case *ast.Image:
 			if blockedURL(v.Destination) {
-				v.Destination = nil
+				imgs = append(imgs, v)
 			}
 		case *ast.AutoLink:
 			if blockedURL(v.URL(reader.Source())) {
@@ -254,6 +285,13 @@ func (urlTransformer) Transform(doc *ast.Document, reader text.Reader, _ parser.
 		}
 		return ast.WalkContinue, nil
 	})
+	for _, img := range imgs { // no img element: its alt text takes its place
+		parent := img.Parent()
+		for c := img.FirstChild(); c != nil; c = img.FirstChild() {
+			parent.InsertBefore(parent, img, c)
+		}
+		parent.RemoveChild(parent, img)
+	}
 	src := reader.Source()
 	for _, a := range autos {
 		parent := a.Parent()
@@ -283,6 +321,9 @@ func blockedURL(dest []byte) bool {
 func (blockTransformer) Transform(doc *ast.Document, reader text.Reader, pc parser.Context) {
 	src := reader.Source()
 	hr, _ := pc.Get(hitKey).(hitRange)
+	if hr.bare {
+		return
+	}
 	starts := []int{0}
 	for i, c := range src {
 		if c == '\n' && i+1 < len(src) {
