@@ -1,0 +1,5 @@
+{{template "head" .}}
+<div class="head"><h1>Choose a tenant</h1></div>
+<p>Your login is in several tenants. Choose the one to work in; you can switch later from the sidebar.</p>
+<form method="post" action="/auth/tenant"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="next" value="{{.Next}}">{{range .Tenants}}<button type="submit" class="primary" name="tenant" value="{{.}}">{{.}}</button> {{end}}</form>
+{{template "foot" .}}

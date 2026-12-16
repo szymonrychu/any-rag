@@ -62,7 +62,13 @@ type handler struct {
 }
 
 // New builds the UI handler; mount it at "/".
-func New(o Options) http.Handler {
+func New(o Options) http.Handler { return build(o, nil) }
+
+// pageRegistrar registers one guarded page under a mux pattern.
+type pageRegistrar func(pattern string, f func(*handler, rag.Principal, http.ResponseWriter, *http.Request) error)
+
+// build is New plus extra pages registered by tests.
+func build(o Options, extra func(page pageRegistrar)) http.Handler {
 	if o.MaxUpload <= 0 {
 		o.MaxUpload = api.DefaultMaxUpload
 	}
@@ -101,6 +107,9 @@ func New(o Options) http.Handler {
 	page("GET /meta", (*handler).metaPage)
 	page("GET /jobs", (*handler).jobs)
 	page("GET /jobs/{id}", (*handler).job)
+	if extra != nil {
+		extra(page)
+	}
 	if o.OIDC != nil {
 		o.OIDC.routes(mux, h)
 	}
@@ -136,9 +145,15 @@ type pageFunc func(*handler, rag.Principal, http.ResponseWriter, *http.Request) 
 func (h *handler) guard(f pageFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		p, err := h.o.Auth(r)
+		if err != nil && h.sessionEnded(w, r, err) {
+			return
+		}
 		if err == nil && r.Method == http.MethodPost {
 			r.Body = http.MaxBytesReader(w, r.Body, h.o.MaxUpload)
 			err = h.checkCSRF(r)
+		}
+		if err == nil && r.Method == http.MethodPost && h.resendGate(w, r, p) {
+			return
 		}
 		if err == nil {
 			err = f(h, p, w, r)
@@ -203,6 +218,10 @@ func csrfToken(w http.ResponseWriter, r *http.Request) string {
 
 // fail renders a fixed message per class; the detail is only logged.
 func (h *handler) fail(w http.ResponseWriter, r *http.Request, err error) {
+	if errors.Is(err, errChooseTenant) && r.Method == http.MethodGet {
+		h.render(w, r, http.StatusOK, "tenants.html", map[string]any{"Title": "Choose a tenant"})
+		return
+	}
 	var tooBig *http.MaxBytesError
 	var code int
 	var msg string
@@ -256,6 +275,7 @@ func (h *handler) render(w http.ResponseWriter, r *http.Request, code int, name 
 	if _, ok := data["CSRF"]; !ok {
 		data["CSRF"] = csrfToken(w, r)
 	}
+	retargetHTMX(w, r, code, name)
 	var buf bytes.Buffer
 	if err := h.tmpl.ExecuteTemplate(&buf, name, data); err != nil {
 		h.o.Log.Error("ui render failed", "page", name, "error", err)
@@ -279,6 +299,18 @@ func navSection(path string) string {
 		}
 	}
 	return ""
+}
+
+// retargetHTMX makes a full page answer to an htmx request replace the body.
+// htmx swaps no 4xx answer unless the layout's responseHandling says so (it does
+// for 401 and 403), and without a target the whole layout would land inside a
+// partial hx-target. Every page of those statuses goes through render. The
+// choose-a-tenant page is a 200 full page and is retargeted the same way.
+func retargetHTMX(w http.ResponseWriter, r *http.Request, code int, page string) {
+	if isHTMX(r) && (code == http.StatusUnauthorized || code == http.StatusForbidden || page == "tenants.html") {
+		w.Header().Set("HX-Retarget", "body")
+		w.Header().Set("HX-Reswap", "innerHTML")
+	}
 }
 
 func isHTMX(r *http.Request) bool { return r.Header.Get("HX-Request") == "true" }

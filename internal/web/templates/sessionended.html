@@ -1,0 +1,13 @@
+{{template "head" .}}
+<h1>Sign-in ended</h1>
+<p class="err">{{.Lead}}</p>
+<p><a href="/auth/login?next=%2Fcollections" target="_blank" rel="noopener">Sign in in a new tab</a>{{if .Fields}}, then come back to this tab and press Send again: the same text is sent to the same place{{end}}.</p>
+{{if .Multipart}}<p>This form held a file, which is not kept: after you have signed in, go back to the page and choose the file again.</p>
+{{else if .Fields}}<p>The text was typed as <b>{{.Who}}</b>{{with .Tenant}} in tenant <b>{{.}}</b>{{end}}. Send again works only as that login{{with .Tenant}} and in that tenant: sign in as that login, or switch to that tenant in a new tab{{end}}.</p>
+<form method="post" action="{{.Action}}"><input type="hidden" name="csrf" value="{{.CSRF}}">{{.Fields}}<button type="submit" class="primary">Send again</button></form>
+{{else}}<p>This text cannot be sent again from here, because it cannot be tied to the sign-in it was typed in. Copy it before you leave.</p>
+{{range .Pairs}}<label>{{.Name}}
+<textarea readonly rows="6" cols="80">
+{{.Value}}</textarea></label>
+{{end}}{{end}}
+{{template "foot" .}}

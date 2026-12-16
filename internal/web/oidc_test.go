@@ -50,15 +50,32 @@ type loginEnv struct {
 	svc    *principalService
 }
 
+// loginOpt tunes startLoginWith.
+type loginOpt struct {
+	now     func() time.Time // the clock of the UI, time.Now when nil
+	ttl     time.Duration    // ui.session_ttl; the default when zero
+	tenancy []config.Tenancy // tenancy.* (the default tenant only when empty)
+	login   map[string]any   // extra claims of the login ID token
+}
+
 // startLogin mounts the UI with OIDC login against an in-test issuer; the
 // client plays the browser (cookie jar, no automatic redirects). tenancy
 // defaults to the default tenant only.
 func startLogin(t *testing.T, now func() time.Time, tenancy ...config.Tenancy) *loginEnv {
 	t.Helper()
+	return startLoginWith(t, loginOpt{now: now, tenancy: tenancy})
+}
+
+func startLoginWith(t *testing.T, o loginOpt) *loginEnv {
+	t.Helper()
 	iss := authtest.New(t)
-	iss.SetLogin(map[string]any{"sub": "alice", "groups": []string{"eng"}})
+	claims := map[string]any{"sub": "alice", "groups": []string{"eng"}}
+	for k, v := range o.login {
+		claims[k] = v
+	}
+	iss.SetLogin(claims)
 	ctx := context.Background()
-	tenancy = append(tenancy, config.Tenancy{DefaultTenant: "default"})
+	tenancy := append(o.tenancy, config.Tenancy{DefaultTenant: "default"})
 	v, err := auth.New(ctx, config.Auth{OIDC: config.OIDC{Issuer: iss.URL, Audience: authtest.Audience}, Claims: config.Claims{Groups: "groups"}},
 		tenancy[0], func(p rag.Principal) rag.Principal { return p })
 	if err != nil {
@@ -69,13 +86,13 @@ func startLogin(t *testing.T, now func() time.Time, tenancy ...config.Tenancy) *
 	ts := httptest.NewUnstartedServer(nil)
 	cfg := web.OIDCConfig{
 		Issuer: iss.URL, ClientID: testClientID, RedirectURL: "http://" + ts.Listener.Addr().String() + "/auth/callback",
-		SessionKey: testKey, SigningAlgs: auth.SigningAlgs, Map: v.MapClaims, Select: v.Select, Tenants: v.Tenants, Resolve: func(p rag.Principal) rag.Principal { return p }, Now: now,
+		SessionKey: testKey, SigningAlgs: auth.SigningAlgs, Map: v.MapClaims, Select: v.Select, Tenants: v.Tenants, Resolve: func(p rag.Principal) rag.Principal { return p }, Now: o.now, SessionTTL: o.ttl,
 	}
 	login, err := web.NewOIDC(ctx, cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
-	ui := web.New(web.Options{Service: svc, Auth: v.Authenticate, OIDC: login})
+	ui := web.NewWithPostPage(web.Options{Service: svc, Auth: v.Authenticate, OIDC: login})
 	ts.Config.Handler = api.New(api.Options{UI: ui}).Handler()
 	ts.Start()
 	t.Cleanup(ts.Close)
@@ -215,7 +232,7 @@ func TestExpiredSessionLogsInAgain(t *testing.T) {
 	clock := time.Now()
 	e := startLogin(t, func() time.Time { return clock })
 	e.login(t)
-	clock = clock.Add(2 * time.Hour) // the ID token lives one hour
+	clock = clock.Add(9 * time.Hour) // the session lives ui.session_ttl, 8h by default
 	resp, _ := get(t, e.client, e.base+"/collections")
 	if resp.StatusCode != http.StatusSeeOther || !strings.HasPrefix(resp.Header.Get("Location"), "/auth/login") {
 		t.Errorf("expired session = %d Location %q, want redirect to login", resp.StatusCode, resp.Header.Get("Location"))
@@ -409,8 +426,8 @@ func TestTenantPickerShowsOnlyWhenSeveralTenantsAreGranted(t *testing.T) {
 		{Name: "acme", Groups: []string{"eng"}}, {Name: "beta", Groups: []string{"eng"}}, {Name: "gamma", Groups: []string{"ops"}},
 	}})
 	resp, body := many.follow(t, many.base+"/collections")
-	if resp.StatusCode != http.StatusForbidden {
-		t.Fatalf("several tenants without a choice = %d, want 403", resp.StatusCode)
+	if resp.StatusCode != http.StatusOK || !strings.Contains(body, "Your login is in several tenants") {
+		t.Fatalf("several tenants without a choice = %d, want the choose-a-tenant page", resp.StatusCode)
 	}
 	for _, want := range []string{`name="tenant"`, `value="acme"`, `value="beta"`} {
 		if !strings.Contains(body, want) {
@@ -503,7 +520,7 @@ func TestUnusableTenantCookieIsIgnored(t *testing.T) {
 			e.follow(t, e.base+"/collections")
 			e.pick(t, "beta")
 			old := e.cookie(t, "anyrag_tenant").Value
-			clock = clock.Add(20 * time.Minute) // the first session and its choice have ended
+			clock = clock.Add(9 * time.Hour) // the first session (8h) and its choice have ended
 			e.issuer.SetLogin(map[string]any{"sub": "alice", "groups": []string{"eng"}, "exp": clock.Add(time.Hour).Unix()})
 			e.follow(t, e.base+"/collections") // logs in again
 			e.setCookie(old)
@@ -513,8 +530,8 @@ func TestUnusableTenantCookieIsIgnored(t *testing.T) {
 	for name, setup := range cases {
 		t.Run(name, func(t *testing.T) {
 			e := setup(t)
-			if resp, _ := get(t, e.client, e.base+"/collections"); resp.StatusCode != http.StatusForbidden {
-				t.Errorf("GET /collections = %d, want 403 (cookie ignored)", resp.StatusCode)
+			if resp, body := get(t, e.client, e.base+"/collections"); resp.StatusCode != http.StatusOK || !strings.Contains(body, "Your login is in several tenants") {
+				t.Errorf("GET /collections = %d, want the choose-a-tenant page (cookie ignored)", resp.StatusCode)
 			}
 		})
 	}
