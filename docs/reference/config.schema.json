@@ -633,6 +633,19 @@
           "type": "string",
           "description": "Secret that signs UI session cookies.",
           "default": "${ANY_RAG_UI_SESSION_KEY}"
+        },
+        "session_ttl": {
+          "oneOf": [
+            {
+              "type": "string",
+              "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|ms|s|m|h))+$"
+            },
+            {
+              "type": "integer"
+            }
+          ],
+          "description": "How long a web UI session lasts from sign-in, a duration such as 8h between 5m and 24h, whatever the ID token's own expiry is. A group removed in the identity provider keeps working in the web UI until the session ends. ENV values need a unit (for example 60s); a YAML integer means nanoseconds.",
+          "default": "8h0m0s"
         }
       },
       "additionalProperties": false,
