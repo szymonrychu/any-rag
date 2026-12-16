@@ -6,9 +6,12 @@ import (
 	"html/template"
 	"io"
 	"log/slog"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/ast"
@@ -145,9 +148,15 @@ func convertMarkdown(conv converter, body []byte, hr hitRange) string {
 // A paragraph chunk may be several small chunks of other kinds merged (code,
 // list items), so it is rebuilt from the source lines like a list item, table
 // or quote: those lines in content (passageLines) keep the fences, the bullet,
-// the number and the quote depth. When they are not available a list item
+// the number and the quote depth. The rebuilt lines are used only when their
+// rendering still shows the words of the stored text (holdsText): goldmark
+// drops raw HTML, and the chunker stores an HTML block tag-stripped under the
+// line range of the raw HTML. When the lines are not available, a list item
 // gets a bullet back (asListItem) and a quoted table or item gets its quote
-// back (asQuoted). The rest is Markdown.
+// back (asQuoted); if that rendering loses words too, or for a paragraph
+// chunk (merged code has no fences, so Markdown would turn "# x" into a
+// heading and drop "<x>"), the stored text is shown as escaped text in a pre
+// block, so no content is lost or reinterpreted. The rest is Markdown.
 // The blocks carry no line numbers: they would count from the chunk, not from
 // the document.
 func renderPassage(c rag.Chunk, query, content string) template.HTML {
@@ -161,41 +170,130 @@ func renderPassage(c rag.Chunk, query, content string) template.HTML {
 		sb.WriteString(">" + marked + "</code></pre>\n")
 		return trusted(sb.String())
 	}
-	src := c.Text
+	render := func(src string) string {
+		return convertMarkdown(mdRenderer.Convert, []byte(src), hitRange{hi: -1, bare: true})
+	}
 	switch c.Kind {
 	case rag.KindParagraph, rag.KindListItem, rag.KindTable, rag.KindQuote:
 		if lines, ok := passageLines(c, content); ok {
-			src = lines
-		} else if c.Kind == rag.KindListItem {
+			if h := render(lines); holdsText(h, c.Text) {
+				return trusted(markHTML(h, query))
+			}
+		}
+		src := c.Text
+		switch c.Kind {
+		case rag.KindParagraph:
+			return escapedPre(c.Text, query)
+		case rag.KindListItem:
 			src = asListItem(src)
-		} else if c.Kind != rag.KindParagraph {
+		default:
 			src = asQuoted(src, c.Kind == rag.KindQuote)
 		}
+		h := render(src)
+		if !holdsText(h, c.Text) {
+			return escapedPre(c.Text, query)
+		}
+		return trusted(markHTML(h, query))
 	}
-	h := convertMarkdown(mdRenderer.Convert, []byte(src), hitRange{hi: -1, bare: true})
-	return trusted(markHTML(h, query))
+	return trusted(markHTML(render(c.Text), query))
 }
+
+// escapedPre shows text as escaped text in a pre block, query words marked.
+func escapedPre(text, query string) template.HTML {
+	marked, _ := markText(text, query)
+	return trusted("<pre>" + marked + "</pre>\n")
+}
+
+var (
+	wordTagRe   = regexp.MustCompile(`<[^>]*>`)
+	imgAltRe    = regexp.MustCompile(`<img[^>]*\balt="([^"]*)"[^>]*>`)
+	linkDestRe  = regexp.MustCompile(`\]\([^)]*\)|\]\[[^\]]*\]`)
+	refDefRe    = regexp.MustCompile(`(?m)^ {0,3}\[[^\]]+\]:.*$`)
+	entityRe    = regexp.MustCompile(`&(#[0-9]+|#[xX][0-9a-fA-F]+|[A-Za-z][A-Za-z0-9]*);`)
+	fenceInfoRe = regexp.MustCompile("(?m)^[ >]*(```+|~~~+).*$")
+	autolinkRe  = regexp.MustCompile(`<[A-Za-z][A-Za-z0-9+.-]*:[^<>\s]*>`)
+)
+
+// words counts the word tokens (runs of letters and digits, lower case) of s.
+func words(s string) map[string]int {
+	m := map[string]int{}
+	for _, w := range strings.FieldsFunc(strings.ToLower(s), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }) {
+		m[w]++
+	}
+	return m
+}
+
+// holdsText reports whether rendered HTML still shows the words of the stored
+// chunk text. The stored text is Markdown source, so what the rendering is
+// not meant to show is left out of the stored words: link destinations and
+// reference labels, reference definitions, fence info strings, autolink
+// URLs, entity references and raw HTML tags. The rendered words are those of
+// the text runs plus image alt text. Every stored word must be there as often
+// as it is stored, so a block goldmark dropped (raw HTML) is noticed even when
+// its words occur elsewhere. A text without words is held by anything.
+func holdsText(rendered, stored string) bool {
+	for _, re := range []*regexp.Regexp{fenceInfoRe, refDefRe, autolinkRe, linkDestRe, entityRe, wordTagRe} {
+		stored = re.ReplaceAllString(stored, " ")
+	}
+	want := words(stored)
+	if len(want) == 0 {
+		return true
+	}
+	vis := imgAltRe.ReplaceAllString(rendered, " $1 ")
+	vis = html.UnescapeString(wordTagRe.ReplaceAllString(vis, " "))
+	have := words(vis)
+	for w, n := range want {
+		if have[w] < n {
+			return false
+		}
+	}
+	return true
+}
+
+// tailLines is how many non-empty source lines at the end of a paragraph
+// chunk's range may hold its last stored line: the line itself and a closing
+// code fence after it, with one to spare.
+const tailLines = 3
 
 // passageLines returns the source lines of a chunk (StartLine to EndLine of
 // the document, numbered as the chunker numbers them) with their common indent
 // removed, so a nested item is not read as an indented code block. It reports
 // false when the lines do not hold the chunk text, for instance when the
-// content has changed since the chunk was stored.
+// content has changed since the chunk was stored: the first non-empty stored
+// line must be in the first non-empty source line (in the range, for a
+// paragraph: a merged chunk can start with code, whose first source line is
+// its fence), and for a paragraph the last non-empty stored line must be in
+// the last few non-empty lines of the range (a closing fence can follow it).
 func passageLines(c rag.Chunk, content string) (string, bool) {
 	all := strings.Split(strings.ReplaceAll(strings.ReplaceAll(strings.TrimPrefix(content, "\ufeff"), "\r\n", "\n"), "\r", "\n"), "\n")
 	if c.StartLine < 1 || c.EndLine < c.StartLine || c.EndLine > len(all) {
 		return "", false
 	}
 	lines := all[c.StartLine-1 : c.EndLine]
-	first, _, _ := strings.Cut(c.Text, "\n")
-	first = strings.TrimSpace(first)
+	var stored []string // the non-empty stored lines, trimmed
+	for _, l := range strings.Split(c.Text, "\n") {
+		if l = strings.TrimSpace(l); l != "" {
+			stored = append(stored, l)
+		}
+	}
+	var src []string // the non-empty source lines
+	for _, l := range lines {
+		if strings.TrimSpace(l) != "" {
+			src = append(src, l)
+		}
+	}
+	if len(stored) == 0 || len(src) == 0 {
+		return "", false
+	}
 	if c.Kind == rag.KindParagraph {
-		// A merged chunk can start with code, whose first source line is
-		// its fence, so look for the stored first line in the whole range.
-		if !strings.Contains(strings.Join(lines, "\n"), first) {
+		if !anyEndsLine(src, stored[0]) {
 			return "", false
 		}
-	} else if !strings.Contains(lines[0], first) {
+		tail := src[max(len(src)-tailLines, 0):]
+		if !anyEndsLine(tail, stored[len(stored)-1]) {
+			return "", false
+		}
+	} else if !anyEndsLine(src[:1], stored[0]) {
 		return "", false
 	}
 	indent := -1
@@ -492,4 +590,25 @@ func lastOffset(n ast.Node) int {
 		}
 	}
 	return 0
+}
+
+// anyEndsLine reports whether s is a source line or its end, after a marker
+// (a bullet, a quote mark, a space) and not inside a word: the chunker cuts
+// the first marker of a list item or quote off the stored text. A short s such
+// as "a" or "}" matches only a line that ends with it as its own token.
+func anyEndsLine(lines []string, s string) bool {
+	for _, l := range lines {
+		l = strings.TrimSpace(l)
+		if !strings.HasSuffix(l, s) {
+			continue
+		}
+		rest := l[:len(l)-len(s)]
+		if rest == "" {
+			return true
+		}
+		if r, _ := utf8.DecodeLastRuneInString(rest); !unicode.IsLetter(r) && !unicode.IsDigit(r) {
+			return true
+		}
+	}
+	return false
 }

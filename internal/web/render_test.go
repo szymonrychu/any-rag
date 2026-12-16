@@ -217,7 +217,7 @@ func TestRenderPassageListItemIsAListNotCode(t *testing.T) {
 }
 
 func TestRenderPassageMarksTextNotMarkup(t *testing.T) {
-	out := string(renderPassage(rag.Chunk{Kind: rag.KindParagraph, Text: "see [example](http://example.com/x) & more"}, "example amp", ""))
+	out := string(renderPassage(rag.Chunk{Kind: rag.KindParagraph, Text: "see [example](http://example.com/x) & more", StartLine: 1, EndLine: 1}, "example amp", "see [example](http://example.com/x) & more\n"))
 	for _, want := range []string{`<a href="http://example.com/x"><mark>example</mark></a>`, "&amp; more"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in %s", want, out)
@@ -307,7 +307,7 @@ func TestAsListItem(t *testing.T) {
 
 func TestRenderPassageHasNoLineNumbers(t *testing.T) {
 	c := rag.Chunk{Kind: rag.KindParagraph, StartLine: 2, EndLine: 3, Text: "one\ntwo"}
-	out := string(renderPassage(c, "", ""))
+	out := string(renderPassage(c, "", "x\none\ntwo\n"))
 	if strings.Contains(out, "data-l1") || strings.Contains(out, "blk") || !strings.Contains(out, "<p>one\ntwo</p>") {
 		t.Errorf("passage = %s", out)
 	}
@@ -554,5 +554,217 @@ func TestRenderPassageOfMergedChunks(t *testing.T) {
 		if strings.Contains(out, w) {
 			t.Errorf("unexpected %q in %s", w, out)
 		}
+	}
+}
+
+// chunkOf parses src, merges when asked, and returns the chunk holding want.
+func chunkOf(t *testing.T, src, want string, merge bool) rag.Chunk {
+	t.Helper()
+	doc, err := markdown.Parse([]byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	chunks := doc.Chunks
+	if merge {
+		chunks = markdown.Merge(chunks, markdown.DefaultMinTokens, markdown.DefaultMaxTokens)
+	}
+	for _, m := range chunks {
+		if strings.Contains(m.Text, want) {
+			return rag.Chunk{Kind: rag.ChunkKind(m.Kind), Text: m.Text, StartLine: m.StartLine, EndLine: m.EndLine}
+		}
+	}
+	t.Fatalf("no chunk with %q in %+v", want, chunks)
+	return rag.Chunk{}
+}
+
+// The chunker stores an HTML block tag-stripped under the line range of the raw
+// HTML, which goldmark drops. The passage must still show the stored text and
+// the query mark: single, quoted and merged with other small chunks.
+func TestRenderPassageOfHTMLBlockChunks(t *testing.T) {
+	for _, c := range []struct {
+		name, src string
+		merge     bool
+		want      []string
+	}{
+		{"single", "<div>Hello needle world</div>\n", false, []string{"Hello <mark>needle</mark> world"}},
+		{"multi line", "<div>\nHello needle\n</div>\n", false, []string{"Hello <mark>needle</mark>"}},
+		{"quoted", "> <div>needle</div>\n", false, []string{"<mark>needle</mark>"}},
+		{"merged", "Intro words.\n\n<div>needle inside</div>\n\nOutro words.\n", true, []string{"Intro words.", "<mark>needle</mark> inside", "Outro words."}},
+	} {
+		ch := chunkOf(t, c.src, "needle", c.merge)
+		out := string(renderPassage(ch, "needle", c.src))
+		for _, w := range c.want {
+			if !strings.Contains(out, w) {
+				t.Errorf("%s (stored %q): missing %q in %s", c.name, ch.Text, w, out)
+			}
+		}
+		if strings.Contains(out, "<div") {
+			t.Errorf("%s: raw HTML in %s", c.name, out)
+		}
+	}
+}
+
+// A stale document must not pass the check on a short first line, and a merged
+// paragraph whose document was edited falls back to the stored text.
+func TestRenderPassageStaleMergedParagraph(t *testing.T) {
+	src := "# T\n\nShort intro.\n\n```sh\n# comment\nmake <target>\n```\n\n- one\n"
+	ch := chunkOf(t, src, "make <target>", true)
+	if ch.Kind != rag.KindParagraph {
+		t.Fatalf("not merged: %+v", ch)
+	}
+	if _, ok := passageLines(ch, src); !ok {
+		t.Fatal("fresh content must give the lines")
+	}
+	edited := strings.Replace(src, "- one", "- changed", 1)
+	if _, ok := passageLines(ch, edited); ok {
+		t.Error("edited last line must be stale")
+	}
+	edited = strings.Replace(src, "Short intro.", "Other intro.", 1)
+	if _, ok := passageLines(ch, edited); ok {
+		t.Error("edited first line must be stale")
+	}
+	out := string(renderPassage(ch, "", edited))
+	if !strings.Contains(out, "<pre>") || !strings.Contains(out, "make &lt;target&gt;") {
+		t.Errorf("no escaped fallback: %s", out)
+	}
+}
+
+func TestPassageLinesStalenessIsStrict(t *testing.T) {
+	c := rag.Chunk{Kind: rag.KindParagraph, Text: "a", StartLine: 1, EndLine: 3}
+	if _, ok := passageLines(c, "x\nbanana\nz\n"); ok {
+		t.Error("a short stored line must not match inside another word")
+	}
+	if _, ok := passageLines(c, "x\ny\na\n"); !ok {
+		t.Error("the line is at the end, so it matches")
+	}
+	c = rag.Chunk{Kind: rag.KindParagraph, Text: "\nfirst\nlast", StartLine: 1, EndLine: 3}
+	if _, ok := passageLines(c, "gone\nvery\nmuch\n"); ok {
+		t.Error("a stored text starting with an empty line must not match anything")
+	}
+	if _, ok := passageLines(rag.Chunk{Kind: rag.KindParagraph, Text: " \n", StartLine: 1, EndLine: 1}, "x\n"); ok {
+		t.Error("a stored text without a non-empty line must report false")
+	}
+	if _, ok := passageLines(c, "first\nmid\nlast\n"); !ok {
+		t.Error("leading empty stored line must be skipped")
+	}
+	// a closing fence may follow the last stored line
+	c = rag.Chunk{Kind: rag.KindParagraph, Text: "intro\n\nrun it", StartLine: 1, EndLine: 5}
+	if _, ok := passageLines(c, "intro\n\n```\nrun it\n```\n"); !ok {
+		t.Error("closing fence after the last line must be allowed")
+	}
+	// the last stored line far from the end of the range is stale
+	c = rag.Chunk{Kind: rag.KindParagraph, Text: "intro\nrun it", StartLine: 1, EndLine: 6}
+	if _, ok := passageLines(c, "intro\nrun it\nq\nr\ns\nt\n"); ok {
+		t.Error("last stored line not near the end must be stale")
+	}
+}
+
+// Merged code has no fences: read as Markdown "# comment" is a heading, "*args"
+// emphasis and "<target>" raw HTML. With the content stale or empty the
+// paragraph is shown as escaped text instead.
+func TestRenderPassageParagraphFallbackIsEscapedPre(t *testing.T) {
+	text := "Short intro.\n\n# comment\nrun *args\nmake <target>\n\n- one"
+	for _, content := range []string{"", "unrelated\n"} {
+		out := string(renderPassage(rag.Chunk{Kind: rag.KindParagraph, Text: text, StartLine: 1, EndLine: 7}, "args", content))
+		for _, w := range []string{"<pre>", "# comment", "run *<mark>args</mark>", "make &lt;target&gt;", "- one"} {
+			if !strings.Contains(out, w) {
+				t.Errorf("content %q: missing %q in %s", content, w, out)
+			}
+		}
+		for _, w := range []string{"<h1", "<em>", "<ul>", "<target>"} {
+			if strings.Contains(out, w) {
+				t.Errorf("content %q: unexpected %q in %s", content, w, out)
+			}
+		}
+	}
+}
+
+// A quote or list item whose Markdown fallback would still lose words shows the
+// escaped stored text.
+func TestRenderPassageItemFallbackLosingWordsIsEscapedPre(t *testing.T) {
+	out := string(renderPassage(rag.Chunk{Kind: rag.KindListItem, Text: "<div>hidden</div>", StartLine: 1, EndLine: 1}, "", ""))
+	if !strings.Contains(out, "<pre>&lt;div&gt;hidden&lt;/div&gt;</pre>") {
+		t.Errorf("got %s", out)
+	}
+}
+
+func TestHoldsText(t *testing.T) {
+	for _, c := range []struct {
+		name, html, stored string
+		want               bool
+	}{
+		{"plain", "<p>one two</p>", "one two", true},
+		{"emphasis", "<p><em>one</em> <strong>two</strong></p>", "*one* **two**", true},
+		{"link", `<p><a href="http://x.y/z">text</a></p>`, "[text](http://x.y/z \"title\")", true},
+		{"reference link", `<p><a href="/u">text</a></p>`, "[text][ref]\n\n[ref]: /u", true},
+		{"image alt", `<p><img src="a.png" alt="the alt" /></p>`, "![the alt](a.png)", true},
+		{"entity", "<p>a &amp; b</p>", "a &amp; b &copy;", true},
+		{"autolink", `<p><a href="http://a.b">http://a.b</a></p>`, "<http://a.b>", true},
+		{"inline html", "<p>a b</p>", "a <b>b</b>", true},
+		{"no words", "", "---", true},
+		{"dropped", "", "needle", false},
+		{"dropped part", "<p>Intro</p>", "Intro\n\nneedle", false},
+		{"dropped repeat", "<p>needle</p>", "needle\n\nneedle", false},
+	} {
+		if got := holdsText(c.html, c.stored); got != c.want {
+			t.Errorf("%s: got %v", c.name, got)
+		}
+	}
+}
+
+// For every chunk of the chunker goldens, as parsed and as merged, whose lines
+// are available, the rebuilt rendering must pass the visible-text check, so the
+// fallback never replaces normal Markdown. HTML block chunks are the exception:
+// their rendering is empty and that is what the check is for.
+func TestRenderPassageRebuildHoldsTextOfGoldens(t *testing.T) {
+	files, err := filepath.Glob("../markdown/testdata/*.md")
+	if err != nil || len(files) == 0 {
+		t.Fatalf("no goldens: %v", err)
+	}
+	htmlLine := regexp.MustCompile(`^[ >]*(-|\*|\d+\.)?[ >]*</?[A-Za-z!]`)
+	checked := 0
+	for _, f := range files {
+		raw, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		doc, err := markdown.Parse(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, merge := range []bool{false, true} {
+			chunks := doc.Chunks
+			if merge {
+				chunks = markdown.Merge(chunks, markdown.DefaultMinTokens, markdown.DefaultMaxTokens)
+			}
+			for _, m := range chunks {
+				c := rag.Chunk{Kind: rag.ChunkKind(m.Kind), Text: m.Text, StartLine: m.StartLine, EndLine: m.EndLine}
+				switch c.Kind {
+				case rag.KindParagraph, rag.KindListItem, rag.KindTable, rag.KindQuote:
+				default:
+					continue
+				}
+				isHTML := false
+				for _, l := range strings.Split(string(raw), "\n")[c.StartLine-1 : c.EndLine] {
+					isHTML = isHTML || htmlLine.MatchString(l)
+				}
+				if isHTML {
+					continue
+				}
+				lines, ok := passageLines(c, string(raw))
+				if !ok {
+					t.Errorf("%s chunk %d (%d-%d, merged %v): lines not found for %q", filepath.Base(f), m.Ordinal, c.StartLine, c.EndLine, merge, c.Text)
+					continue
+				}
+				checked++
+				h := convertMarkdown(mdRenderer.Convert, []byte(lines), hitRange{hi: -1, bare: true})
+				if !holdsText(h, c.Text) {
+					t.Errorf("%s chunk %d (merged %v): check fails for stored %q, rendered %s", filepath.Base(f), m.Ordinal, merge, c.Text, h)
+				}
+			}
+		}
+	}
+	if checked < 20 {
+		t.Errorf("only %d chunks checked", checked)
 	}
 }
