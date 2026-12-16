@@ -430,7 +430,7 @@ func TestTenantPickerShowsOnlyWhenSeveralTenantsAreGranted(t *testing.T) {
 	if resp.StatusCode != http.StatusOK || !strings.Contains(body, "Your login is in several tenants") {
 		t.Fatalf("several tenants without a choice = %d, want the choose-a-tenant page", resp.StatusCode)
 	}
-	for _, want := range []string{`name="tenant"`, `value="acme"`, `value="beta"`} {
+	for _, want := range []string{`name="tenant"`, `id="tenant-select" required`, `value="acme"`, `value="beta"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("picker lacks %s: %s", want, body)
 		}

@@ -13,7 +13,7 @@
 <div class="app">
 <nav class="side" aria-label="Main">
 <a class="brand" href="/search">any-rag</a>
-{{if .Tenants}}<form method="post" action="/auth/tenant" class="tenant" id="tenant"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="next" value="{{.Next}}"><label for="tenant-select">Tenant</label><select name="tenant" id="tenant-select">{{$cur := .Tenant}}{{if not $cur}}<option value="" selected disabled>Choose a tenant</option>{{end}}{{range .Tenants}}<option value="{{.}}"{{if eq (printf "%s" .) $cur}} selected{{end}}>{{.}}</option>{{end}}</select><button type="submit" class="tenant-go">Switch</button></form>{{end}}
+{{if .Tenants}}<form method="post" action="/auth/tenant" class="tenant" id="tenant"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="next" value="{{.Next}}"><label for="tenant-select">Tenant</label><select name="tenant" id="tenant-select" required>{{$cur := .Tenant}}{{if not $cur}}<option value="" selected disabled>Choose a tenant</option>{{end}}{{range .Tenants}}<option value="{{.}}"{{if eq (printf "%s" .) $cur}} selected{{end}}>{{.}}</option>{{end}}</select><button type="submit" class="tenant-go">Switch</button></form>{{end}}
 <div class="nav">
 <a href="/search"{{if eq .Nav "search"}} class="on" aria-current="page"{{end}}>Search</a>
 <a href="/collections"{{if eq .Nav "collections"}} class="on" aria-current="page"{{end}}>Collections</a>
