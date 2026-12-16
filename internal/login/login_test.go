@@ -56,8 +56,8 @@ func TestDeviceFlowPollsUntilApproved(t *testing.T) {
 	if strings.Contains(out.String(), e.AccessToken) || strings.Contains(out.String(), e.RefreshToken) {
 		t.Fatal("prompt leaks a token")
 	}
-	if _, calls := f.Seen(); calls < 2 {
-		t.Fatalf("device polls = %d, want the pending answer then success", calls)
+	if bad, calls := f.Seen(); calls < 2 || bad {
+		t.Fatalf("device polls = %d, bad PKCE verifier = %v, want the pending answer then success with a matching verifier", calls, bad)
 	}
 }
 

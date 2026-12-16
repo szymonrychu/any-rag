@@ -94,7 +94,8 @@ func Device(ctx context.Context, p Params, out io.Writer) (Entry, error) {
 		return Entry{}, errors.New("the identity provider does not support the device flow (use --browser)")
 	}
 	ctx = p.ctx(ctx)
-	da, err := cfg.DeviceAuth(ctx)
+	verifier := oauth2.GenerateVerifier()
+	da, err := cfg.DeviceAuth(ctx, oauth2.S256ChallengeOption(verifier))
 	if err != nil {
 		return Entry{}, fmt.Errorf("device authorization: %w", err)
 	}
@@ -103,7 +104,7 @@ func Device(ctx context.Context, p Params, out io.Writer) (Entry, error) {
 	} else {
 		_, _ = fmt.Fprintf(out, "Open %s and enter the code %s.\n", da.VerificationURI, da.UserCode)
 	}
-	t, err := cfg.DeviceAccessToken(ctx, da)
+	t, err := cfg.DeviceAccessToken(ctx, da, oauth2.VerifierOption(verifier))
 	if err != nil {
 		return Entry{}, fmt.Errorf("device login: %w", err)
 	}
