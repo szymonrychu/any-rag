@@ -16,6 +16,7 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib" // registers the "pgx" driver
 	"github.com/szymonrychu/any-rag/internal/embed"
 	"github.com/szymonrychu/any-rag/internal/migrations"
+	"github.com/szymonrychu/any-rag/internal/oidcsession"
 	"github.com/szymonrychu/any-rag/internal/rag"
 	"github.com/szymonrychu/any-rag/internal/store"
 )
@@ -25,6 +26,7 @@ type Store struct {
 	*store.Jobs
 	*store.GraphSQL
 	*store.MetaSQL
+	sessions *store.SessionsSQL
 	db       *sql.DB
 	instance rag.InstanceID
 }
@@ -43,7 +45,7 @@ func Open(ctx context.Context, url string) (*Store, error) {
 		return nil, err
 	}
 	return &Store{Jobs: store.NewJobs(db, jobsDialect), GraphSQL: store.NewGraph(db, db, store.GraphDialect{Rewrite: jobsDialect.Rewrite, AddChange: addChange}),
-		MetaSQL: store.NewMeta(db, db, metaDialect), db: db, instance: rag.InstanceID(id)}, nil
+		MetaSQL: store.NewMeta(db, db, metaDialect), sessions: store.NewSessions(db, jobsDialect.Rewrite), db: db, instance: rag.InstanceID(id)}, nil
 }
 
 // metaDialect reads jsonb columns as text and a key with ->>.
@@ -56,6 +58,9 @@ var metaDialect = store.MetaDialect{
 	Lock:      " FOR UPDATE OF d",
 	Collate:   ` COLLATE "C"`,
 }
+
+// Sessions is the store of the web UI's browser sessions.
+func (s *Store) Sessions() oidcsession.Store { return s.sessions }
 
 // Close closes the connection pool.
 func (s *Store) Close() error { return s.db.Close() }

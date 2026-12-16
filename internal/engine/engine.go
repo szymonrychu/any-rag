@@ -17,6 +17,7 @@ import (
 	"github.com/szymonrychu/any-rag/internal/metrics"
 	"github.com/szymonrychu/any-rag/internal/migrations"
 	"github.com/szymonrychu/any-rag/internal/models"
+	"github.com/szymonrychu/any-rag/internal/oidcsession"
 	"github.com/szymonrychu/any-rag/internal/queue"
 	"github.com/szymonrychu/any-rag/internal/rag"
 	"github.com/szymonrychu/any-rag/internal/store"
@@ -321,6 +322,10 @@ func (e *Engine) Resolve(p rag.Principal) rag.Principal { return e.rules.For(p.T
 
 // Close releases the store.
 func (e *Engine) Close() error { return e.st.Close() }
+
+// Sessions is the store of the web UI's browser sessions, for the web login:
+// internal/web must not import the store.
+func (e *Engine) Sessions() oidcsession.Store { return e.st.Sessions() }
 
 // Drain runs every due job inline with the service-mode worker code: local
 // blocking mode calls it so queued work (a re-embed after a model change, a

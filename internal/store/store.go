@@ -13,6 +13,7 @@ import (
 
 	"github.com/szymonrychu/any-rag/internal/access"
 	"github.com/szymonrychu/any-rag/internal/embed"
+	"github.com/szymonrychu/any-rag/internal/oidcsession"
 	"github.com/szymonrychu/any-rag/internal/queue"
 	"github.com/szymonrychu/any-rag/internal/rag"
 )
@@ -173,6 +174,9 @@ type Store interface {
 	ListJobs(ctx context.Context, p rag.Principal, f rag.JobFilter) ([]rag.Job, error)
 	// JobCounts counts jobs of every tenant by kind and status.
 	JobCounts(ctx context.Context) ([]JobCount, error)
+	// Sessions is the store of the web UI's browser sessions: no tenant, and
+	// outside backups.
+	Sessions() oidcsession.Store
 	// InstanceID returns the id of this database (origin for sync).
 	InstanceID(ctx context.Context) (rag.InstanceID, error)
 	// EnsureTenant creates the tenant when it does not exist yet.

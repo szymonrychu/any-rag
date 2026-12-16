@@ -69,6 +69,8 @@ func openURL(t *testing.T) (store.Store, string) {
 
 func TestConformancePart1(t *testing.T) { storetest.Run(t, open) }
 
+func TestConformanceSessions(t *testing.T) { storetest.RunSessions(t, open) }
+
 func TestConformanceQueue(t *testing.T) { storetest.RunQueue(t, open) }
 
 // HNSW is approximate: the suite checks recall at 10 instead of exact order.
@@ -518,7 +520,7 @@ func TestBackupCoversEverySchemaTable(t *testing.T) {
 	got := map[string]bool{}
 	rows, err := db.Query(`SELECT c.table_name || '.' || c.column_name FROM information_schema.columns c
 		JOIN information_schema.tables t ON t.table_schema = c.table_schema AND t.table_name = c.table_name
-		WHERE c.table_schema = current_schema() AND t.table_type = 'BASE TABLE' AND c.table_name <> 'goose_db_version'`)
+		WHERE c.table_schema = current_schema() AND t.table_type = 'BASE TABLE' AND c.table_name NOT IN ('goose_db_version', 'ui_sessions')`)
 	if err != nil {
 		t.Fatal(err)
 	}
