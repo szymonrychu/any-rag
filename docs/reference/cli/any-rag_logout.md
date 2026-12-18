@@ -1,6 +1,10 @@
 ## any-rag logout
 
-Forget the cached token of the remote instance
+Revoke and forget the cached token of the remote instance
+
+### Synopsis
+
+Revoke the cached refresh token at the identity provider that issued it (RFC 7009) and delete it from the cache. If the identity provider cannot be reached a warning is printed and the cached token is deleted all the same.
 
 ```
 any-rag logout [flags]

@@ -37,4 +37,4 @@ any-rag push --collection notes
 any-rag pull --collection notes
 ```
 
-`any-rag logout` forgets the cached login. CI runs push and pull against a loopback server in the [sync guide](../guides/sync.md).
+`any-rag logout` revokes the cached login at the identity provider and forgets it; the login is refreshed on use, before each request. CI runs push and pull against a loopback server in the [sync guide](../guides/sync.md).

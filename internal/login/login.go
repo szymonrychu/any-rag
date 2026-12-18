@@ -22,8 +22,6 @@ var Scopes = []string{"openid", "offline_access"}
 // ErrLoginRequired means the cached credential cannot be used any more.
 var ErrLoginRequired = errors.New("login required: run 'any-rag login'")
 
-const refreshSkew = 30 * time.Second
-
 // Params identify the identity provider and the public client.
 type Params struct {
 	Issuer   string
@@ -43,31 +41,40 @@ func (p Params) ctx(ctx context.Context) context.Context {
 }
 
 type discovery struct {
-	Auth   string `json:"authorization_endpoint"`
-	Token  string `json:"token_endpoint"`
-	Device string `json:"device_authorization_endpoint"`
+	Auth       string `json:"authorization_endpoint"`
+	Token      string `json:"token_endpoint"`
+	Device     string `json:"device_authorization_endpoint"`
+	Revocation string `json:"revocation_endpoint"`
 }
 
-func (p Params) config(ctx context.Context, redirect string) (*oauth2.Config, error) {
+func (p Params) discover(ctx context.Context) (discovery, error) {
 	u := strings.TrimRight(p.Issuer, "/") + "/.well-known/openid-configuration"
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
-		return nil, err
+		return discovery{}, err
 	}
 	resp, err := p.client().Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("oidc discovery: %w", err)
+		return discovery{}, fmt.Errorf("oidc discovery: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("oidc discovery: %s answered %d", p.Issuer, resp.StatusCode)
+		return discovery{}, fmt.Errorf("oidc discovery: %s answered %d", p.Issuer, resp.StatusCode)
 	}
 	var d discovery
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&d); err != nil {
-		return nil, fmt.Errorf("oidc discovery: %w", err)
+		return discovery{}, fmt.Errorf("oidc discovery: %w", err)
 	}
 	if d.Token == "" {
-		return nil, errors.New("oidc discovery: no token_endpoint")
+		return discovery{}, errors.New("oidc discovery: no token_endpoint")
+	}
+	return d, nil
+}
+
+func (p Params) config(ctx context.Context, redirect string) (*oauth2.Config, error) {
+	d, err := p.discover(ctx)
+	if err != nil {
+		return nil, err
 	}
 	return &oauth2.Config{
 		ClientID:    p.ClientID,
@@ -78,10 +85,8 @@ func (p Params) config(ctx context.Context, redirect string) (*oauth2.Config, er
 }
 
 func (p Params) entry(t *oauth2.Token) Entry {
-	return Entry{AccessToken: t.AccessToken, RefreshToken: t.RefreshToken, Expiry: t.Expiry, Issuer: issuerKey(p.Issuer)}
+	return Entry{AccessToken: t.AccessToken, RefreshToken: t.RefreshToken, Expiry: t.Expiry, Issuer: trimURL(p.Issuer)}
 }
-
-func issuerKey(s string) string { return strings.TrimRight(s, "/") }
 
 // Device runs the device authorization grant (RFC 8628). The verification URL
 // and user code are written to out; they are not secrets.
@@ -94,7 +99,8 @@ func Device(ctx context.Context, p Params, out io.Writer) (Entry, error) {
 		return Entry{}, errors.New("the identity provider does not support the device flow (use --browser)")
 	}
 	ctx = p.ctx(ctx)
-	da, err := cfg.DeviceAuth(ctx)
+	verifier := oauth2.GenerateVerifier()
+	da, err := cfg.DeviceAuth(ctx, oauth2.S256ChallengeOption(verifier))
 	if err != nil {
 		return Entry{}, fmt.Errorf("device authorization: %w", err)
 	}
@@ -103,7 +109,7 @@ func Device(ctx context.Context, p Params, out io.Writer) (Entry, error) {
 	} else {
 		_, _ = fmt.Fprintf(out, "Open %s and enter the code %s.\n", da.VerificationURI, da.UserCode)
 	}
-	t, err := cfg.DeviceAccessToken(ctx, da)
+	t, err := cfg.DeviceAccessToken(ctx, da, oauth2.VerifierOption(verifier))
 	if err != nil {
 		return Entry{}, fmt.Errorf("device login: %w", err)
 	}
@@ -184,42 +190,4 @@ func Browser(ctx context.Context, p Params, out io.Writer, open func(string) err
 		}
 		return p.entry(t), nil
 	}
-}
-
-// Token returns the access token cached for remote, refreshing it when it is
-// expired or about to be. "" with a nil error means nothing is cached. A
-// token that cannot be refreshed yields ErrLoginRequired.
-func Token(ctx context.Context, c *Cache, remote string, p Params) (string, error) {
-	e, ok, err := c.Load(remote)
-	if err != nil || !ok {
-		return "", err
-	}
-	if e.Expiry.IsZero() || time.Until(e.Expiry) > refreshSkew {
-		return e.AccessToken, nil
-	}
-	// A refresh token goes only to the issuer that minted it, never to
-	// whatever the config names now.
-	if e.RefreshToken == "" || p.Issuer == "" || p.ClientID == "" || e.Issuer != issuerKey(p.Issuer) {
-		return "", ErrLoginRequired
-	}
-	cfg, err := p.config(ctx, "")
-	if err != nil {
-		return "", err
-	}
-	t, err := cfg.TokenSource(p.ctx(ctx), &oauth2.Token{RefreshToken: e.RefreshToken}).Token()
-	if err != nil {
-		var re *oauth2.RetrieveError
-		if errors.As(err, &re) && re.ErrorCode == "invalid_grant" {
-			return "", ErrLoginRequired
-		}
-		return "", fmt.Errorf("token refresh: %w", err)
-	}
-	n := p.entry(t)
-	if n.RefreshToken == "" {
-		n.RefreshToken = e.RefreshToken
-	}
-	if err := c.Save(remote, n); err != nil {
-		return "", err
-	}
-	return n.AccessToken, nil
 }

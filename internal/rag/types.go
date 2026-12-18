@@ -25,6 +25,23 @@ func (e Unauthenticated) Error() string { return "unauthenticated: " + e.Reason 
 // Is makes errors.Is(err, ErrUnauthenticated) hold.
 func (e Unauthenticated) Is(target error) bool { return target == ErrUnauthenticated }
 
+// Refusal is a refusal whose text is written for the caller and shown to it as
+// it is by every frontend: Error returns Text exactly and Unwrap returns Kind.
+// An error that is not a Refusal is never shown, only its status: it may wrap
+// store or driver text.
+type Refusal struct {
+	Kind error
+	Text string
+}
+
+// Refused is a Refusal of kind with text.
+func Refused(kind error, text string) error { return &Refusal{Kind: kind, Text: text} }
+
+func (e *Refusal) Error() string { return e.Text }
+
+// Unwrap returns the kind.
+func (e *Refusal) Unwrap() error { return e.Kind }
+
 // Errors every Service implementation returns, matched with errors.Is.
 var (
 	ErrNotFound       = errors.New("not found")

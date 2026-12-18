@@ -29,7 +29,7 @@ RAG service, CLI and MCP server in a single binary
 * [any-rag link](any-rag_link.md)	 - Link the first document to the second, which must exist
 * [any-rag links](any-rag_links.md)	 - List the readable links of a document, both directions
 * [any-rag login](any-rag_login.md)	 - Sign in to the remote instance and cache the token
-* [any-rag logout](any-rag_logout.md)	 - Forget the cached token of the remote instance
+* [any-rag logout](any-rag_logout.md)	 - Revoke and forget the cached token of the remote instance
 * [any-rag mcp](any-rag_mcp.md)	 - Run the MCP server over stdio (proxies to the remote when remote.url is set)
 * [any-rag meta](any-rag_meta.md)	 - Set, unset and find document meta (and internal meta)
 * [any-rag migrate](any-rag_migrate.md)	 - Migrate the local database to the latest schema and exit

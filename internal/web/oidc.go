@@ -2,52 +2,48 @@ package web
 
 import (
 	"context"
-	"crypto/aes"
-	"crypto/cipher"
-	"crypto/hkdf"
-	"crypto/rand"
-	"crypto/sha256"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html/template"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"slices"
 	"strings"
 	"time"
 
-	"github.com/coreos/go-oidc/v3/oidc"
-	"golang.org/x/oauth2"
-
 	"github.com/szymonrychu/any-rag/internal/api"
+	"github.com/szymonrychu/any-rag/internal/oidcsession"
 	"github.com/szymonrychu/any-rag/internal/rag"
 )
 
 const (
-	sessionCookie = "anyrag_session"
-	loginCookie   = "anyrag_login"
-	tenantCookie  = "anyrag_tenant"
-	loginTTL      = 10 * time.Minute
-	httpTimeout   = 10 * time.Second
-	loginPath     = "/auth/login"
-	callbackPath  = "/auth/callback"
-	logoutPath    = "/auth/logout"
-	tenantPath    = "/auth/tenant"
-	defaultNext   = "/collections"
+	cookieName   = "anyrag" // the prefix of the session and login cookies of oidcsession
+	tenantCookie = "anyrag_tenant"
+	loginPath    = "/auth/login"
+	callbackPath = "/auth/callback"
+	logoutPath   = "/auth/logout"
+	tenantPath   = "/auth/tenant"
+	defaultNext  = "/collections"
 )
 
 // OIDCConfig configures browser login (authorization code with PKCE; a public
-// client, no client secret).
+// client, no client secret). Sessions, Map, Select and Tenants are required
+// with Map.
 type OIDCConfig struct {
 	Issuer      string
 	ClientID    string
 	RedirectURL string // the public URL of /auth/callback
-	// SessionKey keys the cookie encryption; it is never logged or echoed.
+	// SessionKey keys the sealing of sessions and cookies; it is never logged or echoed.
 	SessionKey  string
 	SigningAlgs []string
-	// Map turns the claims of the verified ID token into a principal (tenant,
-	// groups); Select then sets the request's tenant from the session and the
+	// Sessions keeps the sessions: they live in the database, the cookie is only
+	// a handle. How long a login lasts is decided by the identity provider.
+	Sessions oidcsession.Store
+	// Map turns the claims of a verified ID token into a principal (tenant,
+	// groups), at login and again at every refresh; an error ends the session.
+	// Select then sets the request's tenant from the session and the
 	// rag.TenantHeader value (required with Map) and Resolve
 	// applies the admin rules, both on every request.
 	Map     func(claims map[string]any, subject string) (rag.Principal, error)
@@ -56,20 +52,18 @@ type OIDCConfig struct {
 	// Tenants lists the tenants a user's groups grant (nil without
 	// tenancy.tenants); with several the UI shows a picker.
 	Tenants func(groups []string) []rag.TenantID
+	Log     *slog.Logger
 	Now     func() time.Time // time.Now when nil
 }
 
-// OIDC is the browser login: the /auth routes and the session authenticator.
-// The session is an AES-GCM sealed cookie: no server state, and refresh tokens
-// are never stored, so a session ends with the ID token and the user logs in
-// again.
+// OIDC is the browser login: the /auth routes and the session authenticator,
+// on an oidcsession.Manager. How long a login lasts is the identity provider's
+// decision; a group removed there stops working within one access token
+// lifetime, when the session is next used.
 type OIDC struct {
-	c        OIDCConfig
-	oauth    *oauth2.Config
-	verifier *oidc.IDTokenVerifier
-	aead     cipher.AEAD
-	client   *http.Client
-	secure   bool
+	c          OIDCConfig
+	m          *oidcsession.Manager
+	publicHost string
 }
 
 // NewOIDC runs discovery against the issuer.
@@ -83,106 +77,51 @@ func NewOIDC(ctx context.Context, c OIDCConfig) (*OIDC, error) {
 	if c.Map != nil && c.Select == nil {
 		return nil, errors.New("oidc: Select is required with Map (a session must never carry an unselected tenant)")
 	}
-	client := &http.Client{Timeout: httpTimeout}
-	p, err := oidc.NewProvider(oidc.ClientContext(ctx, client), c.Issuer)
+	pub, err := url.Parse(c.RedirectURL)
 	if err != nil {
-		return nil, fmt.Errorf("oidc discovery: %w", err)
+		return nil, fmt.Errorf("oidc redirect url: %w", err)
 	}
-	ep := p.Endpoint()
-	ep.AuthStyle = oauth2.AuthStyleInParams
-	key, err := hkdf.Key(sha256.New, []byte(c.SessionKey), nil, "any-rag ui session cookie v1", 32)
+	m, err := oidcsession.New(ctx, oidcsession.Config{
+		Issuer: c.Issuer, ClientID: c.ClientID, RedirectURL: c.RedirectURL, Key: c.SessionKey, Name: cookieName,
+		SigningAlgs: c.SigningAlgs, Store: c.Sessions, Log: c.Log, Now: c.Now,
+		Map: func(claims map[string]any, subject string) (json.RawMessage, error) {
+			p, err := c.Map(claims, subject)
+			if err != nil {
+				return nil, err
+			}
+			return json.Marshal(session{Subject: p.Subject, Tenant: string(p.TenantID), Groups: p.Groups})
+		},
+	})
 	if err != nil {
 		return nil, err
 	}
-	block, err := aes.NewCipher(key)
-	if err != nil {
-		return nil, err
-	}
-	aead, err := cipher.NewGCM(block)
-	if err != nil {
-		return nil, err
-	}
-	return &OIDC{
-		c:        c,
-		oauth:    &oauth2.Config{ClientID: c.ClientID, Endpoint: ep, RedirectURL: c.RedirectURL, Scopes: []string{oidc.ScopeOpenID, "profile"}},
-		verifier: p.VerifierContext(oidc.ClientContext(ctx, client), &oidc.Config{ClientID: c.ClientID, SupportedSigningAlgs: c.SigningAlgs, Now: c.Now}),
-		aead:     aead,
-		client:   client,
-		secure:   strings.HasPrefix(c.RedirectURL, "https:"),
-	}, nil
+	return &OIDC{c: c, m: m, publicHost: pub.Host}, nil
 }
 
-// session is the cookie payload: the mapped principal and when the ID token ends.
+// session is the identity a session holds: the mapped principal (its tenant
+// set only without tenancy.tenants).
 type session struct {
 	Subject string   `json:"s"`
 	Tenant  string   `json:"t"`
 	Groups  []string `json:"g"`
-	Expiry  int64    `json:"e"`
 }
 
 // tenantChoice is the picker cookie payload: the tenant a user chose, bound to
-// the subject and ending with the session.
+// the subject. A new login of the same person keeps it, another person's login
+// ignores it.
 type tenantChoice struct {
 	Subject string `json:"s"`
 	Tenant  string `json:"t"`
-	Expiry  int64  `json:"e"`
 }
 
-// pending is the state of a login in progress.
-type pending struct {
-	State    string `json:"s"`
-	Nonce    string `json:"n"`
-	Verifier string `json:"v"`
-	Next     string `json:"x"`
-	Expiry   int64  `json:"e"`
-}
-
-// seal encrypts v for one cookie purpose: the purpose is authenticated data, so
-// a login cookie is never accepted as a session.
-func (o *OIDC) seal(purpose string, v any) (string, error) {
-	plain, err := json.Marshal(v)
-	if err != nil {
-		return "", err
-	}
-	nonce := make([]byte, o.aead.NonceSize())
-	if _, err := rand.Read(nonce); err != nil {
-		return "", err
-	}
-	return base64.RawURLEncoding.EncodeToString(o.aead.Seal(nonce, nonce, plain, []byte(purpose))), nil
-}
-
-func (o *OIDC) open(purpose string, r *http.Request, name string, v any) error {
-	c, err := r.Cookie(name)
-	if err != nil {
-		return err
-	}
-	raw, err := base64.RawURLEncoding.DecodeString(c.Value)
-	if err != nil || len(raw) < o.aead.NonceSize() {
-		return errors.New("malformed cookie")
-	}
-	n := o.aead.NonceSize()
-	plain, err := o.aead.Open(nil, raw[:n], raw[n:], []byte(purpose))
-	if err != nil {
-		return errors.New("cookie rejected")
-	}
-	return json.Unmarshal(plain, v)
-}
-
-func (o *OIDC) setCookie(w http.ResponseWriter, name, value string, expires time.Time) {
-	c := &http.Cookie{Name: name, Value: value, Path: "/", HttpOnly: true, Secure: o.secure,
-		// Lax: the callback is a cross-site top-level navigation from the issuer.
-		SameSite: http.SameSiteLaxMode}
-	if value == "" {
-		c.MaxAge = -1
-	} else {
-		c.Expires = expires
-	}
-	http.SetCookie(w, c)
-}
+// errSignInUnavailable is a session that cannot be renewed because the
+// identity provider cannot be reached: the session is kept, the page says so.
+var errSignInUnavailable = errors.New("the sign-in service cannot be reached right now: your sign-in is kept, try again in a few seconds")
 
 // Authenticate is the UI's api.Authenticator: the principal of the session
-// cookie, rag.ErrUnauthenticated when it is missing, forged or expired, and
-// the rag.ErrForbidden of Select when no tenant can be set.
+// cookie, rag.ErrUnauthenticated when it is missing, forged or ended,
+// errSignInUnavailable when it cannot be renewed now, and the rag.ErrForbidden
+// of Select when no tenant can be set.
 func (o *OIDC) Authenticate(r *http.Request) (rag.Principal, error) {
 	s, err := o.session(r)
 	if err != nil {
@@ -194,6 +133,9 @@ func (o *OIDC) Authenticate(r *http.Request) (rag.Principal, error) {
 	}
 	p, err := o.c.Select(rag.Principal{Subject: s.Subject, TenantID: rag.TenantID(s.Tenant), Groups: s.Groups}, selected)
 	if err != nil {
+		if selected == "" && o.c.Tenants != nil && len(o.c.Tenants(s.Groups)) > 1 {
+			return rag.Principal{}, errChooseTenant
+		}
 		return rag.Principal{}, err
 	}
 	if p.TenantID == "" {
@@ -202,27 +144,42 @@ func (o *OIDC) Authenticate(r *http.Request) (rag.Principal, error) {
 	return o.c.Resolve(p), nil
 }
 
-// session reads the live session of a request: rag.Unauthenticated when it
-// is missing, forged or expired.
+// errChooseTenant is a login in several tenants that has chosen none (and has
+// no default among them): a GET shows the choice, anything else is refused as
+// forbidden.
+var errChooseTenant = fmt.Errorf("%w: choose a tenant first: open a page and pick one", rag.ErrForbidden)
+
+// session reads the live session of a request: rag.Unauthenticated when there
+// is none or it ended, errSignInUnavailable when it cannot be renewed now, any
+// other error (the database) as it is.
 func (o *OIDC) session(r *http.Request) (session, error) {
-	var s session
-	if err := o.open("session", r, sessionCookie, &s); err != nil {
+	s, err := o.m.Current(r)
+	switch {
+	case errors.Is(err, oidcsession.ErrNoSession):
+		return session{}, rag.Unauthenticated{Reason: "no session"}
+	case errors.Is(err, oidcsession.ErrEnded):
+		return session{}, rag.Unauthenticated{Reason: "sign-in ended"}
+	case errors.Is(err, oidcsession.ErrUnavailable):
+		return session{}, errSignInUnavailable
+	case err != nil:
+		return session{}, err
+	}
+	var id session
+	if err := json.Unmarshal(s.Identity, &id); err != nil || id.Subject == "" {
 		return session{}, rag.Unauthenticated{Reason: "no session"}
 	}
-	if s.Subject == "" || !o.c.Now().Before(time.Unix(s.Expiry, 0)) {
-		return session{}, rag.Unauthenticated{Reason: "session expired"}
-	}
-	return s, nil
+	return id, nil
 }
 
 // chosen is the tenant the picker stored for this session ("" when none). It
 // is not checked here: Select rejects a choice the user is no longer granted.
 func (o *OIDC) chosen(r *http.Request, s session) string {
-	var c tenantChoice
-	if o.open("tenant", r, tenantCookie, &c) != nil || c.Subject != s.Subject || !o.c.Now().Before(time.Unix(c.Expiry, 0)) {
+	c, err := r.Cookie(tenantCookie)
+	var t tenantChoice
+	if err != nil || o.m.Open("tenant", c.Value, &t) != nil || t.Subject != s.Subject {
 		return ""
 	}
-	return c.Tenant
+	return t.Tenant
 }
 
 // picker returns the tenants to offer and the one in force; nil unless the
@@ -253,11 +210,11 @@ func (o *OIDC) choose(w http.ResponseWriter, r *http.Request) error {
 	if o.c.Tenants == nil || !slices.Contains(o.c.Tenants(s.Groups), rag.TenantID(t)) {
 		return fmt.Errorf("%w: tenant is not granted", rag.ErrForbidden)
 	}
-	v, err := o.seal("tenant", tenantChoice{Subject: s.Subject, Tenant: t, Expiry: s.Expiry})
+	v, err := o.m.Seal("tenant", tenantChoice{Subject: s.Subject, Tenant: t})
 	if err != nil {
 		return err
 	}
-	o.setCookie(w, tenantCookie, v, time.Unix(s.Expiry, 0))
+	o.m.SetCookie(w, tenantCookie, v)
 	http.Redirect(w, r, safeNext(r.PostFormValue("next")), http.StatusSeeOther)
 	return nil
 }
@@ -276,6 +233,18 @@ func (o *OIDC) authenticator(bearer api.Authenticator) api.Authenticator {
 // loginURL is where an unauthenticated browser starts.
 func loginURL(next string) string { return loginPath + "?next=" + url.QueryEscape(next) }
 
+// nextFor is the page to come back to after a new sign-in. For an htmx request
+// that is the page the person is on (HX-Current-URL, when it is this site), not
+// the URL of the fragment.
+func (o *OIDC) nextFor(r *http.Request) string {
+	if isHTMX(r) {
+		if u, err := url.Parse(r.Header.Get("HX-Current-URL")); err == nil && u.Host != "" && u.Host == o.publicHost {
+			return u.RequestURI()
+		}
+	}
+	return r.URL.RequestURI()
+}
+
 // safeNext keeps the post-login redirect on this site: a path only. Browsers
 // strip TAB, CR and LF inside a Location value, so every control byte and the
 // backslash are refused outright.
@@ -292,12 +261,19 @@ func safeNext(next string) string {
 var errLogin = errors.New("login failed")
 
 func (o *OIDC) routes(mux *http.ServeMux, h *handler) {
-	mux.HandleFunc("GET "+loginPath, o.start)
+	mux.HandleFunc("GET "+loginPath, func(w http.ResponseWriter, r *http.Request) {
+		o.m.Start(w, r, safeNext(r.URL.Query().Get("next")))
+	})
 	mux.HandleFunc("GET "+callbackPath, func(w http.ResponseWriter, r *http.Request) {
-		if err := o.callback(w, r); err != nil {
+		l, err := o.m.Callback(w, r)
+		if err != nil {
 			h.o.Log.Debug("ui login failed", "reason", err.Error())
 			h.fail(w, r, errLogin)
+			return
 		}
+		// The tenant cookie stays: it is sealed to its subject and checked on use,
+		// so the same person keeps the choice and another person ignores it.
+		http.Redirect(w, r, safeNext(l.Next), http.StatusSeeOther)
 	})
 	mux.HandleFunc("POST "+tenantPath, func(w http.ResponseWriter, r *http.Request) {
 		err := h.checkCSRF(r)
@@ -313,63 +289,36 @@ func (o *OIDC) routes(mux *http.ServeMux, h *handler) {
 			h.fail(w, r, err)
 			return
 		}
-		o.setCookie(w, sessionCookie, "", time.Time{})
-		o.setCookie(w, tenantCookie, "", time.Time{})
-		http.Redirect(w, r, "/", http.StatusSeeOther)
+		to, err := o.m.Logout(w, r)
+		if err != nil {
+			h.fail(w, r, err)
+			return
+		}
+		o.m.SetCookie(w, tenantCookie, "")
+		h.leave(w, r, to)
 	})
 }
 
-func (o *OIDC) start(w http.ResponseWriter, r *http.Request) {
-	rnd := func() string { return rand.Text() }
-	p := pending{State: rnd(), Nonce: rnd(), Verifier: oauth2.GenerateVerifier(), Next: safeNext(r.URL.Query().Get("next")), Expiry: o.c.Now().Add(loginTTL).Unix()}
-	v, err := o.seal("login", p)
-	if err != nil {
-		http.Error(w, "internal error", http.StatusInternalServerError)
+// leave sends the browser on after a logout. A target on this site is a plain
+// redirect. The issuer's end session endpoint is another origin, and a browser
+// that enforces form-action 'self' on the redirects of a form POST (Chromium)
+// would block it without a word, so the POST is answered with a page of this
+// site that navigates there itself (a meta refresh and a link), which no form
+// action covers. The logout stays a POST with a CSRF token: a cross-site GET
+// cannot sign anybody out.
+func (h *handler) leave(w http.ResponseWriter, r *http.Request, to string) {
+	if strings.HasPrefix(to, "/") && !strings.HasPrefix(to, "//") {
+		http.Redirect(w, r, to, http.StatusSeeOther)
 		return
 	}
-	o.setCookie(w, loginCookie, v, time.Unix(p.Expiry, 0))
-	http.Redirect(w, r, o.oauth.AuthCodeURL(p.State, oauth2.S256ChallengeOption(p.Verifier), oidc.Nonce(p.Nonce)), http.StatusSeeOther)
+	w.Header().Set("Cache-Control", "private, no-store")
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_ = signedOut.Execute(w, to)
 }
 
-// callback completes the login. Errors name a category only: they are logged
-// at Debug and never carry codes, tokens or claim values.
-func (o *OIDC) callback(w http.ResponseWriter, r *http.Request) error {
-	var p pending
-	if err := o.open("login", r, loginCookie, &p); err != nil || !o.c.Now().Before(time.Unix(p.Expiry, 0)) {
-		return errors.New("no login in progress")
-	}
-	o.setCookie(w, loginCookie, "", time.Time{}) // one attempt per login
-	q := r.URL.Query()
-	if q.Get("error") != "" {
-		return errors.New("issuer refused the login")
-	}
-	if q.Get("state") != p.State || q.Get("code") == "" {
-		return errors.New("state mismatch")
-	}
-	ctx := context.WithValue(r.Context(), oauth2.HTTPClient, o.client)
-	tok, err := o.oauth.Exchange(ctx, q.Get("code"), oauth2.VerifierOption(p.Verifier))
-	if err != nil {
-		return errors.New("code exchange failed")
-	}
-	raw, _ := tok.Extra("id_token").(string)
-	id, err := o.verifier.Verify(ctx, raw)
-	if err != nil || id.Nonce != p.Nonce || id.Subject == "" {
-		return errors.New("id token rejected")
-	}
-	var claims map[string]any
-	if err := id.Claims(&claims); err != nil {
-		return errors.New("id token claims unreadable")
-	}
-	pr, err := o.c.Map(claims, id.Subject)
-	if err != nil {
-		return errors.New("claims not accepted")
-	}
-	v, err := o.seal("session", session{Subject: pr.Subject, Tenant: string(pr.TenantID), Groups: pr.Groups, Expiry: id.Expiry.Unix()})
-	if err != nil {
-		return err
-	}
-	o.setCookie(w, sessionCookie, v, id.Expiry)
-	o.setCookie(w, tenantCookie, "", time.Time{}) // a new login starts without a stored choice
-	http.Redirect(w, r, p.Next, http.StatusSeeOther)
-	return nil
-}
+// signedOut is the page that carries the browser to the issuer's end session
+// endpoint. It is not part of the layout: it has no session left to show.
+var signedOut = template.Must(template.New("signedout").Parse(`<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta http-equiv="refresh" content="0;url={{.}}"><title>Signing out</title></head>
+<body><p>Signing out. <a href="{{.}}">Continue</a> if nothing happens.</p></body></html>
+`))

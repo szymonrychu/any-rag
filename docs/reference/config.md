@@ -67,7 +67,7 @@ Load order: defaults, merged YAML layers (lowest first: the user config dir file
 | `server.public_url` | `ANY_RAG_SERVER__PUBLIC_URL` | string |  | Externally visible base URL, used in OAuth metadata and links. |
 | `server.metrics.enabled` | `ANY_RAG_SERVER__METRICS__ENABLED` | bool | `true` | Serve GET /metrics. |
 | `server.metrics.listen` | `ANY_RAG_SERVER__METRICS__LISTEN` | string |  | Separate listen address for /metrics; empty serves it on the main listener. |
-| `ui.session_key` | `ANY_RAG_UI__SESSION_KEY` | string | `${ANY_RAG_UI_SESSION_KEY}` | Secret that signs UI session cookies. |
+| `ui.session_key` | `ANY_RAG_UI__SESSION_KEY` | string | `${ANY_RAG_UI_SESSION_KEY}` | Secret that seals UI sessions and cookies, at least 32 characters. How long a web login lasts is decided by the identity provider, not here. |
 | `queue.workers` | `ANY_RAG_QUEUE__WORKERS` | int | `2` | Concurrent job workers. |
 | `queue.lease` | `ANY_RAG_QUEUE__LEASE` | duration | `1m0s` | Job lease duration before another worker may retry it. ENV values need a unit (for example 60s); a YAML integer means nanoseconds. |
 | `queue.max_attempts` | `ANY_RAG_QUEUE__MAX_ATTEMPTS` | int | `8` | Attempts before a failing job is marked dead (dead letter). |

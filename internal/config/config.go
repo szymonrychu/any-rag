@@ -182,7 +182,7 @@ type Metrics struct {
 
 // UI configures the web UI.
 type UI struct {
-	SessionKey string `koanf:"session_key" yaml:"session_key"` // Secret that signs UI session cookies.
+	SessionKey string `koanf:"session_key" yaml:"session_key"` // Secret that seals UI sessions and cookies, at least 32 characters. How long a web login lasts is decided by the identity provider, not here.
 }
 
 // Queue configures the job workers.

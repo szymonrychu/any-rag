@@ -10,6 +10,8 @@ any-rag whoami
 any-rag search "release notes" --collection notes
 ```
 
+The cached login is used per request, not once per process: when the access token (Keycloak issues one that lasts a minute) has less than 30 seconds left, the client refreshes it from the refresh token, so a long command, `any-rag ui` or `mcp` keeps working for as long as the identity provider keeps the session. Processes share the cache under a lock file next to it (`tokens.json.lock`), so each refresh token is used once even when several run at the same time. A request answered with 401 is repeated once with a newer token when its body can be replayed. The login ends only when the identity provider refuses the refresh (`invalid_grant`, for example after its idle time): then every call says `login required: run 'any-rag login'`, and the next call after a new `login` works without a restart. `any-rag logout` revokes the refresh token at the identity provider (a warning on stderr if that fails) and deletes it from the cache. A cached token is never sent over cleartext http to a host that is not loopback.
+
 In CI or scripts skip `login` and export `ANY_RAG_REMOTE__TOKEN`. The same flow against a server on loopback (the [MCP over HTTP](mcp-http.md) example, no auth), overriding `remote.url` from the environment:
 
 ```sh ci

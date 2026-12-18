@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.14.0 - 2026-12-16
+
+The web UI login and the CLI login now last as long as the identity provider says, and a long-running client keeps working.
+
+### Added
+
+- Web UI: the session is a row in the database (table `ui_sessions`), sealed under `ui.session_key`; the cookie is only a random handle. Tokens are refreshed on use, one replica at a time, so how long a login lasts is decided by the identity provider (its SSO session and idle times) and there is no session lifetime setting. A group removed at the identity provider stops working within one token lifetime. Any number of groups fits. When the identity provider cannot be reached the session is kept and the answer is a 503 page with `Retry-After`. Logout revokes the refresh token and ends the session at the identity provider. Everybody signs in once after the upgrade. `ui_sessions` is left out of backups and exports, so a backup made by v0.13.0 is refused by v0.14.0 (restore it with v0.13.0, then upgrade).
+- Web UI: a POST whose session has ended answers 401, and one whose renewal fails answers 503, with a `no-store` page that says nothing was saved and, for the collection upload, to choose the file again. Nothing posted is echoed and the body is not read. htmx requests show the page too, and every 401, 403 or 503 page answered to htmx replaces the body.
+- Web UI: a login in several tenants that has not chosen one (and has no default among them) gets a page with a button per tenant on GET instead of a 403. The choice is kept across a new sign-in of the same person.
+- CLI: the cached login is used per request, refreshed under a lock file so several processes share one refresh token. `any-rag logout` revokes the token at the identity provider. `any-rag mcp` starts without a valid login, answers `login required: run 'any-rag login'` and picks up a new login without a restart (the server instructions are sent once when a client connects, so they stay empty until the next start, and a refused static `remote.token` no longer stops the start).
+- API: a refused bearer token gets `WWW-Authenticate` with `error="invalid_token"`; a request without a token gets the plain challenge.
+- CLI: `any-rag login --device` sends a PKCE (S256) challenge with the device authorization request and the verifier with the token request.
+
 ## v0.13.0 - 2026-12-13
 
 Semantic neighbour edges, document preview in the graph and a realm-style tenant picker.

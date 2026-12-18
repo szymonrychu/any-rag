@@ -134,7 +134,7 @@ func (c Config) Validate() error {
 		bad("sync.tombstone_retention: must be > 0 (tombstones expire after it)")
 	}
 	if iss := c.Auth.OIDC.Issuer; iss != "" {
-		if u, err := url.Parse(iss); err != nil || u.Host == "" || u.Scheme != "https" && (u.Scheme != "http" || !loopback(u.Hostname())) {
+		if u, err := url.Parse(iss); err != nil || u.Host == "" || u.Scheme != "https" && (u.Scheme != "http" || !Loopback(u.Hostname())) {
 			bad("auth.oidc.issuer: %q must be an https URL (http only on a loopback host)", iss)
 		}
 	}
@@ -206,8 +206,8 @@ func (a Access) Validate() error {
 	return nil
 }
 
-// loopback reports whether host is localhost or a loopback IP.
-func loopback(host string) bool {
+// Loopback reports whether host is localhost or a loopback IP.
+func Loopback(host string) bool {
 	if host == "localhost" {
 		return true
 	}

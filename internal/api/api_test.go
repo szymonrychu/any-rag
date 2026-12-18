@@ -336,11 +336,47 @@ func TestMCPHasItsOwnPathSuffixedResourceMetadata(t *testing.T) {
 	}
 }
 
+// A refused bearer token gets error="invalid_token" so that the client
+// refreshes it; a request with no token gets none.
+func TestRefusedBearerTokenGetsInvalidTokenChallenge(t *testing.T) {
+	deny := func(*http.Request) (rag.Principal, error) { return rag.Principal{}, rag.ErrUnauthenticated }
+	ts := httptest.NewServer(api.New(api.Options{Auth: deny, Service: newEngine(t, nil),
+		MCP:      http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("MCP reached without auth") }),
+		Resource: api.NewProtectedResource("https://rag.example.com/", "https://idp.example.com")}).Handler())
+	defer ts.Close()
+	for _, c := range []struct{ path, auth string }{
+		{"/api/v1/whoami", "Bearer expired"},
+		{"/mcp", "Bearer expired"},
+		{"/api/v1/whoami", "bearer expired"},
+		{"/api/v1/whoami", "Basic eDp5"},
+		{"/api/v1/whoami", ""},
+	} {
+		req, err := http.NewRequest("GET", ts.URL+c.path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c.auth != "" {
+			req.Header.Set("Authorization", c.auth)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		got := resp.Header.Get("WWW-Authenticate")
+		want := strings.HasPrefix(strings.ToLower(c.auth), "bearer ")
+		if resp.StatusCode != 401 || strings.Contains(got, `error="invalid_token"`) != want ||
+			!strings.Contains(got, "resource_metadata=") || !strings.Contains(got, "scope=") {
+			t.Errorf("%s %q = %d %q, invalid_token want %v", c.path, c.auth, resp.StatusCode, got, want)
+		}
+	}
+}
+
 // TestRootMetadataAdvertisesScopes: clients such as Claude Desktop request only
 // the advertised scopes, so the root document lists them too.
 func TestRootMetadataAdvertisesScopes(t *testing.T) {
 	deny := func(*http.Request) (rag.Principal, error) { return rag.Principal{}, rag.ErrUnauthenticated }
-	ts := httptest.NewServer(api.New(api.Options{Auth: deny,
+	ts := httptest.NewServer(api.New(api.Options{Auth: deny, Service: newEngine(t, nil),
 		Resource: api.NewProtectedResource("https://rag.example.com/", "https://idp.example.com")}).Handler())
 	defer ts.Close()
 	code, body := do(t, "GET", ts.URL+"/.well-known/oauth-protected-resource", "", nil)

@@ -1,6 +1,6 @@
 # MCP over stdio
 
-An MCP client starts `any-rag mcp` as a child process and talks over stdin and stdout (logs go to stderr). It uses the local database of its config, or proxies to `remote.url` when set. Config: [`examples/mcp-stdio/.any-rag/config.yaml`](../../examples/mcp-stdio/.any-rag/config.yaml); client registration: [`examples/mcp-stdio/mcp.json`](../../examples/mcp-stdio/mcp.json) (set the absolute config path).
+An MCP client starts `any-rag mcp` as a child process and talks over stdin and stdout (logs go to stderr). It uses the local database of its config, or proxies to `remote.url` when set. With a remote, `mcp` starts even without a valid login: each tool call then answers `login required: run 'any-rag login'`, and once you have logged in again the next call works without restarting the MCP client; the server instructions are sent once when a client connects, so they stay empty until the next start even after a new login, and a static `remote.token` the remote refuses no longer stops the start (calls just fail); the token is refreshed on use for as long as the session lives (see [remote client](remote-client.md)). Config: [`examples/mcp-stdio/.any-rag/config.yaml`](../../examples/mcp-stdio/.any-rag/config.yaml); client registration: [`examples/mcp-stdio/mcp.json`](../../examples/mcp-stdio/mcp.json) (set the absolute config path).
 
 ```sh ci
 cd examples/mcp-stdio

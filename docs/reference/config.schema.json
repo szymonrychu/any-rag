@@ -631,7 +631,7 @@
       "properties": {
         "session_key": {
           "type": "string",
-          "description": "Secret that signs UI session cookies.",
+          "description": "Secret that seals UI sessions and cookies, at least 32 characters. How long a web login lasts is decided by the identity provider, not here.",
           "default": "${ANY_RAG_UI_SESSION_KEY}"
         }
       },

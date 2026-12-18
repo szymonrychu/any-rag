@@ -7,6 +7,7 @@ import (
 	"mime"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -14,6 +15,8 @@ import (
 
 	"github.com/szymonrychu/any-rag/internal/client"
 	"github.com/szymonrychu/any-rag/internal/config"
+	"github.com/szymonrychu/any-rag/internal/login"
+	"github.com/szymonrychu/any-rag/internal/login/logintest"
 	"github.com/szymonrychu/any-rag/internal/rag"
 )
 
@@ -287,5 +290,82 @@ func TestWithHTTPClientCannotWeakenTheRedirectRefusal(t *testing.T) {
 	}
 	if leaked.Load() {
 		t.Error("token reached the redirect target")
+	}
+}
+
+// loggedIn serves whoami behind an issuer's access tokens, with one login of
+// the server cached, and returns a client that uses the cached login.
+func loggedIn(t *testing.T) (*client.Service, *logintest.Issuer, *logintest.Clock, *login.Cache, string) {
+	t.Helper()
+	clock := &logintest.Clock{}
+	iss := logintest.New(t, clock)
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !iss.Valid(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")) {
+			http.Error(w, `{"error":"unauthenticated"}`, http.StatusUnauthorized)
+			return
+		}
+		_, _ = w.Write([]byte(`{"subject":"alice","tenant_id":"default","groups":[],"admin":false}`))
+	}))
+	t.Cleanup(ts.Close)
+	cache := login.NewCache(filepath.Join(t.TempDir(), "tokens.json"))
+	if err := cache.Save(ts.URL, iss.Login()); err != nil {
+		t.Fatal(err)
+	}
+	src := login.NewSource(cache, ts.URL, iss.Params(), login.WithClock(clock.Now))
+	c, err := client.New(ts.URL, "", client.WithLogin(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c, iss, clock, cache, ts.URL
+}
+
+func TestOneClientOutlivesSeveralTokenLifetimes(t *testing.T) {
+	c, iss, clock, _, _ := loggedIn(t)
+	for i := range 6 {
+		clock.Advance(45 * time.Second)
+		if w, err := c.Whoami(t.Context(), rag.Principal{}); err != nil || w.Subject != "alice" {
+			t.Fatalf("call %d: %+v %v", i, w, err)
+		}
+	}
+	if iss.Refreshes() != 6 {
+		t.Fatalf("%d refreshes", iss.Refreshes())
+	}
+}
+
+func TestEndedLoginSaysLoginRequiredUntilANewLogin(t *testing.T) {
+	c, iss, clock, cache, url := loggedIn(t)
+	iss.SetEnded(true)
+	clock.Advance(2 * time.Minute)
+	_, err := c.Whoami(t.Context(), rag.Principal{})
+	var ref *rag.Refusal
+	if !errors.Is(err, login.ErrLoginRequired) || !errors.As(err, &ref) || ref.Text != login.ErrLoginRequired.Error() || err.Error() != login.ErrLoginRequired.Error() {
+		t.Fatalf("err %v", err)
+	}
+	if err := cache.Save(url, iss.Login()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Whoami(t.Context(), rag.Principal{}); err != nil {
+		t.Fatalf("after a new login: %v", err)
+	}
+}
+
+func TestCachedLoginIsNotSentOverCleartextHTTP(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("AppData", t.TempDir())
+	cache, err := login.DefaultCache()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const url = "http://rag.example.com"
+	if err := cache.Save(url, login.Entry{AccessToken: "cached"}); err != nil {
+		t.Fatal(err)
+	}
+	svc, _, err := client.Open(&config.Config{Remote: config.Remote{URL: url}})
+	if err == nil {
+		_, err = svc.Whoami(t.Context(), rag.Principal{})
+	}
+	if !errors.Is(err, config.ErrInvalid) || !strings.Contains(err.Error(), "cleartext") {
+		t.Fatalf("err %v", err)
 	}
 }

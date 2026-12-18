@@ -24,6 +24,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/szymonrychu/any-rag/internal/embed"
 	"github.com/szymonrychu/any-rag/internal/migrations"
+	"github.com/szymonrychu/any-rag/internal/oidcsession"
 	"github.com/szymonrychu/any-rag/internal/rag"
 	"github.com/szymonrychu/any-rag/internal/store"
 	_ "modernc.org/sqlite" // registers the "sqlite" driver
@@ -36,6 +37,7 @@ type Store struct {
 	*store.Jobs
 	*store.GraphSQL
 	*store.MetaSQL
+	sessions   *store.SessionsSQL
 	rw         *sql.DB // single write connection
 	ro         *sql.DB // read-only pool for pure reads
 	instance   rag.InstanceID
@@ -79,7 +81,7 @@ func Open(ctx context.Context, path string, opts ...Option) (*Store, error) {
 		return nil, fmt.Errorf("open sqlite %q read-only: %w", path, err)
 	}
 	s := &Store{Jobs: store.NewJobs(rw, jobsDialect), GraphSQL: store.NewGraph(rw, ro, store.GraphDialect{Rewrite: jobsDialect.Rewrite, AddChange: addChange}),
-		MetaSQL: store.NewMeta(rw, ro, metaDialect), rw: rw, ro: ro, instance: rag.InstanceID(id)}
+		MetaSQL: store.NewMeta(rw, ro, metaDialect), sessions: store.NewSessions(rw, ro, jobsDialect.Rewrite), rw: rw, ro: ro, instance: rag.InstanceID(id)}
 	for _, o := range opts {
 		o(s)
 	}
@@ -114,6 +116,9 @@ var metaDialect = store.MetaDialect{
 func inMemory(path string) bool {
 	return strings.Contains(path, ":memory:") || strings.Contains(path, "mode=memory")
 }
+
+// Sessions is the store of the web UI's browser sessions.
+func (s *Store) Sessions() oidcsession.Store { return s.sessions }
 
 // Close closes both pools.
 func (s *Store) Close() error { return errors.Join(s.ro.Close(), s.rw.Close()) }

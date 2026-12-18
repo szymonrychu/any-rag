@@ -21,7 +21,7 @@ import (
 
 var tables = []string{
 	"instance", "tenants", "embedding_spaces", "collections", "documents", "document_groups",
-	"chunks", "embeddings", "jobs", "changes", "sync_peers",
+	"chunks", "embeddings", "jobs", "changes", "sync_peers", "ui_sessions",
 }
 
 func openSQLite(t *testing.T) *sql.DB {
@@ -215,8 +215,8 @@ func TestRunFromSeparateHandlesOnOneFileAllSucceed(t *testing.T) {
 	if err := dbs[0].QueryRow("SELECT count(*) FROM goose_db_version WHERE version_id > 0").Scan(&applied); err != nil {
 		t.Fatal(err)
 	}
-	if applied != 11 {
-		t.Errorf("applied migrations = %d, want 11 (latest)", applied)
+	if applied != 12 {
+		t.Errorf("applied migrations = %d, want 12 (latest)", applied)
 	}
 }
 
