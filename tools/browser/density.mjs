@@ -1,0 +1,85 @@
+import { chromium } from "playwright-core";
+import { spawn, spawnSync } from "node:child_process";
+import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import net from "node:net";
+import os from "node:os";
+import path from "node:path";
+import assert from "node:assert/strict";
+
+const bin = process.env.SERVER_BIN;
+if (!bin) throw new Error("SERVER_BIN is not set");
+const example = process.env.EXAMPLE_DIR;
+if (!example) throw new Error("EXAMPLE_DIR is not set");
+
+const freePort = () => new Promise((res, rej) => {
+  const s = net.createServer();
+  s.once("error", rej);
+  s.listen(0, "127.0.0.1", () => { const { port } = s.address(); s.close(() => res(port)); });
+});
+
+const dir = mkdtempSync(path.join(os.tmpdir(), "any-rag-density-"));
+const work = path.join(dir, "work");
+mkdirSync(path.join(work, ".any-rag"), { recursive: true });
+cpSync(path.join(example, ".any-rag", "config.yaml"), path.join(work, ".any-rag", "config.yaml"));
+const docs = path.join(dir, "docs");
+mkdirSync(docs);
+writeFileSync(path.join(docs, "alpha.md"), "# Alpha\n\nThe quick brown fox jumps over the lazy dog, and the dog does not mind.\n\n| a | b |\n| - | - |\n| one | two |\n");
+writeFileSync(path.join(docs, "beta.md"), "# Beta\n\nSee [alpha](alpha.md). A second document with a very long heading-less line that must wrap inside the page instead of pushing it wider than a phone.\n");
+
+const run = (args) => {
+  const r = spawnSync(bin, args, { cwd: work, stdio: ["ignore", "inherit", "inherit"] });
+  if (r.status !== 0) throw new Error(`any-rag ${args.join(" ")} exited ${r.status}`);
+};
+run(["models", "pull"]);
+run(["ingest", "--collection", "notes", docs]);
+
+const port = await freePort();
+const base = `http://127.0.0.1:${port}`;
+const srv = spawn(bin, ["ui", "--listen", `127.0.0.1:${port}`], { cwd: work, stdio: ["ignore", "inherit", "inherit"] });
+const stop = () => { srv.kill(); rmSync(dir, { recursive: true, force: true }); };
+
+async function ready() {
+  for (let i = 0; i < 300; i++) {
+    try { if ((await fetch(base + "/collections")).ok) return; } catch { /* not yet */ }
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  throw new Error("ui not ready");
+}
+
+const pages = ["/", "/collections", "/jobs", "/meta", "/collections/notes", "/documents/notes/alpha.md"];
+const viewports = [[360, 800], [768, 1024], [1280, 800]];
+const failures = [];
+let browser;
+try {
+  await ready();
+  browser = await chromium.launch();
+  for (const [width, height] of viewports) {
+    const page = await browser.newPage({ viewport: { width, height } });
+    const problems = [];
+    page.on("console", (m) => { if (m.type() === "error") problems.push("console: " + m.text()); });
+    page.on("pageerror", (e) => problems.push("pageerror: " + e.message));
+    await page.addInitScript(() => {
+      document.addEventListener("securitypolicyviolation", (e) => console.error("csp: " + e.violatedDirective + " " + e.blockedURI));
+    });
+    for (const p of pages) {
+      await page.goto(base + p, { waitUntil: "networkidle" });
+      const m = await page.evaluate((narrow) => {
+        const de = document.documentElement;
+        const tr = document.querySelector("tr");
+        const fields = narrow ? [...document.querySelectorAll("input:not([type=hidden]):not([type=checkbox]):not([type=radio]), select")].map((e) => parseFloat(getComputedStyle(e).fontSize)) : [];
+        return { over: de.scrollWidth - de.clientWidth, row: tr ? tr.getBoundingClientRect().height : 0, fields };
+      }, width <= 360);
+      const at = `${width}px ${p}`;
+      if (m.over > 0) failures.push(`${at}: horizontal overflow ${m.over}px`);
+      if (m.row > 72) failures.push(`${at}: first row ${m.row}px, max 72`);
+      for (const f of m.fields) if (f < 16) failures.push(`${at}: field font ${f}px, min 16`);
+    }
+    for (const p of problems) failures.push(`${width}px: ${p}`);
+    await page.close();
+  }
+} finally {
+  if (browser) await browser.close();
+  stop();
+}
+assert.equal(failures.length, 0, "density check failed:\n" + failures.join("\n"));
+console.log("density ok");

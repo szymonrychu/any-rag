@@ -1,0 +1,13 @@
+{
+  "name": "any-rag-browser",
+  "private": true,
+  "type": "module",
+  "description": "Runs the density check of the web UI in a browser",
+  "license": "Apache-2.0",
+  "scripts": {
+    "test": "node density.mjs"
+  },
+  "devDependencies": {
+    "playwright-core": "1.66.0"
+  }
+}
