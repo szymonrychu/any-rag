@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -142,6 +143,18 @@ func TestUIRequiresTheSameAuthenticatorAsTheAPI(t *testing.T) {
 	resp, _ := get(t, c, base+"/static/app.css")
 	if resp.StatusCode != http.StatusOK {
 		t.Errorf("static asset = %d, want 200", resp.StatusCode)
+	}
+}
+
+func TestStaticAssetsAreReferencedWithContentVersion(t *testing.T) {
+	base, c := start(t, &fakeService{}, local(), 0)
+	_, body := get(t, c, base+"/jobs")
+	m := regexp.MustCompile(`href="(/static/app\.css\?v=[0-9a-f]{10})"`).FindStringSubmatch(body)
+	if m == nil {
+		t.Fatalf("page does not reference app.css with a content version:\n%s", body)
+	}
+	if resp, _ := get(t, c, base+m[1]); resp.StatusCode != http.StatusOK {
+		t.Errorf("%s = %d, want 200", m[1], resp.StatusCode)
 	}
 }
 
