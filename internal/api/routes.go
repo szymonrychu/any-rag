@@ -72,6 +72,7 @@ func (s *Server) routes() []route {
 		api("GET /api/v1/sync/changes", (*Server).changes),
 		api("POST /api/v1/sync/apply", (*Server).apply),
 		api("GET /api/v1/whoami", (*Server).whoami),
+		{"GET /api/v1/tenants", s.tenants, needService},
 	}
 }
 
@@ -621,6 +622,28 @@ func (s *Server) whoami(p rag.Principal, w http.ResponseWriter, r *http.Request)
 	}
 	writeJSON(w, http.StatusOK, who)
 	return nil
+}
+
+func (s *Server) tenants(w http.ResponseWriter, r *http.Request) {
+	list := s.o.Tenants
+	if list == nil {
+		list = func(r *http.Request) ([]string, string, error) {
+			p, err := s.o.Auth(r)
+			return []string{string(p.TenantID)}, "", err
+		}
+	}
+	tenants, def, err := list(r)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	if tenants == nil {
+		tenants = []string{}
+	}
+	writeJSON(w, http.StatusOK, struct {
+		Tenants []string `json:"tenants"`
+		Default string   `json:"default"`
+	}{tenants, def})
 }
 
 // intParam reads an optional integer query parameter of at least min (0 when absent).

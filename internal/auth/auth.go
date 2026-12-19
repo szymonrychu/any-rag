@@ -113,11 +113,38 @@ func New(ctx context.Context, a config.Auth, t config.Tenancy, resolve func(rag.
 
 func unauthenticated(reason string) error { return rag.Unauthenticated{Reason: reason} }
 
-// Authenticate is an api.Authenticator: a missing or invalid token is a
-// rag.Unauthenticated naming the reason category, a token without a required
-// or with a malformed tenant claim rag.ErrForbidden. No error carries token or
-// claim values.
+// Authenticate is an api.Authenticator: Identify, then the tenant selected by
+// the request and the admin resolution.
 func (v *Verifier) Authenticate(r *http.Request) (rag.Principal, error) {
+	p, err := v.Identify(r)
+	if err != nil {
+		return rag.Principal{}, err
+	}
+	if p, err = v.Select(p, r.Header.Get(rag.TenantHeader)); err != nil {
+		return rag.Principal{}, err
+	}
+	return v.resolve(p), nil
+}
+
+func (v *Verifier) ListTenants(r *http.Request) ([]string, string, error) {
+	p, err := v.Identify(r)
+	if err != nil {
+		return nil, "", err
+	}
+	granted := []string{}
+	if len(v.tenancy.Tenants) == 0 && p.TenantID != "" {
+		granted = append(granted, string(p.TenantID))
+	}
+	for _, t := range v.Tenants(p.Groups) {
+		granted = append(granted, string(t))
+	}
+	if slices.Contains(granted, v.tenancy.DefaultTenant) {
+		return granted, v.tenancy.DefaultTenant, nil
+	}
+	return granted, "", nil
+}
+
+func (v *Verifier) Identify(r *http.Request) (rag.Principal, error) {
 	scheme, raw, ok := strings.Cut(r.Header.Get("Authorization"), " ")
 	if !ok || !strings.EqualFold(scheme, "Bearer") || raw == "" {
 		return rag.Principal{}, unauthenticated("missing token")
@@ -150,14 +177,7 @@ func (v *Verifier) Authenticate(r *http.Request) (rag.Principal, error) {
 	if tok.Subject == "" {
 		return rag.Principal{}, unauthenticated("missing subject")
 	}
-	p, err := v.MapClaims(claims, tok.Subject)
-	if err != nil {
-		return rag.Principal{}, err
-	}
-	if p, err = v.Select(p, r.Header.Get(rag.TenantHeader)); err != nil {
-		return rag.Principal{}, err
-	}
-	return v.resolve(p), nil
+	return v.MapClaims(claims, tok.Subject)
 }
 
 // MapClaims maps verified token claims to a principal (tenant and groups) per

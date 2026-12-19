@@ -127,8 +127,17 @@ paths:
     get:
       summary: The caller's principal
       responses: {"200": {description: Principal, content: {application/json: {schema: {$ref: "#/components/schemas/Principal"}}}}, "401": {$ref: "#/components/responses/E401"}, "403": {$ref: "#/components/responses/E403"}}
+  /api/v1/tenants:
+    get:
+      summary: The tenants the caller is granted, ignoring X-Any-Rag-Tenant
+      responses: {"200": {description: Tenants, content: {application/json: {schema: {$ref: "#/components/schemas/Tenants"}}}}, "401": {$ref: "#/components/responses/E401"}, "403": {$ref: "#/components/responses/E403"}}
 components:
   schemas:
+    Tenants:
+      type: object
+      required: [tenants, default]
+      additionalProperties: false
+      properties: {tenants: {type: array, items: {type: string}}, default: {type: string, description: "tenancy.default_tenant when the caller is granted it, else empty"}}
     CollectionSpec:
       type: object
       required: [name, embedder]
