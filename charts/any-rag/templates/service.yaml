@@ -10,5 +10,8 @@ spec:
     - name: http
       port: {{ .Values.service.port }}
       targetPort: http
+    - name: views
+      port: {{ .Values.service.viewsPort }}
+      targetPort: views
   selector:
     {{- include "any-rag.selectorLabels" . | nindent 4 }}

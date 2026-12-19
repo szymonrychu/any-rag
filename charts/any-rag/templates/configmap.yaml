@@ -6,4 +6,5 @@ metadata:
     {{- include "any-rag.labels" . | nindent 4 }}
 data:
   any-rag.yaml: |
-    {{- toYaml .Values.config | nindent 4 }}
+    {{- $views := dict "views" (dict "listen" (printf ":%v" .Values.service.viewsPort)) }}
+    {{- mustMergeOverwrite (deepCopy .Values.config) $views | toYaml | nindent 4 }}

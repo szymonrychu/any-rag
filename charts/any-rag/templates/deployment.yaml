@@ -62,6 +62,8 @@ spec:
           ports:
             - name: http
               containerPort: {{ .Values.containerPort }}
+            - name: views
+              containerPort: {{ .Values.service.viewsPort }}
           livenessProbe:
             httpGet:
               path: {{ .Values.probes.liveness.path }}
