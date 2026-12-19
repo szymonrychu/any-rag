@@ -16,7 +16,7 @@ bad() { echo "hygiene: $*" >&2; fail=1; }
 # `go list -m all` below and the licenses job.
 public='www.apache.org|json-schema.org|huggingface.co'
 allowed_paths='github\.com/(szymonrychu/(any-rag|any-sdd)|gitleaks/gitleaks|google/go-licenses|segmentio/asm)|ghcr\.io/szymonrychu/(any-rag|charts)|docker\.io/example/|gcr\.io/distroless/'
-tracked() { git ls-files -z -- . ':!internal/web/static/' "$@"; }
+tracked() { git ls-files -z -- . ':!internal/web/static/' ':!tools/browser/package-lock.json' "$@"; }
 scan() { tracked "$@" | xargs -0 grep -IhoE "$pat" | sort -u; }
 host_of() { sed -E 's#^https?://##; s#[/?\#].*##; s#.*@##; s#[^A-Za-z0-9.-].*##'; }
 pat='https?://[^][[:space:]"'"'"'<>()`]+'
@@ -36,7 +36,7 @@ done
 # config keys, docs or tests. AGENTS.md states the rule itself and this
 # script and the acceptance checklist name the pattern, so they are skipped.
 forbidden='orchestrat|tatara|claude-code|any-mcp|agents-(orchestrator|common|webhook|schedule|history|usage|vault|mindmap|taskboard|matrix|app|boox|web|helmfile)'
-hits=$(git grep -nIiE "$forbidden" -- . ':!internal/web/static/' ':!AGENTS.md' ':!scripts/check-hygiene.sh' ':!docs/release/v0.1.0-acceptance.md' || true)
+hits=$(git grep -nIiE "$forbidden" -- . ':!internal/web/static/' ':!tools/browser/package-lock.json' ':!AGENTS.md' ':!scripts/check-hygiene.sh' ':!docs/release/v0.1.0-acceptance.md' || true)
 [ -z "$hits" ] || bad "names of other systems (AC22): $hits"
 
 # AC22: no module of the owner other than this one.

@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -142,6 +143,18 @@ func TestUIRequiresTheSameAuthenticatorAsTheAPI(t *testing.T) {
 	resp, _ := get(t, c, base+"/static/app.css")
 	if resp.StatusCode != http.StatusOK {
 		t.Errorf("static asset = %d, want 200", resp.StatusCode)
+	}
+}
+
+func TestStaticAssetsAreReferencedWithContentVersion(t *testing.T) {
+	base, c := start(t, &fakeService{}, local(), 0)
+	_, body := get(t, c, base+"/jobs")
+	m := regexp.MustCompile(`href="(/static/app\.css\?v=[0-9a-f]{10})"`).FindStringSubmatch(body)
+	if m == nil {
+		t.Fatalf("page does not reference app.css with a content version:\n%s", body)
+	}
+	if resp, _ := get(t, c, base+m[1]); resp.StatusCode != http.StatusOK {
+		t.Errorf("%s = %d, want 200", m[1], resp.StatusCode)
 	}
 }
 
@@ -286,10 +299,11 @@ func TestJobPageKeepsPollingOnlyWhileActive(t *testing.T) {
 
 func TestVendoredScriptsMatchRecordedChecksum(t *testing.T) {
 	base, c := start(t, &fakeService{}, local(), 0)
-	for name, file := range map[string]string{
-		"htmx": "htmx.min.js", "cytoscape": "cytoscape.min.js",
-		"layout-base": "layout-base.js", "cose-base": "cose-base.js", "cytoscape-fcose": "cytoscape-fcose.js",
-		"fonts/inter": "fonts/inter.woff2", "fonts/jetbrains-mono": "fonts/jetbrains-mono.woff2",
+	for file, name := range map[string]string{
+		"htmx.min.js": "htmx", "cytoscape.min.js": "cytoscape",
+		"layout-base.js": "layout-base", "cose-base.js": "cose-base", "cytoscape-fcose.js": "cytoscape-fcose",
+		"fonts/google-sans-flex.woff2": "fonts/google-sans-flex", "fonts/google-sans-flex-ext.woff2": "fonts/google-sans-flex",
+		"fonts/google-sans-code-400.woff2": "fonts/google-sans-code", "fonts/google-sans-code-500.woff2": "fonts/google-sans-code",
 	} {
 		ver, err := os.ReadFile("static/" + name + ".VERSION")
 		if err != nil {

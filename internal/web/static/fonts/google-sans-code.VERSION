@@ -1,0 +1,4 @@
+@fontsource/google-sans-code 5.3.5, files/google-sans-code-latin-400-normal.woff2 (google-sans-code-400.woff2) and files/google-sans-code-latin-500-normal.woff2 (google-sans-code-500.woff2) from the npm tarball (Latin subset)
+sha256 4fb87d098d6101331820b0505d7e7174391b1e732508302a74e5d6077a78c382 google-sans-code-400.woff2
+sha256 ff3c3d8251b50a71379e8fd4a79fa8ad2a2220e29c4ff3a8278394a0c43e888c google-sans-code-500.woff2
+license: google-sans-code.LICENSE (SIL Open Font License 1.1)

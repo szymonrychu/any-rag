@@ -74,6 +74,21 @@ jobs:
       - name: Run the sync, OIDC and admin backup guides verbatim
         run: scripts/docs-quickstart.sh "$RUNNER_TEMP/any-rag" docs/guides/sync.md docs/guides/oidc-and-access.md docs/guides/admin-backup.md docs/guides/agents.md docs/guides/any-sdd.md
 
+  browser:
+    if: github.event.action != 'labeled'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+      - name: Install the test packages and the browser
+        working-directory: tools/browser
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npx playwright-core install --with-deps chromium
+      - name: Density, overflow and CSP in the browser
+        run: mise run test:browser
+
   # Optional: runs the real MiniLM embedding test (skipped in the normal test job).
   # Triggered manually or on the "local-model" PR label; the model files are cached.
   local-model:
