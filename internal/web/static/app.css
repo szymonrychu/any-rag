@@ -951,6 +951,8 @@ dd { overflow-wrap: anywhere; }
   .gbar input[type=search] { width: 100%; }
 }
 
+figure.mermaid { overflow: auto; max-width: 100%; margin: var(--app-space-4) 0; }
+
 @media (prefers-contrast: more) {
   :root { color-scheme: only light; }
   *, ::before, ::after { transition: none; animation: none; scroll-behavior: auto; box-shadow: none; }

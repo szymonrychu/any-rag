@@ -7,3 +7,7 @@ useDefault = true
 [[allowlists]]
 description = "pinned public model checksums"
 paths = ['''^internal/models/checksums\.json$''']
+
+[[allowlists]]
+description = "vendored mermaid bundle, sha256 in mermaid.VERSION"
+paths = ['''^internal/web/static/mermaid\.min\.js$''']
