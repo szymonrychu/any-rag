@@ -322,7 +322,7 @@ func TestMCPHasItsOwnPathSuffixedResourceMetadata(t *testing.T) {
 	defer ts.Close()
 	code, body := do(t, "GET", ts.URL+"/.well-known/oauth-protected-resource/mcp", "", nil)
 	wantStatus(t, code, body, http.StatusOK)
-	want := `{"resource":"https://rag.example.com/mcp","authorization_servers":["https://idp.example.com"],"bearer_methods_supported":["header"],"scopes_supported":["openid","profile","email","offline_access"]}`
+	want := `{"resource":"https://rag.example.com/mcp","authorization_servers":["https://idp.example.com"],"bearer_methods_supported":["header"],"scopes_supported":["openid","profile","email"]}`
 	if strings.TrimSpace(string(body)) != want {
 		t.Errorf("mcp metadata = %s, want %s", body, want)
 	}
@@ -331,7 +331,7 @@ func TestMCPHasItsOwnPathSuffixedResourceMetadata(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = resp.Body.Close()
-	if got := resp.Header.Get("WWW-Authenticate"); resp.StatusCode != http.StatusUnauthorized || got != `Bearer resource_metadata="https://rag.example.com/.well-known/oauth-protected-resource/mcp", scope="openid profile email offline_access"` {
+	if got := resp.Header.Get("WWW-Authenticate"); resp.StatusCode != http.StatusUnauthorized || got != `Bearer resource_metadata="https://rag.example.com/.well-known/oauth-protected-resource/mcp", scope="openid profile email"` {
 		t.Errorf("/mcp without a token = %d %q, want 401 naming the /mcp metadata", resp.StatusCode, got)
 	}
 }
@@ -381,7 +381,7 @@ func TestRootMetadataAdvertisesScopes(t *testing.T) {
 	defer ts.Close()
 	code, body := do(t, "GET", ts.URL+"/.well-known/oauth-protected-resource", "", nil)
 	wantStatus(t, code, body, http.StatusOK)
-	if want := `"scopes_supported":["openid","profile","email","offline_access"]`; !strings.Contains(string(body), want) {
+	if want := `"scopes_supported":["openid","profile","email"]`; !strings.Contains(string(body), want) {
 		t.Errorf("root metadata = %s, want it to contain %s", body, want)
 	}
 }

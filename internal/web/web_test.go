@@ -532,7 +532,7 @@ func TestUIUnauthenticatedChallengeNamesMetadataAndScope(t *testing.T) {
 	ts := httptest.NewServer(api.New(api.Options{Service: &fakeService{}, Auth: deny, UI: ui}).Handler())
 	defer ts.Close()
 	resp, _ := get(t, http.DefaultClient, ts.URL+"/collections")
-	want := `Bearer resource_metadata="https://rag.example.com/.well-known/oauth-protected-resource", scope="openid profile email offline_access"`
+	want := `Bearer resource_metadata="https://rag.example.com/.well-known/oauth-protected-resource", scope="openid profile email"`
 	if got := resp.Header.Get("WWW-Authenticate"); resp.StatusCode != http.StatusUnauthorized || got != want {
 		t.Errorf("UI 401 = %d %q, want %q", resp.StatusCode, got, want)
 	}

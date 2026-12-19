@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## v0.19.0 - 2026-12-19
+
+### Security
+
+- Keycloak logout now ends access: the CLI login no longer requests `offline_access`, the protected resource metadata and the 401 `WWW-Authenticate` scope no longer advertise it (an offline token survives logout), and the bearer verifier rejects tokens whose `typ` claim is not `Bearer` (an ID token is not an access token).
+
 ## v0.18.0
 
 ### Added

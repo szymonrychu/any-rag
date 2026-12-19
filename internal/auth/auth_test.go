@@ -107,6 +107,7 @@ func TestAuthenticateVerifiesTokensAndMapsClaims(t *testing.T) {
 		{name: "alg none", v: strict, header: "Bearer " + unsigned(t, "none", nil, full()), want: rag.ErrUnauthenticated, reason: "unsupported algorithm"},
 		{name: "alg HS256", v: strict, header: "Bearer " + unsigned(t, "HS256", []byte("k1"), full()), want: rag.ErrUnauthenticated, reason: "unsupported algorithm"},
 		{name: "no sub", v: strict, header: "Bearer " + iss.Token(t, with("sub", nil)), want: rag.ErrUnauthenticated, reason: "missing subject"},
+		{name: "ID token typ", v: strict, header: "Bearer " + iss.Token(t, with("typ", "ID")), want: rag.ErrUnauthenticated, reason: "not an access token"},
 		{name: "required tenant claim missing", v: strict, header: "Bearer " + iss.Token(t, with("org", nil)), want: rag.ErrForbidden},
 		{name: "malformed tenant claim", v: lax, header: "Bearer " + iss.Token(t, with("org", 7)), want: rag.ErrForbidden},
 		{name: "tenant claim with invalid characters", v: lax, header: "Bearer " + iss.Token(t, with("org", "Acme Corp/../x")), want: rag.ErrForbidden},

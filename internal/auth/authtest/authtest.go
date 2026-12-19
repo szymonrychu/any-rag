@@ -139,12 +139,12 @@ func (i *Issuer) Rotate(t testing.TB) {
 	i.srv.PublicKeys = []oidctest.PublicKey{{PublicKey: key.Public(), KeyID: i.kid, Algorithm: oidc.RS256}}
 }
 
-// Token signs RS256 claims: iss, aud (Audience), sub ("alice") and exp (one
+// Token signs RS256 claims: iss, aud (Audience), sub ("alice"), typ ("Bearer") and exp (one
 // hour ahead) default, and claims overrides or adds; a nil value removes the
 // claim.
 func (i *Issuer) Token(t testing.TB, claims map[string]any) string {
 	t.Helper()
-	c := map[string]any{"iss": i.URL, "aud": Audience, "sub": "alice", "exp": time.Now().Add(time.Hour).Unix()}
+	c := map[string]any{"iss": i.URL, "aud": Audience, "sub": "alice", "typ": "Bearer", "exp": time.Now().Add(time.Hour).Unix()}
 	for k, v := range claims {
 		if v == nil {
 			delete(c, k)
