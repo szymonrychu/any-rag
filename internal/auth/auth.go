@@ -126,20 +126,17 @@ func (v *Verifier) Authenticate(r *http.Request) (rag.Principal, error) {
 	return v.resolve(p), nil
 }
 
-// ListTenants is an api.TenantLister: the tenants the caller is granted, in
-// config order (the one mapped tenant without tenancy.tenants), and
-// tenancy.default_tenant when it is one of them. It ignores the tenant header.
 func (v *Verifier) ListTenants(r *http.Request) ([]string, string, error) {
 	p, err := v.Identify(r)
 	if err != nil {
 		return nil, "", err
 	}
-	granted := []string{string(p.TenantID)}
-	if len(v.tenancy.Tenants) > 0 {
-		granted = granted[:0]
-		for _, t := range v.Tenants(p.Groups) {
-			granted = append(granted, string(t))
-		}
+	granted := []string{}
+	if len(v.tenancy.Tenants) == 0 && p.TenantID != "" {
+		granted = append(granted, string(p.TenantID))
+	}
+	for _, t := range v.Tenants(p.Groups) {
+		granted = append(granted, string(t))
 	}
 	if slices.Contains(granted, v.tenancy.DefaultTenant) {
 		return granted, v.tenancy.DefaultTenant, nil
@@ -147,10 +144,6 @@ func (v *Verifier) ListTenants(r *http.Request) ([]string, string, error) {
 	return granted, "", nil
 }
 
-// Identify verifies the bearer token and maps its claims (MapClaims). A
-// missing or invalid token is a rag.Unauthenticated naming the reason
-// category, a token without a required or with a malformed tenant claim
-// rag.ErrForbidden. No error carries token or claim values.
 func (v *Verifier) Identify(r *http.Request) (rag.Principal, error) {
 	scheme, raw, ok := strings.Cut(r.Header.Get("Authorization"), " ")
 	if !ok || !strings.EqualFold(scheme, "Bearer") || raw == "" {

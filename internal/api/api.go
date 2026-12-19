@@ -26,8 +26,6 @@ func Local(p rag.Principal) Authenticator {
 	return func(*http.Request) (rag.Principal, error) { return p, nil }
 }
 
-// TenantLister lists the tenants the caller of r is granted and the default
-// among them (empty when none), ignoring the tenant header.
 type TenantLister func(r *http.Request) (tenants []string, def string, err error)
 
 // DefaultMaxUpload bounds one upload request body.
@@ -42,9 +40,7 @@ type Options struct {
 	// (a worker-only instance).
 	Service rag.Service
 	// Auth derives the principal; required with Service or MCP.
-	Auth Authenticator
-	// Tenants lists the caller's granted tenants for GET /api/v1/tenants; nil
-	// lists the one tenant of the principal Auth derives.
+	Auth    Authenticator
 	Tenants TenantLister
 	// Resource, when set (token authentication), is served as RFC 9728
 	// protected resource metadata and named in the WWW-Authenticate header
