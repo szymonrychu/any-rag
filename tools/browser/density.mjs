@@ -1,5 +1,5 @@
 import { chromium } from "playwright-core";
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import net from "node:net";
@@ -43,11 +43,11 @@ mkdirSync(docs);
 writeFileSync(path.join(docs, "alpha.md"), "# Alpha\n\nThe quick brown fox jumps over the lazy dog, and the dog does not mind.\n\n| a | b |\n| - | - |\n| one | two |\n");
 writeFileSync(path.join(docs, "beta.md"), "# Beta\n\nSee [alpha](alpha.md). A second document with a very long heading-less line that must wrap inside the page instead of pushing it wider than a phone.\n");
 
-const run = (args) => {
-  const r = spawnSync(bin, args, { cwd: work, stdio: ["ignore", "inherit", "inherit"] });
-  if (r.status !== 0) throw new Error(`any-rag ${args.join(" ")} exited ${r.status}`);
-};
-run(["ingest", "--collection", "notes", docs]);
+const run = (args) => new Promise((res, rej) => {
+  spawn(bin, args, { cwd: work, stdio: ["ignore", "inherit", "inherit"] })
+    .on("exit", (code) => (code === 0 ? res() : rej(new Error(`any-rag ${args.join(" ")} exited ${code}`))));
+});
+await run(["ingest", "--collection", "notes", docs]);
 
 const port = await freePort();
 const base = `http://127.0.0.1:${port}`;
