@@ -47,7 +47,7 @@ const run = (args) => new Promise((res, rej) => {
   spawn(bin, args, { cwd: work, stdio: ["ignore", "inherit", "inherit"] })
     .on("exit", (code) => (code === 0 ? res() : rej(new Error(`any-rag ${args.join(" ")} exited ${code}`))));
 });
-await run(["ingest", "--collection", "notes", docs]);
+await run(["ingest", "--collection", "notes", "--meta", "topic=demo", docs]);
 
 const port = await freePort();
 const base = `http://127.0.0.1:${port}`;
@@ -62,7 +62,7 @@ async function ready() {
   throw new Error("ui not ready");
 }
 
-const pages = ["/", "/collections", "/jobs", "/meta", "/collections/notes", "/documents/notes/alpha.md"];
+const pages = ["/", "/collections", "/jobs", "/meta?key=topic&value=demo", "/collections/notes", "/documents/notes/alpha.md"];
 const viewports = [[360, 800], [768, 1024], [1280, 800]];
 const failures = [];
 let browser;
