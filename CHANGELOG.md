@@ -6,6 +6,12 @@
 
 - E-paper mode for colour e-ink screens: black text on white, six-colour accents, 2px borders, no motion or shadows, light only. It replaces the `prefers-contrast: more` styling and also turns on with `?theme=epaper`, kept in the browser (`any.theme.v1`) until `?theme=standard`.
 
+## v0.18.0
+
+### Added
+
+- `GET /views/document/{collection}/{path...}` returns `write_groups` next to `read_groups`.
+
 ### Fixed
 
 - CI: the browser density check runs the CLI with `HOME` and `XDG_CONFIG_HOME` set to its temp directory and without `ANY_RAG_*` variables, so a local run never reads the user config or reaches a live instance.
