@@ -77,8 +77,6 @@ containerPort: 8080
 service:
   type: ClusterIP
   port: 8080
-  # Cluster-only view endpoints (named port views): the Service and container
-  # port, and the views.listen the configmap renders. The ingress never routes it.
   viewsPort: 8081
 
 ingress:

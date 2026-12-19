@@ -647,13 +647,13 @@
       "properties": {
         "listen": {
           "type": "string",
-          "description": "Listen address of the view endpoints; empty turns them off. Served only with auth.oidc.issuer set or --insecure.",
-          "default": ":8081"
+          "description": "Listen address of the view endpoints (JSON for the web pages' data, bearer authentication as /api/v1); empty turns them off.",
+          "default": "127.0.0.1:8081"
         }
       },
       "additionalProperties": false,
       "type": "object",
-      "description": "Views configures the view endpoints of serve: render-ready JSON for the web pages' data, on their own listener behind the same bearer authentication as /api/v1."
+      "description": "Views configures the view endpoints of serve."
     }
   }
 }

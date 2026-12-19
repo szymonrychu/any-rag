@@ -5,7 +5,7 @@ import (
 	"log/slog"
 	"net/http"
 	"slices"
-	"strings"
+	"strconv"
 	"unicode/utf16"
 
 	"github.com/szymonrychu/any-rag/internal/api"
@@ -47,9 +47,9 @@ func writeView(w http.ResponseWriter, v any) error {
 	return json.NewEncoder(w).Encode(v)
 }
 
-var collectionRoles = []string{"primary", "secondary", "tertiary", "error", "primary-container", "secondary-container", "tertiary-container", "error-container"}
+var collectionFills = []string{"primary", "secondary", "tertiary", "error", "primary-container", "secondary-container", "tertiary-container", "error-container"}
 
-const querySlot = -1
+const querySlot = "query"
 
 type viewNode struct {
 	ID         string `json:"id"`
@@ -58,7 +58,7 @@ type viewNode struct {
 	Collection string `json:"collection,omitempty"`
 	Path       string `json:"path,omitempty"`
 	Degree     int    `json:"degree"`
-	Slot       int    `json:"slot"`
+	Slot       string `json:"slot"`
 }
 
 type viewEdge struct {
@@ -102,7 +102,7 @@ func (h *handler) graphView(p rag.Principal, w http.ResponseWriter, r *http.Requ
 			vn.Kind, vn.Slot = "query", querySlot
 			out.Layout.Mode = "search"
 		} else {
-			vn.Slot = slices.Index(cols, n.Collection) % len(collectionRoles)
+			vn.Slot = "c" + strconv.Itoa(slices.Index(cols, n.Collection)%len(collectionFills))
 		}
 		out.Nodes[i] = vn
 	}
@@ -151,19 +151,9 @@ type hitView struct {
 }
 
 func (h *handler) searchView(p rag.Principal, w http.ResponseWriter, r *http.Request) error {
-	var req rag.SearchRequest
-	dec := json.NewDecoder(r.Body)
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&req); err != nil {
-		return api.Invalid("invalid JSON body: " + err.Error())
-	}
-	if strings.TrimSpace(req.Query) == "" && len(req.Queries) == 0 {
-		return api.Invalid("query or queries is required")
-	}
-	for _, m := range req.Methods {
-		if !m.Valid() {
-			return api.Invalid("unknown method " + string(m))
-		}
+	req, err := api.DecodeSearch(r)
+	if err != nil {
+		return err
 	}
 	hits, err := h.o.Service.Search(r.Context(), p, req)
 	if err != nil {
@@ -267,44 +257,45 @@ type styleRule struct {
 	Style    map[string]any `json:"style"`
 }
 
-type graphStyle struct {
-	Selectors []styleRule    `json:"selectors"`
-	Colors    []string       `json:"colors"`
-	Sizes     map[string]any `json:"sizes"`
-	Edges     map[string]any `json:"edges"`
-	Layout    map[string]any `json:"layout"`
+type slotStyle struct {
+	Fill   string `json:"fill"`
+	Border string `json:"border"`
 }
 
-var style = graphStyle{
-	Selectors: []styleRule{
-		{"node", map[string]any{"shape": "ellipse", "border-width": 1, "border-color": "surface", "color": "on-surface", "text-outline-color": "surface", "text-outline-width": 2, "text-valign": "bottom"}},
-		{`node[kind = "query"]`, map[string]any{"shape": "diamond", "background-color": "error", "width": 26, "height": 26}},
-		{"edge", map[string]any{"width": 1, "line-color": "outline-variant", "target-arrow-color": "outline-variant", "target-arrow-shape": "triangle", "curve-style": "bezier", "opacity": 0.55}},
-		{"edge[?dashed]", map[string]any{"line-style": "dashed"}},
-		{`edge[kind = "query"]`, map[string]any{"line-style": "dotted", "target-arrow-shape": "none"}},
-		{`edge[kind = "similar"]`, map[string]any{"line-color": "tertiary", "target-arrow-shape": "none", "opacity": 0.3}},
-		{"node:selected", map[string]any{"border-width": 3, "border-color": "primary"}},
-	},
-	Colors: collectionRoles,
-	Sizes: map[string]any{
-		"node":  map[string]any{"min": 10, "max": 36, "perSqrtDegree": 4},
-		"query": 26,
-	},
-	Edges: map[string]any{
-		"width":        1,
-		"highlight":    map[string]any{"width": 2, "color": "primary"},
-		"similarWidth": map[string]any{"base": 0.6, "perScoreAboveHalf": 3},
-	},
-	Layout: map[string]any{
-		"name": "fcose", "quality": "default", "randomize": true, "animate": true, "animationDuration": 400,
-		"nodeDimensionsIncludeLabels": false, "packComponents": true, "tile": true, "tilingPaddingVertical": 14, "tilingPaddingHorizontal": 14,
-		"nodeRepulsion": 20000, "idealEdgeLength": map[string]any{"link": 90, "similar": 140}, "edgeElasticity": map[string]any{"link": 0.4, "similar": 0.15},
-		"gravity": 0.3, "gravityRange": 3.2, "nodeSeparation": 80, "numIter": 2500, "padding": 24,
-	},
+type graphStyle struct {
+	Layout    map[string]any       `json:"layout"`
+	Slots     map[string]slotStyle `json:"slots"`
+	Selectors []styleRule          `json:"selectors"`
+}
+
+func buildStyle() graphStyle {
+	slots := map[string]slotStyle{querySlot: {Fill: "error", Border: "surface"}}
+	for i, f := range collectionFills {
+		slots["c"+strconv.Itoa(i)] = slotStyle{Fill: f, Border: "surface"}
+	}
+	return graphStyle{
+		Layout: map[string]any{
+			"name": "fcose", "quality": "default", "randomize": true, "animate": true, "animationDuration": 400,
+			"nodeDimensionsIncludeLabels": false, "packComponents": true, "tile": true, "tilingPaddingVertical": 14, "tilingPaddingHorizontal": 14,
+			"nodeRepulsion": 20000, "idealEdgeLength": 90, "edgeElasticity": 0.4,
+			"gravity": 0.3, "gravityRange": 3.2, "nodeSeparation": 80, "numIter": 2500, "padding": 24,
+		},
+		Slots: slots,
+		Selectors: []styleRule{
+			{"node", map[string]any{"shape": "ellipse", "width": "mapData(degree, 0, 20, 10, 36)", "height": "mapData(degree, 0, 20, 10, 36)", "border-width": 1, "color": "on-surface", "text-outline-color": "surface", "text-outline-width": 2, "text-valign": "bottom"}},
+			{`node[kind = "query"]`, map[string]any{"shape": "diamond", "width": 26, "height": 26}},
+			{"node:selected", map[string]any{"border-width": 3, "border-color": "primary"}},
+			{"edge", map[string]any{"width": 1, "line-color": "outline-variant", "target-arrow-color": "outline-variant", "target-arrow-shape": "triangle", "curve-style": "bezier", "opacity": 0.55}},
+			{"edge[?dashed]", map[string]any{"line-style": "dashed"}},
+			{`edge[kind = "query"]`, map[string]any{"line-style": "dotted", "target-arrow-shape": "none"}},
+			{`edge[kind = "similar"]`, map[string]any{"line-color": "tertiary", "target-arrow-shape": "none", "opacity": 0.3, "width": "mapData(score, 0.5, 1, 0.6, 2.1)", "ideal-edge-length": 140, "elasticity": 0.15}},
+			{"edge:selected", map[string]any{"width": 2, "line-color": "primary", "target-arrow-color": "primary", "opacity": 1}},
+		},
+	}
 }
 
 func (h *handler) graphStyleView(_ rag.Principal, w http.ResponseWriter, _ *http.Request) error {
-	return writeView(w, style)
+	return writeView(w, buildStyle())
 }
 
 func nonNil[T any](s []T) []T {

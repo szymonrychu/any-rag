@@ -181,8 +181,9 @@ type Metrics struct {
 	Listen  string `koanf:"listen" yaml:"listen"`   // Separate listen address for /metrics; empty serves it on the main listener.
 }
 
+// Views configures the view endpoints of serve.
 type Views struct {
-	Listen string `koanf:"listen" yaml:"listen"` // Listen address of the view endpoints; empty turns them off. Served only with auth.oidc.issuer set or --insecure.
+	Listen string `koanf:"listen" yaml:"listen"` // Listen address of the view endpoints (JSON for the web pages' data, bearer authentication as /api/v1); empty turns them off.
 }
 
 // UI configures the web UI.
@@ -225,7 +226,7 @@ func Default() Config {
 		Log:      Log{Level: "info", Format: "text"},
 		Skills:   Skills{Instructions: true},
 		Auth:     Auth{Claims: Claims{Groups: "groups"}},
-		Views:    Views{Listen: ":8081"},
+		Views:    Views{Listen: "127.0.0.1:8081"},
 		UI:       UI{SessionKey: varOpen + envSessionKey + "}"},
 	}
 }

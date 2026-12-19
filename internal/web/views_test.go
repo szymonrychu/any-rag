@@ -116,7 +116,8 @@ func TestViewsRequireToken(t *testing.T) {
 type graphBody struct {
 	Nodes []struct {
 		ID, Kind, Collection string
-		Degree, Slot         int
+		Degree               int
+		Slot                 string
 	}
 	Edges []struct {
 		ID, Source, Target, Relation string
@@ -132,12 +133,21 @@ func TestGraphView(t *testing.T) {
 	if code := viewGet(t, base+"/views/graph?limit=50", &g); code != http.StatusOK {
 		t.Fatalf("graph = %d", code)
 	}
-	slots := map[string]int{}
+	slots := map[string]string{}
 	for _, n := range g.Nodes {
 		slots[n.Collection] = n.Slot
 	}
 	if len(g.Nodes) != 3 || slots["docs"] == slots["notes"] || g.Nodes[0].Degree != 2 {
 		t.Fatalf("nodes = %+v, want 3 with a slot per collection and degrees", g.Nodes)
+	}
+	var st struct {
+		Slots map[string]struct{ Fill, Border string }
+	}
+	viewGet(t, base+"/views/graph-style", &st)
+	for _, n := range g.Nodes {
+		if st.Slots[n.Slot].Fill == "" {
+			t.Errorf("node slot %q is not a graph-style slot", n.Slot)
+		}
 	}
 	var links, similar int
 	for _, e := range g.Edges {

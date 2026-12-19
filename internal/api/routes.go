@@ -533,18 +533,26 @@ func (s *Server) getChunk(p rag.Principal, w http.ResponseWriter, r *http.Reques
 	return nil
 }
 
-func (s *Server) search(p rag.Principal, w http.ResponseWriter, r *http.Request) error {
+func DecodeSearch(r *http.Request) (rag.SearchRequest, error) {
 	var req rag.SearchRequest
 	if err := decode(r, &req); err != nil {
-		return err
+		return req, err
 	}
 	if strings.TrimSpace(req.Query) == "" && len(req.Queries) == 0 {
-		return badRequest{"query or queries is required"}
+		return req, badRequest{"query or queries is required"}
 	}
 	for _, m := range req.Methods {
 		if !m.Valid() {
-			return badRequest{fmt.Sprintf("unknown method %q", m)}
+			return req, badRequest{fmt.Sprintf("unknown method %q", m)}
 		}
+	}
+	return req, nil
+}
+
+func (s *Server) search(p rag.Principal, w http.ResponseWriter, r *http.Request) error {
+	req, err := DecodeSearch(r)
+	if err != nil {
+		return err
 	}
 	hits, err := s.o.Service.Search(r.Context(), p, req)
 	if err != nil {

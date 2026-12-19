@@ -267,6 +267,7 @@ func startRemote(t *testing.T, bin, serverCfg, dir string) string {
 	addr := ln.Addr().String()
 	_ = ln.Close()
 	srv := exec.Command(bin, "serve", "--listen", addr, "--config", serverCfg)
+	srv.Env = append(os.Environ(), "ANY_RAG_VIEWS__LISTEN=127.0.0.1:0")
 	var logs bytes.Buffer
 	srv.Stdout, srv.Stderr = &logs, &logs
 	if err := srv.Start(); err != nil {
