@@ -5,6 +5,7 @@ package web
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -523,8 +524,8 @@ func (h *handler) search(p rag.Principal, w http.ResponseWriter, r *http.Request
 		}
 		views := make([]hit, 0, len(hits))
 		for i, x := range hits {
-			rel, more := splitRelated(related(rag.DocRef{Collection: x.Collection, Path: x.Path}, x.Links), relatedShown)
-			views = append(views, hit{x.Collection, x.Path, x.Chunk.HeadingPath, docURL(x.Collection, x.Path, string(x.Chunk.ID), query), x.Score, highlight(x.Snippet, query), viaOf(hits, i), rel, more})
+			v, rel, more := hitRelated(hits, i)
+			views = append(views, hit{x.Collection, x.Path, x.Chunk.HeadingPath, docURL(x.Collection, x.Path, string(x.Chunk.ID), query), x.Score, highlight(x.Snippet, query), v, rel, more})
 		}
 		gv := url.Values{"q": {query}, "method": methodStrings(methods)}
 		if c := q.Get("collection"); c != "" {
@@ -566,40 +567,55 @@ func escapePath(p string) string {
 	return strings.Join(parts, "/")
 }
 
-func (h *handler) document(p rag.Principal, w http.ResponseWriter, r *http.Request) error {
-	ref := rag.DocRef{Collection: r.PathValue("c"), Path: r.PathValue("path")}
-	doc, err := h.o.Service.GetDocument(r.Context(), p, ref, rag.GetOptions{Content: true})
+type documentData struct {
+	Doc     rag.Document
+	Out, In []Related
+	Chunk   *rag.Chunk
+	Lines   []srcLine
+}
+
+// buildDocument reads a document with its content, its related documents and,
+// for a chunk of that document, the chunk and its marked lines. A chunk of
+// another document is ignored: the page never shows text outside the document
+// it was asked for.
+func (h *handler) buildDocument(ctx context.Context, p rag.Principal, ref rag.DocRef, chunkID string) (documentData, error) {
+	doc, err := h.o.Service.GetDocument(ctx, p, ref, rag.GetOptions{Content: true})
 	if err != nil {
-		return err
+		return documentData{}, err
 	}
-	data := map[string]any{"Title": doc.Path, "Subject": p.Subject, "Doc": doc}
+	d := documentData{Doc: doc}
 	if !doc.Deleted {
-		links, err := h.o.Service.Links(r.Context(), p, ref)
+		links, err := h.o.Service.Links(ctx, p, ref)
 		if err != nil {
-			return err
+			return d, err
 		}
-		rs := related(ref, links)
-		// related sorts outgoing first: split where incoming starts.
-		n := slices.IndexFunc(rs, func(x Related) bool { return !x.Out })
-		if n < 0 {
-			n = len(rs)
-		}
-		data["LinksOut"], data["LinksIn"] = rs[:n], rs[n:]
-	}
-	if len(doc.FrontMatter) > 0 {
-		b, _ := json.MarshalIndent(doc.FrontMatter, "", "  ")
-		data["Front"] = string(b)
+		d.Out, d.In = splitDirections(related(ref, links))
 	}
 	lo, hi := 0, -1
-	if id := r.URL.Query().Get("chunk"); id != "" {
-		// A chunk of another document is ignored: the page never shows text
-		// outside the document it was asked for.
-		if c, err := h.o.Service.GetChunk(r.Context(), p, rag.ChunkID(id)); err == nil && c.DocumentID == doc.ID {
-			data["Chunk"], data["Passage"] = c, highlight(c.Text, r.URL.Query().Get("q"))
+	if chunkID != "" {
+		if c, err := h.o.Service.GetChunk(ctx, p, rag.ChunkID(chunkID)); err == nil && c.DocumentID == doc.ID {
+			d.Chunk = &c
 			lo, hi = c.StartLine, c.EndLine
 		}
 	}
-	data["Lines"] = sourceLines(doc.Content, lo, hi)
+	d.Lines = sourceLines(doc.Content, lo, hi)
+	return d, nil
+}
+
+func (h *handler) document(p rag.Principal, w http.ResponseWriter, r *http.Request) error {
+	q := r.URL.Query()
+	d, err := h.buildDocument(r.Context(), p, rag.DocRef{Collection: r.PathValue("c"), Path: r.PathValue("path")}, q.Get("chunk"))
+	if err != nil {
+		return err
+	}
+	data := map[string]any{"Title": d.Doc.Path, "Subject": p.Subject, "Doc": d.Doc, "LinksOut": d.Out, "LinksIn": d.In, "Lines": d.Lines}
+	if len(d.Doc.FrontMatter) > 0 {
+		b, _ := json.MarshalIndent(d.Doc.FrontMatter, "", "  ")
+		data["Front"] = string(b)
+	}
+	if d.Chunk != nil {
+		data["Chunk"], data["Passage"] = *d.Chunk, highlight(d.Chunk.Text, q.Get("q"))
+	}
 	h.render(w, r, http.StatusOK, "document.html", data)
 	return nil
 }
@@ -631,11 +647,11 @@ func (h *handler) job(p rag.Principal, w http.ResponseWriter, r *http.Request) e
 // srcLine is one numbered line of a document's markdown source; Hit marks the
 // lines of the matched chunk.
 type srcLine struct {
-	N    int
-	Text string
-	Hit  bool
+	N    int    `json:"n"`
+	Text string `json:"text"`
+	Hit  bool   `json:"hit"`
 	// First is the first line of the chunk, the #hit anchor of a search result.
-	First bool
+	First bool `json:"first,omitempty"`
 }
 
 // sourceLines numbers the lines of content from 1 and marks lines lo to hi
