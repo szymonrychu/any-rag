@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## v0.18.0
+
+### Added
+
+- `GET /views/document/{collection}/{path...}` returns `write_groups` next to `read_groups`.
+
 ### Fixed
 
 - CI: the browser density check runs the CLI with `HOME` and `XDG_CONFIG_HOME` set to its temp directory and without `ANY_RAG_*` variables, so a local run never reads the user config or reaches a live instance.

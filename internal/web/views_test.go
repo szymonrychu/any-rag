@@ -52,7 +52,7 @@ func (viewsService) Search(context.Context, rag.Principal, rag.SearchRequest) ([
 }
 
 func (viewsService) GetDocument(_ context.Context, _ rag.Principal, ref rag.DocRef, _ rag.GetOptions) (rag.Document, error) {
-	return rag.Document{ID: "d1", Collection: ref.Collection, Path: ref.Path, Status: rag.DocReady, SizeBytes: 23, Version: 2,
+	return rag.Document{ID: "d1", Collection: ref.Collection, Path: ref.Path, Status: rag.DocReady, SizeBytes: 23, Version: 2, WriteGroups: []string{"eng"},
 		FrontMatter: map[string]any{"title": "A"}, Meta: map[string]string{"topic": "x"}, Content: "# A\none\ntwo\nthree\n"}, nil
 }
 
@@ -174,8 +174,9 @@ func TestGraphView(t *testing.T) {
 func TestDocumentView(t *testing.T) {
 	base := startViews(t, api.Local(rag.Principal{Subject: "me"}))
 	var d struct {
-		Version int
-		Lines   []struct {
+		Version     int
+		WriteGroups []string `json:"write_groups"`
+		Lines       []struct {
 			N   int
 			Hit bool
 		}
@@ -196,7 +197,7 @@ func TestDocumentView(t *testing.T) {
 	if len(d.Lines) != 4 || len(marked) != 2 || marked[0] != 2 || marked[1] != 3 || d.Range.Start != 2 || d.Range.End != 3 {
 		t.Fatalf("lines = %+v range %+v, want 4 lines with 2 and 3 marked", d.Lines, d.Range)
 	}
-	if d.Version != 2 || d.FrontMatter["title"] != "A" || d.Meta["topic"] != "x" {
+	if d.Version != 2 || len(d.WriteGroups) != 1 || d.WriteGroups[0] != "eng" || d.FrontMatter["title"] != "A" || d.Meta["topic"] != "x" {
 		t.Fatalf("details = %+v", d)
 	}
 	if len(d.Out) != 1 || d.Out[0].Path != "dir/b.md" || len(d.In) != 1 || d.In[0].Path != "c.md" {

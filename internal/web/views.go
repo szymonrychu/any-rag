@@ -185,6 +185,7 @@ type documentView struct {
 	SizeBytes   int64             `json:"size_bytes"`
 	UpdatedAt   string            `json:"updated_at"`
 	ReadGroups  []string          `json:"read_groups"`
+	WriteGroups []string          `json:"write_groups"`
 	FrontMatter map[string]any    `json:"front_matter,omitempty"`
 	Meta        map[string]string `json:"meta,omitempty"`
 	Lines       []srcLine         `json:"lines"`
@@ -214,7 +215,7 @@ func (h *handler) documentView(p rag.Principal, w http.ResponseWriter, r *http.R
 	doc := d.Doc
 	out := documentView{
 		Collection: doc.Collection, Path: doc.Path, Status: string(doc.Status), Deleted: doc.Deleted, Version: doc.Version, SizeBytes: doc.SizeBytes,
-		UpdatedAt: doc.UpdatedAt.UTC().Format("2006-01-02T15:04:05Z"), ReadGroups: nonNil(doc.ReadGroups), FrontMatter: doc.FrontMatter, Meta: doc.Meta,
+		UpdatedAt: doc.UpdatedAt.UTC().Format("2006-01-02T15:04:05Z"), ReadGroups: nonNil(doc.ReadGroups), WriteGroups: nonNil(doc.WriteGroups), FrontMatter: doc.FrontMatter, Meta: doc.Meta,
 		Lines: nonNil(d.Lines), Out: nonNil(d.Out), In: nonNil(d.In), Similar: h.similarTo(r, p, ref, d),
 	}
 	if c := d.Chunk; c != nil {
