@@ -1,0 +1,4 @@
+@fontsource-variable/google-sans-flex 5.3.3, files/google-sans-flex-latin-rond-normal.woff2 (google-sans-flex.woff2) and files/google-sans-flex-latin-ext-rond-normal.woff2 (google-sans-flex-ext.woff2) from the npm tarball (variable wght and ROND)
+sha256 f5cdb074e31ae63dce3f3c396154d30df30496f77450a4c7a75330642a2d32e3 google-sans-flex.woff2
+sha256 7051c3da477b8aed1b783feeb2d37df40ae87f82addda006e5b3c2892755f1e8 google-sans-flex-ext.woff2
+license: google-sans-flex.LICENSE (SIL Open Font License 1.1)

@@ -20,6 +20,7 @@
   };
 
   function cssVar(name) { return getComputedStyle(document.documentElement).getPropertyValue(name).trim(); }
+  function fontPx(name) { return parseFloat(cssVar("--md-sys-typescale-" + name + "-font-size")) * parseFloat(getComputedStyle(document.documentElement).fontSize); }
   function isDark() { return !!(dark && dark.matches); }
   function colorOf(gi) {
     var p = PALETTE[isDark() ? "dark" : "light"];
@@ -42,14 +43,14 @@
   }
 
   function style() {
-    var ink = cssVar("--ink"), ink2 = cssVar("--ink-2"), surface = cssVar("--surface"), edge = cssVar("--edge"), accent = cssVar("--accent"), warn = cssVar("--warn"), sim = cssVar("--sim");
+    var labelPx = fontPx("label-small"), ink = cssVar("--ink"), ink2 = cssVar("--ink-2"), surface = cssVar("--surface"), edge = cssVar("--edge"), accent = cssVar("--accent"), warn = cssVar("--warn"), sim = cssVar("--sim");
     return [
       { selector: "node", style: {
         "background-color": function (n) { return colorOf(n.data("gi")); },
         width: function (n) { return 10 + Math.min(26, 4 * Math.sqrt(n.data("links") || 0)); },
         height: function (n) { return 10 + Math.min(26, 4 * Math.sqrt(n.data("links") || 0)); },
         "border-width": 1, "border-color": surface,
-        label: "", color: ink, "font-size": 11, "min-zoomed-font-size": 0, "text-valign": "bottom", "text-margin-y": 3,
+        label: "", color: ink, "font-size": labelPx, "min-zoomed-font-size": 0, "text-valign": "bottom", "text-margin-y": 3,
         "text-wrap": "ellipsis", "text-max-width": 150,
         "text-outline-color": surface, "text-outline-width": 2, "text-outline-opacity": 0.9
       } },
@@ -58,7 +59,7 @@
       { selector: "edge", style: {
         width: 1, "line-color": edge, opacity: 0.55, "curve-style": "bezier",
         "target-arrow-shape": "triangle", "target-arrow-color": edge, "arrow-scale": 0.7,
-        "font-size": 9, color: ink2, "text-rotation": "autorotate",
+        "font-size": labelPx, color: ink2, "text-rotation": "autorotate",
         "text-background-color": surface, "text-background-opacity": 0.9, "text-background-padding": 2
       } },
       { selector: "edge.ingest", style: { "line-style": "dashed" } },
@@ -146,10 +147,10 @@
       pending = false;
       var r = cy.zoom() / baseZoom, vis = ranked.filter(":visible");
       var budget = r >= 2.5 ? vis.length : Math.max(8, Math.round(vis.length * Math.min(1, 0.1 * r * r)));
-      // Keep labels about 12px on screen whatever the zoom.
-      var z = cy.zoom();
-      cy.style().selector("node").style({ "font-size": Math.max(4, 12 / z), "text-max-width": 160 / z, "text-margin-y": 3 / z })
-        .selector("edge").style({ "font-size": Math.max(3, 10 / z) }).update();
+      // Keep labels the size of body-small on screen whatever the zoom.
+      var z = cy.zoom(), bodyPx = fontPx("body-small");
+      cy.style().selector("node").style({ "font-size": Math.max(4, bodyPx / z), "text-max-width": 160 / z, "text-margin-y": 3 / z })
+        .selector("edge").style({ "font-size": Math.max(3, fontPx("label-small") / z) }).update();
       cy.batch(function () {
         cy.nodes().removeClass("lbl");
         vis.slice(0, budget).addClass("lbl");
