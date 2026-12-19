@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## v0.15.0 - 2026-12-19
+
+The web UI is restyled to material-you-compact.
+
 ### Changed
 
 - Web UI: restyled to material-you-compact. Compact space, shape and type tokens, one 600px breakpoint, tables scrolling in their own box and inputs of at least 16px on a phone, so no page overflows at 360px. Colours are static Material 3 roles from the seed `#1F6F78` (light, dark, high contrast), fonts are Google Sans Flex and Google Sans Code replacing Inter and JetBrains Mono, and `/static` assets carry a content hash in the URL so a deploy is never held back by the hour of caching. Search hits keep their snippets and are exempt from the 72px row height.
