@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## v0.17.0
+
+### Added
+
+- View endpoints on a second listener, `views.listen` (default `127.0.0.1:8081`, checked like `server.listen`), behind the same bearer authentication and tenant header as `/api/v1`: `GET /views/graph`, `POST /views/search`, `GET /views/document/{collection}/{path...}` and `GET /views/graph-style` return render-ready JSON built by the same code as the web pages. The chart names the port `views` (`service.viewsPort`, 8081) and the ingress does not route it.
+
 ## v0.16.0
 
 ### Added

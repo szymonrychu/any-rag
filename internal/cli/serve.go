@@ -49,6 +49,11 @@ func newServeCmd(deps *rootDeps) *cobra.Command {
 			if err := api.CheckBind(cfg.Server.Listen, cfg.Auth.OIDC.Issuer != "", insecure); err != nil {
 				return &ConfigError{Err: err}
 			}
+			if cfg.Views.Listen != "" {
+				if err := api.CheckBind(cfg.Views.Listen, cfg.Auth.OIDC.Issuer != "", insecure); err != nil {
+					return &ConfigError{Err: err}
+				}
+			}
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
 			return runServe(ctx, cmd, cfg, deps)
@@ -142,6 +147,16 @@ func runServe(ctx context.Context, cmd *cobra.Command, cfg *config.Config, deps 
 		msrv := &http.Server{Handler: mmux, ReadHeaderTimeout: 10 * time.Second}
 		go func() { _ = msrv.Serve(mln) }()
 		defer func() { _ = msrv.Close() }()
+	}
+	if cfg.Server.Has(config.RoleAPI) && cfg.Views.Listen != "" {
+		vln, err := net.Listen("tcp", cfg.Views.Listen)
+		if err != nil {
+			return err
+		}
+		vsrv := &http.Server{Handler: web.NewViews(web.Options{Service: e, Auth: authn, Resource: o.Resource, Log: log}), ReadHeaderTimeout: 10 * time.Second}
+		go func() { _ = vsrv.Serve(vln) }()
+		defer func() { _ = vsrv.Close() }()
+		log.Info("serving views", "addr", vln.Addr().String())
 	}
 	workers := make(chan error, 1)
 	if cfg.Server.Has(config.RoleWorker) {

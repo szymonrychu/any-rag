@@ -170,6 +170,10 @@
           "$ref": "#/$defs/Server",
           "description": "HTTP server."
         },
+        "views": {
+          "$ref": "#/$defs/Views",
+          "description": "View endpoints."
+        },
         "ui": {
           "$ref": "#/$defs/UI",
           "description": "Web UI."
@@ -638,6 +642,18 @@
       "additionalProperties": false,
       "type": "object",
       "description": "UI configures the web UI."
+    },
+    "Views": {
+      "properties": {
+        "listen": {
+          "type": "string",
+          "description": "Listen address of the view endpoints (JSON for the web pages' data, bearer authentication as /api/v1); empty turns them off.",
+          "default": "127.0.0.1:8081"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "description": "Views configures the view endpoints of serve."
     }
   }
 }

@@ -18,9 +18,9 @@ var allMethods = []rag.SearchMethod{rag.SearchVector, rag.SearchLexical, rag.Sea
 // via tells which retrieval methods found a hit and, for a graph hit, the
 // stored link that connected it to another hit of the same result list.
 type via struct {
-	Methods  []string
-	Relation rag.Relation
-	Seed     string
+	Methods  []string     `json:"methods"`
+	Relation rag.Relation `json:"relation,omitempty"`
+	Seed     string       `json:"seed,omitempty"`
 }
 
 func (v via) String() string {
@@ -154,11 +154,10 @@ func (h *handler) graphPage(p rag.Principal, w http.ResponseWriter, r *http.Requ
 	return nil
 }
 
-// graphJSON is the map of the most linked documents, or with q the subgraph
+// buildGraph is the map of the most linked documents, or with q the subgraph
 // of a search: a query node, an edge to each hit labelled with its methods
 // and the stored links among the hits.
-func (h *handler) graphJSON(p rag.Principal, w http.ResponseWriter, r *http.Request) error {
-	q := r.URL.Query()
+func (h *handler) buildGraph(ctx context.Context, p rag.Principal, q url.Values) (graphData, error) {
 	var cols []string
 	if c := q.Get("collection"); c != "" {
 		cols = []string{c}
@@ -167,11 +166,11 @@ func (h *handler) graphJSON(p rag.Principal, w http.ResponseWriter, r *http.Requ
 	if query := strings.TrimSpace(q.Get("q")); query != "" {
 		methods, err := methodsOf(q)
 		if err != nil {
-			return err
+			return out, err
 		}
-		hits, err := h.o.Service.Search(r.Context(), p, rag.SearchRequest{Query: query, Collections: cols, Methods: methods, Limit: 20})
+		hits, err := h.o.Service.Search(ctx, p, rag.SearchRequest{Query: query, Collections: cols, Methods: methods, Limit: 20})
 		if err != nil {
-			return err
+			return out, err
 		}
 		out.Nodes = append(out.Nodes, graphNode{ID: "query", Label: query})
 		seen, links := map[string]bool{}, map[string]bool{}
@@ -196,9 +195,9 @@ func (h *handler) graphJSON(p rag.Principal, w http.ResponseWriter, r *http.Requ
 		}
 	} else {
 		limit, _ := strconv.Atoi(q.Get("limit"))
-		g, err := h.o.Service.Graph(r.Context(), p, rag.GraphRequest{Collections: cols, Limit: limit})
+		g, err := h.o.Service.Graph(ctx, p, rag.GraphRequest{Collections: cols, Limit: limit})
 		if err != nil {
-			return err
+			return out, err
 		}
 		for _, n := range g.Nodes {
 			out.Nodes = append(out.Nodes, docNode(rag.DocRef{Collection: n.Collection, Path: n.Path}, n.Degree))
@@ -208,7 +207,16 @@ func (h *handler) graphJSON(p rag.Principal, w http.ResponseWriter, r *http.Requ
 		}
 	}
 	if q.Get("similar") != "0" {
-		h.addSimilar(r.Context(), p, &out)
+		h.addSimilar(ctx, p, &out)
+	}
+	return out, nil
+}
+
+// graphJSON serves buildGraph to the graph page.
+func (h *handler) graphJSON(p rag.Principal, w http.ResponseWriter, r *http.Request) error {
+	out, err := h.buildGraph(r.Context(), p, r.URL.Query())
+	if err != nil {
+		return err
 	}
 	w.Header().Set("Content-Type", "application/json")
 	return json.NewEncoder(w).Encode(out)

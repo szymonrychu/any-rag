@@ -17,14 +17,14 @@ const relatedShown = 4
 // Out means this document links to the other ("this builds_on other"), In
 // means the other links to this one ("other builds_on this").
 type Related struct {
-	Relation   rag.Relation
-	Out        bool
-	Ingest     bool
-	Collection string
-	Path       string
-	URL        string
+	Relation   rag.Relation `json:"relation"`
+	Out        bool         `json:"out"`
+	Ingest     bool         `json:"ingest"`
+	Collection string       `json:"collection"`
+	Path       string       `json:"path"`
+	URL        string       `json:"-"`
 	// Foreign marks a document of another collection than the shown one.
-	Foreign bool
+	Foreign bool `json:"foreign"`
 }
 
 // related turns the links touching self into one entry per other document,
@@ -75,6 +75,23 @@ func related(self rag.DocRef, links []rag.Link) []Related {
 func splitRelated(rs []Related, n int) (head, rest []Related) {
 	if len(rs) <= n {
 		return rs, nil
+	}
+	return rs[:n], rs[n:]
+}
+
+// hitRelated is how hit i was found and its related documents, the first
+// relatedShown and the rest.
+func hitRelated(hits []rag.SearchHit, i int) (v via, head, rest []Related) {
+	x := hits[i]
+	head, rest = splitRelated(related(rag.DocRef{Collection: x.Collection, Path: x.Path}, x.Links), relatedShown)
+	return viaOf(hits, i), head, rest
+}
+
+// splitDirections separates the output of related into outgoing and incoming.
+func splitDirections(rs []Related) (out, in []Related) {
+	n := slices.IndexFunc(rs, func(x Related) bool { return !x.Out })
+	if n < 0 {
+		n = len(rs)
 	}
 	return rs[:n], rs[n:]
 }
