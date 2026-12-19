@@ -254,7 +254,7 @@ Non-obvious decisions, newest last. Each entry: date, decision, why.
 
 ## 2026-12-13 advertised scopes (S-390)
 
-- PRM `scopes_supported` and the 401 `scope=` come from one constant, `api.Scopes` (openid profile email offline_access), because Claude Desktop requests every realm scope it can see unless told otherwise, and the `any-rag` Keycloak client has only these (an unlisted scope gives `invalid_scope`). Not configurable: the set is the OIDC client's, not the server's.
+- PRM `scopes_supported` and the 401 `scope=` come from one constant, `api.Scopes` (openid profile email), because Claude Desktop requests every realm scope it can see unless told otherwise, and the `any-rag` Keycloak client has only these (an unlisted scope gives `invalid_scope`). Not configurable: the set is the OIDC client's, not the server's.
 
 ## 2026-12-13 web UI design system
 

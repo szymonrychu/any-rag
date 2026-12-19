@@ -182,7 +182,7 @@ func TestServeWithIssuerRequiresTokens(t *testing.T) {
 	}
 	acme := tok("acme", "admins", "w", "r")
 
-	const challenge = `resource_metadata="https://rag.example.com/.well-known/oauth-protected-resource", scope="openid profile email offline_access"`
+	const challenge = `resource_metadata="https://rag.example.com/.well-known/oauth-protected-resource", scope="openid profile email"`
 	// A refused token also says error="invalid_token", no token does not.
 	for name, bad := range map[string]struct{ token, want string }{
 		"no token":       {"", `Bearer ` + challenge},

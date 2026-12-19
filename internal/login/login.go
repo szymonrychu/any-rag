@@ -16,8 +16,8 @@ import (
 	"golang.org/x/oauth2"
 )
 
-// Scopes requested at login: offline_access asks for a refresh token.
-var Scopes = []string{"openid", "offline_access"}
+// Scopes requested at login. offline_access is not requested: an offline token outlives Keycloak logout.
+var Scopes = []string{"openid"}
 
 // ErrLoginRequired means the cached credential cannot be used any more.
 var ErrLoginRequired = errors.New("login required: run 'any-rag login'")
