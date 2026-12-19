@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fixed
+
+- CI: the browser density check runs the CLI with `HOME` and `XDG_CONFIG_HOME` set to its temp directory and without `ANY_RAG_*` variables, so a local run never reads the user config or reaches a live instance.
+
 ## v0.17.0
 
 ### Added

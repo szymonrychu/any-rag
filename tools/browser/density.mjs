@@ -43,15 +43,18 @@ mkdirSync(docs);
 writeFileSync(path.join(docs, "alpha.md"), "# Alpha\n\nThe quick brown fox jumps over the lazy dog, and the dog does not mind.\n\n| a | b |\n| - | - |\n| one | two |\n");
 writeFileSync(path.join(docs, "beta.md"), "# Beta\n\nSee [alpha](alpha.md). A second document with a very long heading-less line that must wrap inside the page instead of pushing it wider than a phone.\n");
 
+const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("ANY_RAG_")));
+env.HOME = work;
+env.XDG_CONFIG_HOME = work;
 const run = (args) => new Promise((res, rej) => {
-  spawn(bin, args, { cwd: work, stdio: ["ignore", "inherit", "inherit"] })
+  spawn(bin, args, { cwd: work, env, stdio: ["ignore", "inherit", "inherit"] })
     .on("exit", (code) => (code === 0 ? res() : rej(new Error(`any-rag ${args.join(" ")} exited ${code}`))));
 });
 await run(["ingest", "--collection", "notes", "--meta", "topic=demo", docs]);
 
 const port = await freePort();
 const base = `http://127.0.0.1:${port}`;
-const srv = spawn(bin, ["ui", "--listen", `127.0.0.1:${port}`], { cwd: work, stdio: ["ignore", "inherit", "inherit"] });
+const srv = spawn(bin, ["ui", "--listen", `127.0.0.1:${port}`], { cwd: work, env, stdio: ["ignore", "inherit", "inherit"] });
 const stop = () => { srv.kill(); embedder.close(); rmSync(dir, { recursive: true, force: true }); };
 
 async function ready() {
