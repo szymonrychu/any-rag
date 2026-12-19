@@ -6,11 +6,14 @@ package web
 import (
 	"bytes"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/subtle"
 	"embed"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"html/template"
 	"io/fs"
 	"log/slog"
@@ -78,16 +81,17 @@ func build(o Options, extra func(page pageRegistrar)) http.Handler {
 	if o.OIDC != nil {
 		o.Auth = o.OIDC.authenticator(o.Auth)
 	}
+	static, err := fs.Sub(staticFS, "static")
+	if err != nil {
+		panic(err)
+	}
 	h := &handler{o: o, tmpl: template.Must(template.New("").Funcs(template.FuncMap{
 		"collectionURL": collectionURL,
 		"uploadURL":     func(c string) string { return collectionURL(c) + "/upload" },
 		"jobURL":        jobURL,
 		"metaURL":       metaURL,
+		"asset":         assetURLs(static),
 	}).ParseFS(templateFS, "templates/*.html"))}
-	static, err := fs.Sub(staticFS, "static")
-	if err != nil {
-		panic(err)
-	}
 	mux := http.NewServeMux()
 	mux.Handle("GET /static/", http.StripPrefix("/static/", cached(http.FileServerFS(static))))
 	page := func(pattern string, f func(*handler, rag.Principal, http.ResponseWriter, *http.Request) error) {
@@ -116,6 +120,32 @@ func build(o Options, extra func(page pageRegistrar)) http.Handler {
 		root = o.OIDC.m.Middleware(mux) // one session resolution per request
 	}
 	return secure(root)
+}
+
+func assetURLs(static fs.FS) func(string) (string, error) {
+	sums := map[string]string{}
+	err := fs.WalkDir(static, ".", func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		b, err := fs.ReadFile(static, p)
+		if err != nil {
+			return err
+		}
+		sum := sha256.Sum256(b)
+		sums[p] = hex.EncodeToString(sum[:5])
+		return nil
+	})
+	if err != nil {
+		panic(err)
+	}
+	return func(name string) (string, error) {
+		v, ok := sums[name]
+		if !ok {
+			return "", fmt.Errorf("no static file %q", name)
+		}
+		return "/static/" + name + "?v=" + v, nil
+	}
 }
 
 func collectionURL(c string) string { return "/collections/" + url.PathEscape(c) }
