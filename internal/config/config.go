@@ -25,6 +25,7 @@ type Config struct {
 	Local       Local               `koanf:"local" yaml:"local"`             // Local command identity.
 	Remote      Remote              `koanf:"remote" yaml:"remote"`           // Remote instance.
 	Server      Server              `koanf:"server" yaml:"server"`           // HTTP server.
+	Views       Views               `koanf:"views" yaml:"views"`             // View endpoints.
 	UI          UI                  `koanf:"ui" yaml:"ui"`                   // Web UI.
 	Queue       Queue               `koanf:"queue" yaml:"queue"`             // Job queue.
 	Sync        Sync                `koanf:"sync" yaml:"sync"`               // Change feed.
@@ -180,6 +181,10 @@ type Metrics struct {
 	Listen  string `koanf:"listen" yaml:"listen"`   // Separate listen address for /metrics; empty serves it on the main listener.
 }
 
+type Views struct {
+	Listen string `koanf:"listen" yaml:"listen"` // Listen address of the view endpoints; empty turns them off. Served only with auth.oidc.issuer set or --insecure.
+}
+
 // UI configures the web UI.
 type UI struct {
 	SessionKey string `koanf:"session_key" yaml:"session_key"` // Secret that seals UI sessions and cookies, at least 32 characters. How long a web login lasts is decided by the identity provider, not here.
@@ -220,6 +225,7 @@ func Default() Config {
 		Log:      Log{Level: "info", Format: "text"},
 		Skills:   Skills{Instructions: true},
 		Auth:     Auth{Claims: Claims{Groups: "groups"}},
+		Views:    Views{Listen: ":8081"},
 		UI:       UI{SessionKey: varOpen + envSessionKey + "}"},
 	}
 }

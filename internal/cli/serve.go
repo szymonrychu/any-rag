@@ -51,7 +51,7 @@ func newServeCmd(deps *rootDeps) *cobra.Command {
 			}
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
-			return runServe(ctx, cmd, cfg, deps)
+			return runServe(ctx, cmd, cfg, deps, insecure)
 		},
 	}
 	cmd.Flags().StringVar(&listen, "listen", "", "listen address (overrides server.listen)")
@@ -59,7 +59,7 @@ func newServeCmd(deps *rootDeps) *cobra.Command {
 	return cmd
 }
 
-func runServe(ctx context.Context, cmd *cobra.Command, cfg *config.Config, deps *rootDeps) (err error) {
+func runServe(ctx context.Context, cmd *cobra.Command, cfg *config.Config, deps *rootDeps, insecure bool) (err error) {
 	log := NewLogger(cmd.ErrOrStderr(), cfg.Log.Level, cfg.Log.Format)
 	if cfg.Remote.URL != "" {
 		log.Warn("remote.url is ignored by serve: serve always uses its own database")
@@ -142,6 +142,20 @@ func runServe(ctx context.Context, cmd *cobra.Command, cfg *config.Config, deps 
 		msrv := &http.Server{Handler: mmux, ReadHeaderTimeout: 10 * time.Second}
 		go func() { _ = msrv.Serve(mln) }()
 		defer func() { _ = msrv.Close() }()
+	}
+	if cfg.Server.Has(config.RoleAPI) && cfg.Views.Listen != "" {
+		if cfg.Auth.OIDC.Issuer == "" && !insecure {
+			log.Info("views listener not started: it needs auth.oidc.issuer or --insecure")
+		} else {
+			vln, err := net.Listen("tcp", cfg.Views.Listen)
+			if err != nil {
+				return err
+			}
+			vsrv := &http.Server{Handler: web.NewViews(web.Options{Service: e, Auth: authn, Resource: o.Resource, Log: log}), ReadHeaderTimeout: 10 * time.Second}
+			go func() { _ = vsrv.Serve(vln) }()
+			defer func() { _ = vsrv.Close() }()
+			log.Info("serving views", "addr", vln.Addr().String())
+		}
 	}
 	workers := make(chan error, 1)
 	if cfg.Server.Has(config.RoleWorker) {

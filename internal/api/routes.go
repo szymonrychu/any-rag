@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"mime"
 	"mime/multipart"
 	"net/http"
@@ -104,6 +105,12 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 
 // failFor is fail with a 401 naming the metadata of res.
 func (s *Server) failFor(w http.ResponseWriter, r *http.Request, err error, res *ProtectedResource) {
+	Fail(w, r, err, res, s.o.Log)
+}
+
+func Invalid(msg string) error { return badRequest{msg} }
+
+func Fail(w http.ResponseWriter, r *http.Request, err error, res *ProtectedResource, log *slog.Logger) {
 	var br badRequest
 	var mf *rag.MetaFieldError
 	var tooBig *http.MaxBytesError
@@ -145,11 +152,11 @@ func (s *Server) failFor(w http.ResponseWriter, r *http.Request, err error, res 
 		if errors.As(err, &ue) {
 			reason = ue.Reason
 		}
-		s.o.Log.Debug("request unauthenticated", "reason", reason)
+		log.Debug("request unauthenticated", "reason", reason)
 	case http.StatusInternalServerError:
-		s.o.Log.Error("request failed", "error", err)
+		log.Error("request failed", "error", err)
 	default:
-		s.o.Log.Info("request rejected", "status", code, "error", err)
+		log.Info("request rejected", "status", code, "error", err)
 	}
 	writeJSON(w, code, map[string]string{"error": msg})
 }

@@ -53,6 +53,11 @@ func (c Config) Validate() error {
 	if c.Database.URL == "" {
 		bad("database.url: required")
 	}
+	if c.Views.Listen != "" {
+		if _, _, err := net.SplitHostPort(c.Views.Listen); err != nil {
+			bad("views.listen: %v", err)
+		}
+	}
 	names := make([]string, 0, len(c.Embedders))
 	for name := range c.Embedders {
 		names = append(names, name)
