@@ -642,134 +642,131 @@
 
 @media (prefers-contrast: more) {
   :root {
-    --md-sys-color-background: #f6fafa;
+    --md-sys-color-background: #ffffff;
     --md-sys-color-on-background: #000000;
-    --md-sys-color-surface: #f6fafa;
-    --md-sys-color-surface-dim: #d1dcdd;
-    --md-sys-color-surface-bright: #f6fafa;
+    --md-sys-color-surface: #ffffff;
+    --md-sys-color-surface-dim: #ffffff;
+    --md-sys-color-surface-bright: #ffffff;
     --md-sys-color-surface-container-lowest: #ffffff;
-    --md-sys-color-surface-container-low: #eef5f6;
-    --md-sys-color-surface-container: #e7eff0;
-    --md-sys-color-surface-container-high: #e1eaeb;
-    --md-sys-color-surface-container-highest: #dae4e6;
+    --md-sys-color-surface-container-low: #ffffff;
+    --md-sys-color-surface-container: #ffffff;
+    --md-sys-color-surface-container-high: #ffffff;
+    --md-sys-color-surface-container-highest: #ffffff;
     --md-sys-color-on-surface: #000000;
-    --md-sys-color-surface-variant: #dae4e6;
-    --md-sys-color-on-surface-variant: #1c2627;
-    --md-sys-color-inverse-surface: #0a0f10;
+    --md-sys-color-surface-variant: #ffffff;
+    --md-sys-color-on-surface-variant: #000000;
+    --md-sys-color-inverse-surface: #000000;
     --md-sys-color-inverse-on-surface: #ffffff;
-    --md-sys-color-outline: #3a4546;
-    --md-sys-color-outline-variant: #4a5455;
+    --md-sys-color-outline: #000000;
+    --md-sys-color-outline-variant: #000000;
     --md-sys-color-shadow: #000000;
-    --md-sys-color-scrim: #000000;
-    --md-sys-color-surface-tint: #00292d;
-    --md-sys-color-primary: #00292d;
-    --md-sys-color-on-primary: #a0e5ef;
-    --md-sys-color-primary-container: #005b64;
-    --md-sys-color-on-primary-container: #ffffff;
-    --md-sys-color-inverse-primary: #aef4fe;
-    --md-sys-color-secondary: #0e272b;
-    --md-sys-color-on-secondary: #c4dfe3;
-    --md-sys-color-secondary-container: #3e565a;
-    --md-sys-color-on-secondary-container: #ffffff;
-    --md-sys-color-tertiary: #00263f;
-    --md-sys-color-on-tertiary: #bdddff;
-    --md-sys-color-tertiary-container: #335573;
-    --md-sys-color-on-tertiary-container: #ffffff;
-    --md-sys-color-error: #510007;
-    --md-sys-color-on-error: #ffcfcb;
-    --md-sys-color-error-container: #972b2b;
-    --md-sys-color-on-error-container: #ffffff;
-    --md-sys-color-primary-fixed: #005b64;
-    --md-sys-color-primary-fixed-dim: #004e56;
+    --md-sys-color-scrim: #ffffff;
+    --md-sys-color-surface-tint: #1f4fbf;
+    --md-sys-color-primary: #1f4fbf;
+    --md-sys-color-on-primary: #ffffff;
+    --md-sys-color-primary-container: #ffffff;
+    --md-sys-color-on-primary-container: #000000;
+    --md-sys-color-inverse-primary: #ffffff;
+    --md-sys-color-secondary: #7a2fa0;
+    --md-sys-color-on-secondary: #ffffff;
+    --md-sys-color-secondary-container: #ffffff;
+    --md-sys-color-on-secondary-container: #000000;
+    --md-sys-color-tertiary: #1a7f2e;
+    --md-sys-color-on-tertiary: #ffffff;
+    --md-sys-color-tertiary-container: #ffffff;
+    --md-sys-color-on-tertiary-container: #000000;
+    --md-sys-color-error: #c41e1e;
+    --md-sys-color-on-error: #ffffff;
+    --md-sys-color-error-container: #ffffff;
+    --md-sys-color-on-error-container: #000000;
+    --md-sys-color-primary-fixed: #1f4fbf;
+    --md-sys-color-primary-fixed-dim: #1f4fbf;
     --md-sys-color-on-primary-fixed: #ffffff;
     --md-sys-color-on-primary-fixed-variant: #ffffff;
-    --md-sys-color-secondary-fixed: #3e565a;
-    --md-sys-color-secondary-fixed-dim: #324a4e;
+    --md-sys-color-secondary-fixed: #7a2fa0;
+    --md-sys-color-secondary-fixed-dim: #7a2fa0;
     --md-sys-color-on-secondary-fixed: #ffffff;
     --md-sys-color-on-secondary-fixed-variant: #ffffff;
-    --md-sys-color-tertiary-fixed: #335573;
-    --md-sys-color-tertiary-fixed-dim: #264966;
+    --md-sys-color-tertiary-fixed: #1a7f2e;
+    --md-sys-color-tertiary-fixed-dim: #1a7f2e;
     --md-sys-color-on-tertiary-fixed: #ffffff;
     --md-sys-color-on-tertiary-fixed-variant: #ffffff;
-    --app-color-needs-you: #6d3a00;
+    --app-color-needs-you: #d9530f;
     --app-color-on-needs-you: #ffffff;
-    --app-color-needs-you-container: #ffe3cf;
+    --app-color-needs-you-container: #ffffff;
     --app-color-on-needs-you-container: #000000;
-    --app-color-added: #00513d;
+    --app-color-added: #1a7f2e;
     --app-color-on-added: #ffffff;
-    --app-color-added-container: #99fbd7;
+    --app-color-added-container: #ffffff;
     --app-color-on-added-container: #000000;
-    --app-color-removed: #851c47;
+    --app-color-removed: #c41e1e;
     --app-color-on-removed: #ffffff;
-    --app-color-removed-container: #ffe1e7;
+    --app-color-removed-container: #ffffff;
     --app-color-on-removed-container: #000000;
   }
 }
-
-@media (prefers-color-scheme: dark) and (prefers-contrast: more) {
-  :root {
-    --md-sys-color-background: #0a0f10;
-    --md-sys-color-on-background: #ffffff;
-    --md-sys-color-surface: #0a0f10;
-    --md-sys-color-surface-dim: #0a0f10;
-    --md-sys-color-surface-bright: #242e2f;
-    --md-sys-color-surface-container-lowest: #000000;
-    --md-sys-color-surface-container-low: #0e1415;
-    --md-sys-color-surface-container: #131b1c;
-    --md-sys-color-surface-container-high: #192122;
-    --md-sys-color-surface-container-highest: #1e2729;
-    --md-sys-color-on-surface: #ffffff;
-    --md-sys-color-surface-variant: #1e2729;
-    --md-sys-color-on-surface-variant: #dde7e9;
-    --md-sys-color-inverse-surface: #f6fafa;
-    --md-sys-color-inverse-on-surface: #000000;
-    --md-sys-color-outline: #b0bbbc;
-    --md-sys-color-outline-variant: #9ba6a7;
-    --md-sys-color-shadow: #000000;
-    --md-sys-color-scrim: #000000;
-    --md-sys-color-surface-tint: #bbeef6;
-    --md-sys-color-primary: #bbeef6;
-    --md-sys-color-on-primary: #003137;
-    --md-sys-color-primary-container: #7aacb3;
-    --md-sys-color-on-primary-container: #000000;
-    --md-sys-color-inverse-primary: #003f45;
-    --md-sys-color-secondary: #d0eaee;
-    --md-sys-color-on-secondary: #173033;
-    --md-sys-color-secondary-container: #8ea8ac;
-    --md-sys-color-on-secondary-container: #000000;
-    --md-sys-color-tertiary: #d3e8ff;
-    --md-sys-color-on-tertiary: #042e4a;
-    --md-sys-color-tertiary-container: #b8dbfe;
-    --md-sys-color-on-tertiary-container: #00243c;
-    --md-sys-color-error: #ffdedb;
-    --md-sys-color-on-error: #60000a;
-    --md-sys-color-error-container: #ff7c76;
-    --md-sys-color-on-error-container: #000000;
-    --md-sys-color-primary-fixed: #b8ebf3;
-    --md-sys-color-primary-fixed-dim: #aadde5;
-    --md-sys-color-on-primary-fixed: #000000;
-    --md-sys-color-on-primary-fixed-variant: #002428;
-    --md-sys-color-secondary-fixed: #cde7eb;
-    --md-sys-color-secondary-fixed-dim: #bfd9dd;
-    --md-sys-color-on-secondary-fixed: #000000;
-    --md-sys-color-on-secondary-fixed-variant: #092326;
-    --md-sys-color-tertiary-fixed: #b8dbfe;
-    --md-sys-color-tertiary-fixed-dim: #abcdf0;
-    --md-sys-color-on-tertiary-fixed: #000000;
-    --md-sys-color-on-tertiary-fixed-variant: #001627;
-    --app-color-needs-you: #ffdcc2;
-    --app-color-on-needs-you: #2e1500;
-    --app-color-needs-you-container: #4c2700;
-    --app-color-on-needs-you-container: #ffffff;
-    --app-color-added: #93f5d2;
-    --app-color-on-added: #002117;
-    --app-color-added-container: #003829;
-    --app-color-on-added-container: #ffffff;
-    --app-color-removed: #ffd9e1;
-    --app-color-on-removed: #3f001c;
-    --app-color-removed-container: #650030;
-    --app-color-on-removed-container: #ffffff;
-  }
+:root[data-contrast="epaper"] {
+  --md-sys-color-background: #ffffff;
+  --md-sys-color-on-background: #000000;
+  --md-sys-color-surface: #ffffff;
+  --md-sys-color-surface-dim: #ffffff;
+  --md-sys-color-surface-bright: #ffffff;
+  --md-sys-color-surface-container-lowest: #ffffff;
+  --md-sys-color-surface-container-low: #ffffff;
+  --md-sys-color-surface-container: #ffffff;
+  --md-sys-color-surface-container-high: #ffffff;
+  --md-sys-color-surface-container-highest: #ffffff;
+  --md-sys-color-on-surface: #000000;
+  --md-sys-color-surface-variant: #ffffff;
+  --md-sys-color-on-surface-variant: #000000;
+  --md-sys-color-inverse-surface: #000000;
+  --md-sys-color-inverse-on-surface: #ffffff;
+  --md-sys-color-outline: #000000;
+  --md-sys-color-outline-variant: #000000;
+  --md-sys-color-shadow: #000000;
+  --md-sys-color-scrim: #ffffff;
+  --md-sys-color-surface-tint: #1f4fbf;
+  --md-sys-color-primary: #1f4fbf;
+  --md-sys-color-on-primary: #ffffff;
+  --md-sys-color-primary-container: #ffffff;
+  --md-sys-color-on-primary-container: #000000;
+  --md-sys-color-inverse-primary: #ffffff;
+  --md-sys-color-secondary: #7a2fa0;
+  --md-sys-color-on-secondary: #ffffff;
+  --md-sys-color-secondary-container: #ffffff;
+  --md-sys-color-on-secondary-container: #000000;
+  --md-sys-color-tertiary: #1a7f2e;
+  --md-sys-color-on-tertiary: #ffffff;
+  --md-sys-color-tertiary-container: #ffffff;
+  --md-sys-color-on-tertiary-container: #000000;
+  --md-sys-color-error: #c41e1e;
+  --md-sys-color-on-error: #ffffff;
+  --md-sys-color-error-container: #ffffff;
+  --md-sys-color-on-error-container: #000000;
+  --md-sys-color-primary-fixed: #1f4fbf;
+  --md-sys-color-primary-fixed-dim: #1f4fbf;
+  --md-sys-color-on-primary-fixed: #ffffff;
+  --md-sys-color-on-primary-fixed-variant: #ffffff;
+  --md-sys-color-secondary-fixed: #7a2fa0;
+  --md-sys-color-secondary-fixed-dim: #7a2fa0;
+  --md-sys-color-on-secondary-fixed: #ffffff;
+  --md-sys-color-on-secondary-fixed-variant: #ffffff;
+  --md-sys-color-tertiary-fixed: #1a7f2e;
+  --md-sys-color-tertiary-fixed-dim: #1a7f2e;
+  --md-sys-color-on-tertiary-fixed: #ffffff;
+  --md-sys-color-on-tertiary-fixed-variant: #ffffff;
+  --app-color-needs-you: #d9530f;
+  --app-color-on-needs-you: #ffffff;
+  --app-color-needs-you-container: #ffffff;
+  --app-color-on-needs-you-container: #000000;
+  --app-color-added: #1a7f2e;
+  --app-color-on-added: #ffffff;
+  --app-color-added-container: #ffffff;
+  --app-color-on-added-container: #000000;
+  --app-color-removed: #c41e1e;
+  --app-color-on-removed: #ffffff;
+  --app-color-removed-container: #ffffff;
+  --app-color-on-removed-container: #000000;
 }
 /* design:colour:end */
 
@@ -953,3 +950,21 @@ dd { overflow-wrap: anywhere; }
   main > form.sq input[type=search], .gbar input[type=search], .tenant select { font-size: 1rem; }
   .gbar input[type=search] { width: 100%; }
 }
+
+@media (prefers-contrast: more) {
+  :root { color-scheme: only light; }
+  *, ::before, ::after { transition: none; animation: none; scroll-behavior: auto; box-shadow: none; }
+  pre, input, select, textarea, button, .btn, fieldset, table, th, td, .panel, #graph, .hit, .src, kbd, .side, .tenant, .pills { border-width: 2px; }
+  .nav a.on { border-left: 4px solid var(--ink); }
+  :focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
+  a { text-decoration: underline; text-decoration-thickness: 2px; }
+  .pills label:has(:checked) { background: var(--accent); color: var(--accent-ink); }
+}
+
+:root[data-contrast="epaper"] { color-scheme: only light; }
+:root[data-contrast="epaper"] *, :root[data-contrast="epaper"] ::before, :root[data-contrast="epaper"] ::after { transition: none; animation: none; scroll-behavior: auto; box-shadow: none; }
+:root[data-contrast="epaper"] pre, :root[data-contrast="epaper"] input, :root[data-contrast="epaper"] select, :root[data-contrast="epaper"] textarea, :root[data-contrast="epaper"] button, :root[data-contrast="epaper"] .btn, :root[data-contrast="epaper"] fieldset, :root[data-contrast="epaper"] table, :root[data-contrast="epaper"] th, :root[data-contrast="epaper"] td, :root[data-contrast="epaper"] .panel, :root[data-contrast="epaper"] #graph, :root[data-contrast="epaper"] .hit, :root[data-contrast="epaper"] .src, :root[data-contrast="epaper"] kbd, :root[data-contrast="epaper"] .side, :root[data-contrast="epaper"] .tenant, :root[data-contrast="epaper"] .pills { border-width: 2px; }
+:root[data-contrast="epaper"] .nav a.on { border-left: 4px solid var(--ink); }
+:root[data-contrast="epaper"] :focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
+:root[data-contrast="epaper"] a { text-decoration: underline; text-decoration-thickness: 2px; }
+:root[data-contrast="epaper"] .pills label:has(:checked) { background: var(--accent); color: var(--accent-ink); }
