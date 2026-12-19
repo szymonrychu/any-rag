@@ -4,6 +4,8 @@
 
 ### Changed
 
+- Web UI: restyled to material-you-compact. Compact space, shape and type tokens, one 600px breakpoint, tables scrolling in their own box and inputs of at least 16px on a phone, so no page overflows at 360px. Colours are static Material 3 roles from the seed `#1F6F78` (light, dark, high contrast), fonts are Google Sans Flex and Google Sans Code replacing Inter and JetBrains Mono, and `/static` assets carry a content hash in the URL so a deploy is never held back by the hour of caching. Search hits keep their snippets and are exempt from the 72px row height.
+- CI: a `browser` job and `mise run test:browser` check the pages at 360, 768 and 1280px in chromium (no overflow, row height, input size, no console or CSP errors), and `mise run lint` runs `scripts/check-design.sh` (no hex outside the colour block, no px font sizes).
 - Docs: the any-sdd guide describes the per-card and per-task documents, ids and links, all `sdd_kind` values and meta keys, archive and stale removal, and that search hits carry no meta.
 
 ## v0.14.0 - 2026-12-16
