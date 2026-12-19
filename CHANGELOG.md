@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- Docs: the any-sdd guide describes the per-card and per-task documents, ids and links, all `sdd_kind` values and meta keys, archive and stale removal, and that search hits carry no meta.
+
 ## v0.14.0 - 2026-12-16
 
 The web UI login and the CLI login now last as long as the identity provider says, and a long-running client keeps working.
