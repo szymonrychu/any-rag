@@ -56,7 +56,7 @@ const stop = () => { srv.kill(); embedder.close(); rmSync(dir, { recursive: true
 
 async function ready() {
   for (let i = 0; i < 300; i++) {
-    try { if ((await fetch(base + "/collections")).ok) return; } catch { /* not yet */ }
+    try { if ((await fetch(base + "/collections")).ok) return; } catch {}
     await new Promise((r) => setTimeout(r, 100));
   }
   throw new Error("ui not ready");

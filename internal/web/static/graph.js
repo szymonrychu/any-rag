@@ -147,7 +147,7 @@
       pending = false;
       var r = cy.zoom() / baseZoom, vis = ranked.filter(":visible");
       var budget = r >= 2.5 ? vis.length : Math.max(8, Math.round(vis.length * Math.min(1, 0.1 * r * r)));
-      // Keep labels the size of body-small on screen whatever the zoom.
+      // Keep labels about 12px on screen whatever the zoom.
       var z = cy.zoom(), bodyPx = fontPx("body-small");
       cy.style().selector("node").style({ "font-size": Math.max(4, bodyPx / z), "text-max-width": 160 / z, "text-margin-y": 3 / z })
         .selector("edge").style({ "font-size": Math.max(3, fontPx("label-small") / z) }).update();
