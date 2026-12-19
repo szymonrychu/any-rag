@@ -110,6 +110,23 @@ try {
     for (const p of problems) failures.push(`${width}px: ${p}`);
     await page.close();
   }
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  const epaper = () => page.evaluate(() => {
+    const b = document.querySelector("button");
+    return { contrast: document.documentElement.dataset.contrast, color: getComputedStyle(document.body).color, bg: getComputedStyle(document.body).backgroundColor, td: b ? getComputedStyle(b).transitionDuration : "" };
+  });
+  await page.goto(base + "/search?theme=epaper", { waitUntil: "networkidle" });
+  const on = await epaper();
+  if (on.contrast !== "epaper") failures.push(`epaper: data-contrast ${on.contrast}, want epaper`);
+  if (on.color !== "rgb(0, 0, 0)" || on.bg !== "rgb(255, 255, 255)") failures.push(`epaper: body ${on.color} on ${on.bg}`);
+  if (on.td !== "0s") failures.push(`epaper: button transition-duration ${on.td}`);
+  await page.goto(base + "/search", { waitUntil: "networkidle" });
+  const kept = await epaper();
+  if (kept.contrast !== "epaper") failures.push(`epaper: not persisted, data-contrast ${kept.contrast}`);
+  await page.goto(base + "/search?theme=standard", { waitUntil: "networkidle" });
+  const off = await epaper();
+  if (off.contrast !== undefined) failures.push(`epaper: theme=standard left data-contrast ${off.contrast}`);
+  await page.close();
 } finally {
   if (browser) await browser.close();
   stop();

@@ -280,3 +280,4 @@ Non-obvious decisions, newest last. Each entry: date, decision, why.
 - 2026-12-19: diagrams are drawn with mermaid's render() and the SVG is styled through an adopted stylesheet plus setProperty (approach C), so the CSP needs no change (no inline style attribute, no unsafe-*).
 - 2026-12-19: `mermaid-init.js` and `mermaid.min.js` (13.0.0) are byte-identical copies of any-sdd's; change them in both repos together.
 - 2026-12-19: the two-week release floor was waived by the owner for mermaid 13.0.0.
+- 2026-12-19: e-paper replaces `prefers-contrast: more` in the web UI (white, black, six accents, no yellow, 2px borders, no motion); it also applies under `:root[data-contrast="epaper"]`, set by `static/theme.js` from `?theme=epaper`, kept in localStorage `any.theme.v1`, cleared by `?theme=standard`. Duplicated rule blocks (media and attribute) are deliberate: CSS cannot share one rule between a media query and a selector.
