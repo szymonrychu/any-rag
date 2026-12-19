@@ -6,21 +6,22 @@
 
 - E-paper mode for colour e-ink screens: black text on white, six-colour accents, 2px borders, no motion or shadows, light only. It replaces the `prefers-contrast: more` styling and also turns on with `?theme=epaper`, kept in the browser (`any.theme.v1`) until `?theme=standard`.
 
+## v0.19.0 - 2026-12-19
+
+### Security
+
+- Keycloak logout now ends access: the CLI login no longer requests `offline_access`, the protected resource metadata and the 401 `WWW-Authenticate` scope no longer advertise it (an offline token survives logout), and the bearer verifier rejects tokens whose `typ` claim is not `Bearer` (an ID token is not an access token).
+
 ## v0.18.0
 
 ### Added
 
 - `GET /views/document/{collection}/{path...}` returns `write_groups` next to `read_groups`.
+- The document page draws each ```mermaid fence as a diagram under the fence, in the browser; the Markdown source view stays unchanged.
 
 ### Fixed
 
 - CI: the browser density check runs the CLI with `HOME` and `XDG_CONFIG_HOME` set to its temp directory and without `ANY_RAG_*` variables, so a local run never reads the user config or reaches a live instance.
-
-## v0.18.0
-
-### Added
-
-- The document page draws each ```mermaid fence as a diagram under the fence, in the browser; the Markdown source view stays unchanged.
 
 ## v0.17.0
 
