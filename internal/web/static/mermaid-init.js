@@ -52,27 +52,26 @@
   }
 
   function adopt(svg) {
-    var doc = new DOMParser().parseFromString(svg, "image/svg+xml");
+    var safe = svg
+      .replace(/<(\/?)style\b/g, "<$1mstyle")
+      .replace(/<[a-zA-Z][^>]*>/g, function (tag) { return tag.replace(/(\s)style=/g, "$1data-mstyle="); });
+    var doc = new DOMParser().parseFromString(safe, "image/svg+xml");
     var root = doc.documentElement;
     if (!root || root.nodeName === "parsererror" || doc.querySelector("parsererror")) throw new Error("bad svg");
     var sheets = [];
-    root.querySelectorAll("style").forEach(function (s) {
+    root.querySelectorAll("mstyle").forEach(function (s) {
       var cs = new CSSStyleSheet();
       cs.replaceSync(s.textContent);
       sheets.push(cs);
       s.remove();
     });
-    var saved = [];
-    [root].concat(Array.prototype.slice.call(root.querySelectorAll("[style]"))).forEach(function (el) {
-      if (el.hasAttribute("style")) {
-        saved.push([el, el.getAttribute("style")]);
-        el.removeAttribute("style");
+    var node = document.importNode(root, true);
+    [node].concat(Array.prototype.slice.call(node.querySelectorAll("[data-mstyle]"))).forEach(function (el) {
+      if (el.hasAttribute("data-mstyle")) {
+        style(el, el.getAttribute("data-mstyle"));
+        el.removeAttribute("data-mstyle");
       }
     });
-    var orig = [root].concat(Array.prototype.slice.call(root.querySelectorAll("*")));
-    var node = document.importNode(root, true);
-    var copy = [node].concat(Array.prototype.slice.call(node.querySelectorAll("*")));
-    saved.forEach(function (p) { style(copy[orig.indexOf(p[0])], p[1]); });
     document.adoptedStyleSheets = document.adoptedStyleSheets.concat(sheets);
     return node;
   }
