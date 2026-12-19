@@ -1,6 +1,7 @@
 import { chromium } from "playwright-core";
 import { spawn, spawnSync } from "node:child_process";
-import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import http from "node:http";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -20,7 +21,23 @@ const freePort = () => new Promise((res, rej) => {
 const dir = mkdtempSync(path.join(os.tmpdir(), "any-rag-density-"));
 const work = path.join(dir, "work");
 mkdirSync(path.join(work, ".any-rag"), { recursive: true });
-cpSync(path.join(example, ".any-rag", "config.yaml"), path.join(work, ".any-rag", "config.yaml"));
+
+const embedPort = await freePort();
+const embedder = http.createServer((req, res) => {
+  let body = "";
+  req.on("data", (c) => { body += c; });
+  req.on("end", () => {
+    const input = [].concat(JSON.parse(body).input);
+    res.setHeader("Content-Type", "application/json");
+    res.end(JSON.stringify({ object: "list", model: "stub", data: input.map((t, i) => ({ object: "embedding", index: i, embedding: [1, t.length % 7 + 1] })), usage: { prompt_tokens: 1, total_tokens: 1 } }));
+  });
+});
+await new Promise((r) => embedder.listen(embedPort, "127.0.0.1", r));
+const config = readFileSync(path.join(example, ".any-rag", "config.yaml"), "utf8").replace(
+  /embedders:\n  minilm:\n    kind: local\n    model: [^\n]+\n/,
+  `embedders:\n  minilm:\n    kind: openai\n    base_url: http://127.0.0.1:${embedPort}/v1\n    model: stub\n    dimensions: 2\n    api_key: stub\n`,
+);
+writeFileSync(path.join(work, ".any-rag", "config.yaml"), config);
 const docs = path.join(dir, "docs");
 mkdirSync(docs);
 writeFileSync(path.join(docs, "alpha.md"), "# Alpha\n\nThe quick brown fox jumps over the lazy dog, and the dog does not mind.\n\n| a | b |\n| - | - |\n| one | two |\n");
@@ -30,13 +47,12 @@ const run = (args) => {
   const r = spawnSync(bin, args, { cwd: work, stdio: ["ignore", "inherit", "inherit"] });
   if (r.status !== 0) throw new Error(`any-rag ${args.join(" ")} exited ${r.status}`);
 };
-run(["models", "pull"]);
 run(["ingest", "--collection", "notes", docs]);
 
 const port = await freePort();
 const base = `http://127.0.0.1:${port}`;
 const srv = spawn(bin, ["ui", "--listen", `127.0.0.1:${port}`], { cwd: work, stdio: ["ignore", "inherit", "inherit"] });
-const stop = () => { srv.kill(); rmSync(dir, { recursive: true, force: true }); };
+const stop = () => { srv.kill(); embedder.close(); rmSync(dir, { recursive: true, force: true }); };
 
 async function ready() {
   for (let i = 0; i < 300; i++) {
