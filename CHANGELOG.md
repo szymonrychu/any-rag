@@ -12,6 +12,12 @@
 
 - CI: the browser density check runs the CLI with `HOME` and `XDG_CONFIG_HOME` set to its temp directory and without `ANY_RAG_*` variables, so a local run never reads the user config or reaches a live instance.
 
+## v0.18.0
+
+### Added
+
+- The document page draws each ```mermaid fence as a diagram under the fence, in the browser; the Markdown source view stays unchanged.
+
 ## v0.17.0
 
 ### Added
