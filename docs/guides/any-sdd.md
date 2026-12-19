@@ -10,7 +10,7 @@ any-sdd uploads to `POST /api/v1/collections/<collection>/documents` as its serv
 |---|---|---|
 | `specs/<name>/index.md` | `index` | title with the spec id, tenant, status, progress, approval, a graph, the list of documents with links, the decisions and the spec comments |
 | `specs/<name>/plan.md` | `plan` | outline of the plan: card titles with ids and links |
-| `specs/<name>/research-<topic>.md` | `research` | outline of one research topic (`research.md` for a research document without topic) |
+| `specs/<name>/research-<topic>.md` | `research` | outline of one research topic (`<topic>` is a slug of the topic: lowercase letters and digits, runs of anything else joined by `-`; `research.md` for a research document without topic) |
 | `specs/<name>/impl-plan.md` | `impl_plan` | outline of the implementation plan |
 | `specs/<name>/retro.md` | `retro` | outline of the retro |
 | `specs/<name>/<kind>.md` | `<kind>` | outline of a custom kind (for example `adr`, `runbook`) |
@@ -18,7 +18,7 @@ any-sdd uploads to `POST /api/v1/collections/<collection>/documents` as its serv
 | `specs/<name>/tasks.md` | `tasks` | the list of tasks with status and links |
 | `specs/<name>/tasks/T-<n>.md` | `task` | one task with its comments |
 
-`<kind-file>` is the file name of the kind without `.md` (`plan`, `research-<topic>`, `impl-plan`, `retro` or the custom kind). Every card and task is its own document, so a large spec does not hit the `max_per_document` cap of search, and a hit is one card.
+A kind file is an outline when the kind has a card tree; a kind with published versions but no card tree holds its published body instead. `<kind-file>` is the file name of the kind without `.md` (`plan`, `research-<topic>`, `impl-plan`, `retro` or the custom kind). Every card and task is its own document, so a large spec does not hit the `max_per_document` cap of search, and a hit is one card.
 
 Every document names its ids in the text: the spec id (`S-12`), the card id (`(card 345)` in the heading), the task id (`T-7`), the tenant, and the published version of the kind when there is one. The text also carries the link to the page of the any-sdd web UI it came from (for example `.../specs/S-12/outline/plan?card=345`), because search hits carry no meta. Comments are part of the index (spec comments) or of the task document (task comments), as `### Comment <id> by <author> on <date>`.
 
