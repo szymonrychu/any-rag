@@ -119,3 +119,52 @@ func TestTenantsAreSelectedByTokenGroupsAndIsolated(t *testing.T) {
 		t.Fatalf("mcp beta = %d %s, want only beta.md", code, b)
 	}
 }
+
+func TestTenantsEndpointListsGrantedTenants(t *testing.T) {
+	iss := authtest.New(t)
+	ctx := context.Background()
+	cfg := config.Default()
+	cfg.Database = config.Database{Driver: "sqlite", URL: "file:" + filepath.Join(t.TempDir(), "a.db")}
+	cfg.Embedders = map[string]config.Embedder{"e": {Kind: config.EmbedderKindLocal, Model: "m"}}
+	cfg.Collections = nil
+	cfg.Auth = config.Auth{OIDC: config.OIDC{Issuer: iss.URL, Audience: authtest.Audience}, Claims: config.Claims{Groups: "groups"}}
+	cfg.Tenancy.Tenants = []config.TenantConfig{
+		{Name: "default", Groups: []string{"rag-users"}},
+		{Name: "mtg", Groups: []string{"rag-mtg"}},
+		{Name: "other", Groups: []string{"rag-other"}},
+	}
+	gate := make(chan struct{})
+	close(gate)
+	e, err := engine.New(ctx, &cfg, engine.WithLocalFactory(func(config.Embedder) (embed.Embedder, error) { return slowEmbedder{gate}, nil }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = e.Close() })
+	get := func(defaultTenant string) string {
+		t.Helper()
+		tenancy := cfg.Tenancy
+		tenancy.DefaultTenant = defaultTenant
+		v, err := auth.New(ctx, cfg.Auth, tenancy, e.Resolve)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ts := httptest.NewServer(api.New(api.Options{Service: e, Auth: v.Authenticate, Tenants: v.ListTenants}).Handler())
+		defer ts.Close()
+		req, _ := http.NewRequest("GET", ts.URL+"/api/v1/tenants", nil)
+		req.Header.Set("Authorization", "Bearer "+iss.Token(t, map[string]any{"groups": []string{"rag-users", "rag-mtg"}}))
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		b, _ := io.ReadAll(resp.Body)
+		wantStatus(t, resp.StatusCode, b, http.StatusOK)
+		return strings.TrimSpace(string(b))
+	}
+	if got, want := get(""), `{"tenants":["default","mtg"],"default":""}`; got != want {
+		t.Fatalf("no default = %s, want %s", got, want)
+	}
+	if got, want := get("default"), `{"tenants":["default","mtg"],"default":"default"}`; got != want {
+		t.Fatalf("default configured = %s, want %s", got, want)
+	}
+}

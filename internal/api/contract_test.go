@@ -102,6 +102,7 @@ func TestOpenAPIContractHoldsForEveryRoute(t *testing.T) {
 	c.call("GET", "/readyz", "", nil, 200)
 	c.call("GET", "/.well-known/oauth-protected-resource", "", nil, 200)
 	c.call("GET", "/api/v1/whoami", "", nil, 200)
+	c.call("GET", "/api/v1/tenants", "", nil, 200)
 	c.call("GET", "/api/v1/collections", "", nil, 200)
 	c.call("POST", "/api/v1/collections", js, []byte(`{"name":"notes","embedder":"e"}`), 201)
 	c.call("POST", "/api/v1/collections", js, []byte(`{"name":"notes","embedder":"e"}`), 409)
