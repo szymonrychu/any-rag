@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v0.20.0 - 2026-12-19
+
 ### Added
 
 - E-paper mode for colour e-ink screens: black text on white, six-colour accents, 2px borders, no motion or shadows, light only. It replaces the `prefers-contrast: more` styling and also turns on with `?theme=epaper`, kept in the browser (`any.theme.v1`) until `?theme=standard`.
