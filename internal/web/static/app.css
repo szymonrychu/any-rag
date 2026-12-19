@@ -953,3 +953,5 @@ dd { overflow-wrap: anywhere; }
   main > form.sq input[type=search], .gbar input[type=search], .tenant select { font-size: 1rem; }
   .gbar input[type=search] { width: 100%; }
 }
+
+figure.mermaid { overflow: auto; max-width: 100%; margin: var(--app-space-4) 0; }

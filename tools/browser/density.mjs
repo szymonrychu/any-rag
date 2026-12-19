@@ -40,7 +40,8 @@ const config = readFileSync(path.join(example, ".any-rag", "config.yaml"), "utf8
 writeFileSync(path.join(work, ".any-rag", "config.yaml"), config);
 const docs = path.join(dir, "docs");
 mkdirSync(docs);
-writeFileSync(path.join(docs, "alpha.md"), "# Alpha\n\nThe quick brown fox jumps over the lazy dog, and the dog does not mind.\n\n| a | b |\n| - | - |\n| one | two |\n");
+const alpha = "# Alpha\n\nThe quick brown fox jumps over the lazy dog, and the dog does not mind.\n\n| a | b |\n| - | - |\n| one | two |\n\n```mermaid\nflowchart TD\n  A-->B\n```\n";
+writeFileSync(path.join(docs, "alpha.md"), alpha);
 writeFileSync(path.join(docs, "beta.md"), "# Beta\n\nSee [alpha](alpha.md). A second document with a very long heading-less line that must wrap inside the page instead of pushing it wider than a phone.\n");
 
 const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("ANY_RAG_")));
@@ -89,6 +90,19 @@ try {
         return { over: de.scrollWidth - de.clientWidth, row: tr ? tr.getBoundingClientRect().height : 0, fields };
       }, width <= 360);
       const at = `${width}px ${p}`;
+      if (p === "/documents/notes/alpha.md") {
+        await page.waitForSelector("figure.mermaid svg", { timeout: 10000 }).catch(() => {});
+        const d = await page.evaluate(() => {
+          const pre = document.querySelector("pre.src");
+          const fig = pre && pre.querySelectorAll("figure.mermaid");
+          const prev = fig && fig.length ? fig[0].previousElementSibling : null;
+          return { svgs: document.querySelectorAll("figure.mermaid svg").length, spans: document.querySelectorAll("pre.src span[data-n]").length, after: prev ? prev.textContent.trim() : "" };
+        });
+        if (d.svgs !== 1) failures.push(`${at}: ${d.svgs} mermaid svg, want 1`);
+        if (d.after !== "```") failures.push(`${at}: figure not after the closing fence`);
+        const lines = alpha.split("\n").length - 1;
+        if (d.spans !== lines) failures.push(`${at}: ${d.spans} source spans, want ${lines}`);
+      }
       if (m.over > 0) failures.push(`${at}: horizontal overflow ${m.over}px`);
       if (m.row > 72) failures.push(`${at}: first row ${m.row}px, max 72`);
       for (const f of m.fields) if (f < 16) failures.push(`${at}: field font ${f}px, min 16`);
