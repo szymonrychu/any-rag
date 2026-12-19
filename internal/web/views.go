@@ -288,7 +288,7 @@ func buildStyle() graphStyle {
 			{"edge", map[string]any{"width": 1, "line-color": "outline-variant", "target-arrow-color": "outline-variant", "target-arrow-shape": "triangle", "curve-style": "bezier", "opacity": 0.55}},
 			{"edge[?dashed]", map[string]any{"line-style": "dashed"}},
 			{`edge[kind = "query"]`, map[string]any{"line-style": "dotted", "target-arrow-shape": "none"}},
-			{`edge[kind = "similar"]`, map[string]any{"line-color": "tertiary", "target-arrow-shape": "none", "opacity": 0.3, "width": "mapData(score, 0.5, 1, 0.6, 2.1)", "ideal-edge-length": 140, "elasticity": 0.15}},
+			{`edge[kind = "similar"]`, map[string]any{"line-color": "tertiary", "target-arrow-shape": "none", "opacity": 0.3, "width": "mapData(score, 0.5, 1, 0.6, 2.1)"}},
 			{"edge:selected", map[string]any{"width": 2, "line-color": "primary", "target-arrow-color": "primary", "opacity": 1}},
 		},
 	}
