@@ -954,17 +954,21 @@ dd { overflow-wrap: anywhere; }
 @media (prefers-contrast: more) {
   :root { color-scheme: only light; }
   *, ::before, ::after { transition: none; animation: none; scroll-behavior: auto; box-shadow: none; }
-  pre, input, select, textarea, button, .btn, fieldset, table, th, td, .panel, #graph, .hit, .src, kbd, .side, .tenant, .pills { border-width: 2px; }
+  pre, input, select, textarea, button, .btn, fieldset, table, th, td, .panel, #graph, .hit, .src, kbd, .side, .tenant, .pills, .gbar input[type=search], main > form.sq input[type=search], .ginfo .nb li, .src span::before { border-width: 2px; }
   .nav a.on { border-left: 4px solid var(--ink); }
   :focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
   a { text-decoration: underline; text-decoration-thickness: 2px; }
-  .pills label:has(:checked) { background: var(--accent); color: var(--accent-ink); }
+  .pills label:has(:checked) { background: var(--accent); color: var(--accent-ink); box-shadow: none; }
+  .glegend, .glegend .lg[aria-pressed=false] { opacity: 1; }
+  .glegend .lg[aria-pressed=false] { border: 2px dashed currentColor; text-decoration: line-through; }
 }
 
 :root[data-contrast="epaper"] { color-scheme: only light; }
 :root[data-contrast="epaper"] *, :root[data-contrast="epaper"] ::before, :root[data-contrast="epaper"] ::after { transition: none; animation: none; scroll-behavior: auto; box-shadow: none; }
-:root[data-contrast="epaper"] pre, :root[data-contrast="epaper"] input, :root[data-contrast="epaper"] select, :root[data-contrast="epaper"] textarea, :root[data-contrast="epaper"] button, :root[data-contrast="epaper"] .btn, :root[data-contrast="epaper"] fieldset, :root[data-contrast="epaper"] table, :root[data-contrast="epaper"] th, :root[data-contrast="epaper"] td, :root[data-contrast="epaper"] .panel, :root[data-contrast="epaper"] #graph, :root[data-contrast="epaper"] .hit, :root[data-contrast="epaper"] .src, :root[data-contrast="epaper"] kbd, :root[data-contrast="epaper"] .side, :root[data-contrast="epaper"] .tenant, :root[data-contrast="epaper"] .pills { border-width: 2px; }
+:root[data-contrast="epaper"] pre, :root[data-contrast="epaper"] input, :root[data-contrast="epaper"] select, :root[data-contrast="epaper"] textarea, :root[data-contrast="epaper"] button, :root[data-contrast="epaper"] .btn, :root[data-contrast="epaper"] fieldset, :root[data-contrast="epaper"] table, :root[data-contrast="epaper"] th, :root[data-contrast="epaper"] td, :root[data-contrast="epaper"] .panel, :root[data-contrast="epaper"] #graph, :root[data-contrast="epaper"] .hit, :root[data-contrast="epaper"] .src, :root[data-contrast="epaper"] kbd, :root[data-contrast="epaper"] .side, :root[data-contrast="epaper"] .tenant, :root[data-contrast="epaper"] .pills, .gbar input[type=search], main > form.sq input[type=search], .ginfo .nb li, .src span::before { border-width: 2px; }
 :root[data-contrast="epaper"] .nav a.on { border-left: 4px solid var(--ink); }
 :root[data-contrast="epaper"] :focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
 :root[data-contrast="epaper"] a { text-decoration: underline; text-decoration-thickness: 2px; }
-:root[data-contrast="epaper"] .pills label:has(:checked) { background: var(--accent); color: var(--accent-ink); }
+:root[data-contrast="epaper"] .pills label:has(:checked) { background: var(--accent); color: var(--accent-ink); box-shadow: none; }
+:root[data-contrast="epaper"] .glegend, :root[data-contrast="epaper"] .glegend .lg[aria-pressed=false] { opacity: 1; }
+:root[data-contrast="epaper"] .glegend .lg[aria-pressed=false] { border: 2px dashed currentColor; text-decoration: line-through; }
