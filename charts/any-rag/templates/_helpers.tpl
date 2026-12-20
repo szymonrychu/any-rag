@@ -23,6 +23,10 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- if eq .Values.database.driver "sqlite" }}true{{ end -}}
 {{- end -}}
 
+{{- define "any-rag.feedOn" -}}
+{{- dig "tenancy" "feed" "url" "" .Values.config -}}
+{{- end -}}
+
 {{- define "any-rag.validate" -}}
 {{- if and (eq .Values.database.driver "postgres") (not .Values.secretEnv.databaseUrl.secretName) -}}
 {{- fail "database.driver postgres needs secretEnv.databaseUrl.secretName (a Secret holding the database URL)" -}}

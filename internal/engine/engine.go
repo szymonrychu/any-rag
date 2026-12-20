@@ -8,6 +8,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -40,6 +41,9 @@ type Engine struct {
 	metrics   *metrics.Metrics
 	spoolDir  string
 	fields    []rag.MetaField
+	cfg       *config.Config
+	mu        sync.Mutex
+	known     map[rag.TenantID]bool
 }
 
 var _ rag.Service = (*Engine)(nil)
@@ -126,7 +130,7 @@ func New(ctx context.Context, cfg *config.Config, opts ...Option) (*Engine, erro
 	}
 	e := &Engine{st: st, rules: rules, embedders: reg, spaces: map[rag.SpaceID]embed.Embedder{}, byName: map[string]rag.SpaceID{},
 		principal: resolveLocal(rules, cfg),
-		retention: cfg.Sync.TombstoneRetention, metrics: o.metrics, spoolDir: o.spoolDir, fields: metaFields(cfg.Meta)}
+		retention: cfg.Sync.TombstoneRetention, metrics: o.metrics, spoolDir: o.spoolDir, fields: metaFields(cfg.Meta), cfg: cfg, known: map[rag.TenantID]bool{}}
 	handlers := map[rag.JobKind]queue.Handler{
 		rag.JobEmbedDocument:     e.embedHandler,
 		rag.JobReembedCollection: e.embedHandler,
@@ -198,10 +202,7 @@ func (e *Engine) start(ctx context.Context, cfg *config.Config, noReconcile bool
 		}
 	}
 	for _, t := range tenants {
-		if err := e.reconcileCollections(ctx, cfg, system(t)); err != nil {
-			return err
-		}
-		if _, _, err := EnqueueRestamp(ctx, e.st, e.rules.For(t), system(t)); err != nil {
+		if err := e.prepareTenant(ctx, t); err != nil {
 			return err
 		}
 	}
@@ -209,6 +210,35 @@ func (e *Engine) start(ctx context.Context, cfg *config.Config, noReconcile bool
 		return err
 	}
 	return e.sweepPending(ctx)
+}
+
+func (e *Engine) prepareTenant(ctx context.Context, t rag.TenantID) error {
+	if err := e.reconcileCollections(ctx, e.cfg, system(t)); err != nil {
+		return err
+	}
+	if _, _, err := EnqueueRestamp(ctx, e.st, e.rules.For(t), system(t)); err != nil {
+		return err
+	}
+	e.mu.Lock()
+	e.known[t] = true
+	e.mu.Unlock()
+	return nil
+}
+
+func (e *Engine) SetTenants(ctx context.Context, tenants []config.TenantConfig) error {
+	for _, t := range tenants {
+		id := rag.TenantID(t.Name)
+		e.mu.Lock()
+		done := e.known[id]
+		e.mu.Unlock()
+		if done {
+			continue
+		}
+		if err := e.prepareTenant(ctx, id); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (e *Engine) reconcileCollections(ctx context.Context, cfg *config.Config, sys rag.Principal) error {

@@ -21,6 +21,7 @@ import (
 	"github.com/szymonrychu/any-rag/internal/mcpserver"
 	"github.com/szymonrychu/any-rag/internal/metrics"
 	"github.com/szymonrychu/any-rag/internal/rag"
+	"github.com/szymonrychu/any-rag/internal/tenancyfeed"
 	"github.com/szymonrychu/any-rag/internal/version"
 	"github.com/szymonrychu/any-rag/internal/web"
 )
@@ -90,6 +91,18 @@ func runServe(ctx context.Context, cmd *cobra.Command, cfg *config.Config, deps 
 		}
 		authn = v.Authenticate
 		o.Tenants = v.ListTenants
+		if feed := cfg.Tenancy.Feed; feed.URL != "" {
+			follower := tenancyfeed.New(feed, cfg.Tenancy.Tenants, func(ctx context.Context, tenants []config.TenantConfig) error {
+				if err := e.SetTenants(ctx, tenants); err != nil {
+					return err
+				}
+				v.SetTenants(tenants)
+				return nil
+			}, tenancyfeed.WithLogger(log))
+			fctx, stopFeed := context.WithCancel(ctx)
+			defer stopFeed()
+			go follower.Run(fctx)
+		}
 		o.Resource = api.NewProtectedResource(cfg.Server.PublicURL, iss)
 		if cfg.Server.Has(config.RoleUI) {
 			login, err = web.NewOIDC(ctx, web.OIDCConfig{

@@ -182,6 +182,31 @@ func (c Config) Validate() error {
 			bad("%s.%w", p, err)
 		}
 	}
+	if f := c.Tenancy.Feed; f.URL != "" {
+		if u, err := url.Parse(f.URL); err != nil || u.Host == "" || u.Scheme != "http" && u.Scheme != "https" {
+			bad("tenancy.feed.url: %q must be an http or https URL", f.URL)
+		}
+		if len(c.Tenancy.Tenants) == 0 {
+			bad("tenancy.feed.url: needs tenancy.tenants")
+		}
+		if f.TokenFile == "" {
+			bad("tenancy.feed.token_file: required with tenancy.feed.url")
+		}
+		if f.Every <= 0 {
+			bad("tenancy.feed.every: must be positive")
+		}
+		if f.Stale < f.Every {
+			bad("tenancy.feed.stale: must be at least tenancy.feed.every")
+		}
+		if len(f.Groups) == 0 || slices.Contains(f.Groups, rag.WildcardGroup) {
+			bad("tenancy.feed.groups: at least one group required, never %q", rag.WildcardGroup)
+		}
+		for _, id := range f.Reserved {
+			if !rag.TenantID(id).Valid() {
+				bad("tenancy.feed.reserved: %q must match %s", id, rag.TenantPattern)
+			}
+		}
+	}
 	if err := c.Access.Validate(); err != nil {
 		errs = append(errs, err)
 	}
