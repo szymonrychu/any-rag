@@ -21,6 +21,7 @@ import (
 type fakeFeed struct {
 	mu     sync.Mutex
 	ids    []string
+	raw    string
 	status int
 	auth   string
 }
@@ -37,6 +38,10 @@ func (f *fakeFeed) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.auth = r.Header.Get("Authorization")
 	if f.status != http.StatusOK {
 		w.WriteHeader(f.status)
+		return
+	}
+	if f.raw != "" {
+		_, _ = w.Write([]byte(f.raw))
 		return
 	}
 	projects := map[string]any{}
@@ -163,5 +168,24 @@ func TestDeclaredTenantsNeverDependOnTheFeed(t *testing.T) {
 	fx.f.Poll(context.Background())
 	if !fx.selects("acme") {
 		t.Fatal("declared acme refused with the feed never answering")
+	}
+}
+
+func TestABodyWithoutProjectsIsAFailedPoll(t *testing.T) {
+	fx := newFixture(t)
+	ctx := context.Background()
+	fx.feed.set(http.StatusOK, "p1")
+	fx.f.Poll(ctx)
+	fx.feed.mu.Lock()
+	fx.feed.raw = `{"global":{}}`
+	fx.feed.mu.Unlock()
+	fx.f.Poll(ctx)
+	if !fx.onlyFeed("p1") {
+		t.Fatal("p1 dropped by a 200 without a projects key before stale elapsed")
+	}
+	fx.now = fx.now.Add(5*time.Minute + time.Second)
+	fx.f.Poll(ctx)
+	if fx.selects("p1") {
+		t.Fatal("p1 still accepted after stale elapsed")
 	}
 }

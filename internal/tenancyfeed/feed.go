@@ -3,6 +3,7 @@ package tenancyfeed
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -68,7 +69,7 @@ func (f *Follower) Poll(ctx context.Context) {
 	case err == nil:
 		f.lastGood = f.now()
 		f.apply(ctx, ids)
-	case f.now().Sub(f.lastGood) >= f.cfg.Stale:
+	case f.now().Sub(f.lastGood) > f.cfg.Stale:
 		f.log.Warn("projects feed stale, dropping its tenants", "err", err)
 		f.apply(ctx, nil)
 	default:
@@ -99,6 +100,9 @@ func (f *Follower) fetch(ctx context.Context) ([]string, error) {
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, maxBody)).Decode(&body); err != nil {
 		return nil, err
+	}
+	if body.Projects == nil {
+		return nil, errors.New("feed body has no projects")
 	}
 	ids := make([]string, 0, len(body.Projects))
 	for id := range body.Projects {

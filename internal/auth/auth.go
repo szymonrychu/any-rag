@@ -114,8 +114,6 @@ func New(ctx context.Context, a config.Auth, t config.Tenancy, resolve func(rag.
 	return ver, nil
 }
 
-// SetTenants replaces tenancy.tenants with the declared tenants plus those the
-// projects feed added; requests after it see the new list.
 func (v *Verifier) SetTenants(tenants []config.TenantConfig) {
 	t := *v.tenancy.Load()
 	t.Tenants = tenants
