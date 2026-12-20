@@ -27,6 +27,9 @@ spec:
         prometheus.io/path: /metrics
         {{- end }}
     spec:
+      {{- if include "any-rag.feedOn" . }}
+      serviceAccountName: {{ include "any-rag.fullname" . }}
+      {{- end }}
       securityContext:
         {{- toYaml .Values.podSecurityContext | nindent 8 }}
       {{- if and (eq .Values.database.driver "postgres") .Values.migrate.enabled }}
@@ -88,6 +91,11 @@ spec:
               readOnly: true
             - name: tmp
               mountPath: /tmp
+            {{- if include "any-rag.feedOn" . }}
+            - name: feed-token
+              mountPath: /var/run/secrets/any-agents-projects
+              readOnly: true
+            {{- end }}
             {{- if include "any-rag.usesSqlite" . }}
             - name: data
               mountPath: /data
@@ -98,6 +106,15 @@ spec:
             name: {{ include "any-rag.fullname" . }}
         - name: tmp
           emptyDir: {}
+        {{- if include "any-rag.feedOn" . }}
+        - name: feed-token
+          projected:
+            sources:
+              - serviceAccountToken:
+                  audience: {{ .Values.feed.audience | quote }}
+                  expirationSeconds: {{ .Values.feed.expirationSeconds }}
+                  path: token
+        {{- end }}
         {{- if include "any-rag.usesSqlite" . }}
         - name: data
           {{- if .Values.persistence.enabled }}

@@ -36,6 +36,13 @@ config:
         read: [users]
         write: [users]
 
+# The any-agents projects feed: with config.tenancy.feed.url set the pod runs as
+# its own ServiceAccount and mounts a projected token with this audience; the
+# chart sets tenancy.feed.token_file.
+feed:
+  audience: any-agents-projects
+  expirationSeconds: 3600
+
 database:
   # sqlite or postgres. Postgres is external: any-rag does not deploy one.
   driver: sqlite

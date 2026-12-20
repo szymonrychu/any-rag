@@ -7,4 +7,9 @@ metadata:
 data:
   any-rag.yaml: |
     {{- $views := dict "views" (dict "listen" (printf "0.0.0.0:%v" .Values.service.viewsPort)) }}
-    {{- mustMergeOverwrite (deepCopy .Values.config) $views | toYaml | nindent 4 }}
+    {{- $cfg := mustMergeOverwrite (deepCopy .Values.config) $views }}
+    {{- if include "any-rag.feedOn" . }}
+    {{- $feed := dict "tenancy" (dict "feed" (dict "token_file" "/var/run/secrets/any-agents-projects/token")) }}
+    {{- $cfg = mustMergeOverwrite $cfg $feed }}
+    {{- end }}
+    {{- $cfg | toYaml | nindent 4 }}

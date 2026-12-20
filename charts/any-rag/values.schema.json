@@ -14,6 +14,14 @@
     "replicaCount": {"type": "integer", "minimum": 1},
     "insecure": {"type": "boolean"},
     "config": {"type": "object"},
+    "feed": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "audience": {"type": "string", "minLength": 1},
+        "expirationSeconds": {"type": "integer", "minimum": 600}
+      }
+    },
     "database": {
       "type": "object",
       "additionalProperties": false,
