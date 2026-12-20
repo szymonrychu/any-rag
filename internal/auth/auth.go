@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
@@ -57,7 +58,7 @@ type Verifier struct {
 	issuer   string
 	audience string
 	claims   config.Claims
-	tenancy  config.Tenancy
+	tenancy  atomic.Pointer[config.Tenancy]
 	resolve  func(rag.Principal) rag.Principal
 	now      func() time.Time
 }
@@ -108,7 +109,17 @@ func New(ctx context.Context, a config.Auth, t config.Tenancy, resolve func(rag.
 		SupportedSigningAlgs: SigningAlgs,
 		SkipExpiryCheck:      true, // exp and nbf are checked with a symmetric ClockSkew
 	})
-	return &Verifier{v: v, issuer: a.OIDC.Issuer, audience: a.OIDC.Audience, claims: a.Claims, tenancy: t, resolve: resolve, now: o.now}, nil
+	ver := &Verifier{v: v, issuer: a.OIDC.Issuer, audience: a.OIDC.Audience, claims: a.Claims, resolve: resolve, now: o.now}
+	ver.tenancy.Store(&t)
+	return ver, nil
+}
+
+// SetTenants replaces tenancy.tenants with the declared tenants plus those the
+// projects feed added; requests after it see the new list.
+func (v *Verifier) SetTenants(tenants []config.TenantConfig) {
+	t := *v.tenancy.Load()
+	t.Tenants = tenants
+	v.tenancy.Store(&t)
 }
 
 func unauthenticated(reason string) error { return rag.Unauthenticated{Reason: reason} }
@@ -132,14 +143,15 @@ func (v *Verifier) ListTenants(r *http.Request) ([]string, string, error) {
 		return nil, "", err
 	}
 	granted := []string{}
-	if len(v.tenancy.Tenants) == 0 && p.TenantID != "" {
+	t := v.tenancy.Load()
+	if len(t.Tenants) == 0 && p.TenantID != "" {
 		granted = append(granted, string(p.TenantID))
 	}
 	for _, t := range v.Tenants(p.Groups) {
 		granted = append(granted, string(t))
 	}
-	if slices.Contains(granted, v.tenancy.DefaultTenant) {
-		return granted, v.tenancy.DefaultTenant, nil
+	if slices.Contains(granted, t.DefaultTenant) {
+		return granted, t.DefaultTenant, nil
 	}
 	return granted, "", nil
 }
@@ -190,17 +202,18 @@ func (v *Verifier) Identify(r *http.Request) (rag.Principal, error) {
 // authenticator and the web login share. With tenancy.tenants the tenant is
 // left empty: Select sets it per request.
 func (v *Verifier) MapClaims(claims map[string]any, subject string) (rag.Principal, error) {
-	if len(v.tenancy.Tenants) > 0 {
+	ten := v.tenancy.Load()
+	if len(ten.Tenants) > 0 {
 		return rag.Principal{Subject: subject, Groups: v.groups(claims)}, nil
 	}
-	tenant := v.tenancy.DefaultTenant
+	tenant := ten.DefaultTenant
 	if v.claims.Tenant != "" {
 		c := lookup(claims, v.claims.Tenant)
 		s, _ := c.(string)
 		switch {
 		case rag.TenantID(s).Valid():
 			tenant = s
-		case c != nil || v.tenancy.RequireClaim:
+		case c != nil || ten.RequireClaim:
 			// A malformed claim never falls back to the shared default tenant.
 			return rag.Principal{}, fmt.Errorf("%w: tenant claim %q is missing or not %s", rag.ErrForbidden, v.claims.Tenant, rag.TenantPattern)
 		}
@@ -213,7 +226,7 @@ func (v *Verifier) MapClaims(claims map[string]any, subject string) (rag.Princip
 // (mapped, as in a principal) grant; nil without tenancy.tenants.
 func (v *Verifier) Tenants(groups []string) []rag.TenantID {
 	var out []rag.TenantID
-	for _, t := range v.tenancy.Tenants {
+	for _, t := range v.tenancy.Load().Tenants {
 		if slices.ContainsFunc(t.Groups, func(g string) bool { return slices.Contains(groups, g) }) {
 			out = append(out, rag.TenantID(t.Name))
 		}
@@ -229,7 +242,7 @@ func (v *Verifier) Tenants(groups []string) []rag.TenantID {
 // rag.ErrForbidden.
 // Without tenancy.tenants p is returned as is and selected ignored.
 func (v *Verifier) Select(p rag.Principal, selected string) (rag.Principal, error) {
-	if len(v.tenancy.Tenants) == 0 {
+	if len(v.tenancy.Load().Tenants) == 0 {
 		if p.TenantID == "" {
 			return rag.Principal{}, fmt.Errorf("%w: no tenant", rag.ErrForbidden)
 		}
@@ -245,8 +258,8 @@ func (v *Verifier) Select(p rag.Principal, selected string) (rag.Principal, erro
 		p.TenantID = granted[0]
 	case len(granted) == 0:
 		return rag.Principal{}, fmt.Errorf("%w: no tenant granted", rag.ErrForbidden)
-	case slices.Contains(granted, rag.TenantID(v.tenancy.DefaultTenant)):
-		p.TenantID = rag.TenantID(v.tenancy.DefaultTenant)
+	case slices.Contains(granted, rag.TenantID(v.tenancy.Load().DefaultTenant)):
+		p.TenantID = rag.TenantID(v.tenancy.Load().DefaultTenant)
 	default:
 		return rag.Principal{}, fmt.Errorf("%w: several tenants granted, select one with %s", rag.ErrForbidden, rag.TenantHeader)
 	}

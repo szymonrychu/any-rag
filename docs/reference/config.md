@@ -58,6 +58,12 @@ Load order: defaults, merged YAML layers (lowest first: the user config dir file
 | `tenancy.tenants[].access.rules[].path` | YAML only | string |  | Document path glob; ** matches any depth, zero or more segments, so docs/** also matches docs itself; **.md is not recursive (only a whole ** segment is) and an empty path segment matches only **. Case-sensitive. |
 | `tenancy.tenants[].access.rules[].read` | YAML only | list of string |  | Groups allowed to read matching documents; empty hides them from everyone but admins. |
 | `tenancy.tenants[].access.rules[].write` | YAML only | list of string |  | Groups allowed to write matching documents. |
+| `tenancy.feed.url` | `ANY_RAG_TENANCY__FEED__URL` | string |  | Full URL of the projects feed (GET, bearer token); empty turns the feed off. Needs tenancy.tenants. |
+| `tenancy.feed.token_file` | `ANY_RAG_TENANCY__FEED__TOKEN_FILE` | string |  | File holding the bearer token sent to the feed, read on every poll. |
+| `tenancy.feed.every` | `ANY_RAG_TENANCY__FEED__EVERY` | duration | `30s` | Poll interval. ENV values need a unit (for example 60s); a YAML integer means nanoseconds. |
+| `tenancy.feed.stale` | `ANY_RAG_TENANCY__FEED__STALE` | duration | `5m0s` | Time without a good poll after which every feed tenant is dropped; declared tenants stay. ENV values need a unit (for example 60s); a YAML integer means nanoseconds. |
+| `tenancy.feed.groups` | `ANY_RAG_TENANCY__FEED__GROUPS` | list of string |  | Token groups admitted to every feed tenant. |
+| `tenancy.feed.reserved` | `ANY_RAG_TENANCY__FEED__RESERVED` | list of string |  | Tenant ids a feed may never add, besides the declared ones. |
 | `local.principal.subject` | `ANY_RAG_LOCAL__PRINCIPAL__SUBJECT` | string | `local` | Subject name. |
 | `local.principal.groups` | `ANY_RAG_LOCAL__PRINCIPAL__GROUPS` | list of string | `*` | Group memberships; * (local only) matches every rule group; a document stamped * is readable by no one, and * is rejected in access.admins and rule groups. |
 | `remote.url` | `ANY_RAG_REMOTE__URL` | string |  | Base URL of a remote any-rag instance; when set, commands run against it. |

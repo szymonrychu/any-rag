@@ -283,6 +283,60 @@
       "type": "object",
       "description": "Embedder describes one embedding model: kind openai or local."
     },
+    "Feed": {
+      "properties": {
+        "url": {
+          "type": "string",
+          "description": "Full URL of the projects feed (GET, bearer token); empty turns the feed off. Needs tenancy.tenants."
+        },
+        "token_file": {
+          "type": "string",
+          "description": "File holding the bearer token sent to the feed, read on every poll."
+        },
+        "every": {
+          "oneOf": [
+            {
+              "type": "string",
+              "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|ms|s|m|h))+$"
+            },
+            {
+              "type": "integer"
+            }
+          ],
+          "description": "Poll interval. ENV values need a unit (for example 60s); a YAML integer means nanoseconds.",
+          "default": "30s"
+        },
+        "stale": {
+          "oneOf": [
+            {
+              "type": "string",
+              "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|ms|s|m|h))+$"
+            },
+            {
+              "type": "integer"
+            }
+          ],
+          "description": "Time without a good poll after which every feed tenant is dropped; declared tenants stay. ENV values need a unit (for example 60s); a YAML integer means nanoseconds.",
+          "default": "5m0s"
+        },
+        "groups": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "Token groups admitted to every feed tenant."
+        },
+        "reserved": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "Tenant ids a feed may never add, besides the declared ones."
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
     "Local": {
       "properties": {
         "principal": {
@@ -603,6 +657,10 @@
           },
           "type": "array",
           "description": "Tenants declared in config; a caller selects one of those its groups admit. Mutually exclusive with auth.claims.tenant and tenancy.require_claim."
+        },
+        "feed": {
+          "$ref": "#/$defs/Feed",
+          "description": "Projects feed: tenants added at runtime on top of tenancy.tenants."
         }
       },
       "additionalProperties": false,

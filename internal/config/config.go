@@ -138,6 +138,16 @@ type Tenancy struct {
 	DefaultTenant string         `koanf:"default_tenant" yaml:"default_tenant"` // Tenant used when no tenant claim is mapped; with tenancy.tenants, the tenant picked when several are granted and none is selected, if it is one of them.
 	RequireClaim  bool           `koanf:"require_claim" yaml:"require_claim"`   // Reject tokens that lack the tenant claim.
 	Tenants       []TenantConfig `koanf:"tenants" yaml:"tenants"`               // Tenants declared in config; a caller selects one of those its groups admit. Mutually exclusive with auth.claims.tenant and tenancy.require_claim.
+	Feed          Feed           `koanf:"feed" yaml:"feed"`                     // Projects feed: tenants added at runtime on top of tenancy.tenants.
+}
+
+type Feed struct {
+	URL       string        `koanf:"url" yaml:"url"`               // Full URL of the projects feed (GET, bearer token); empty turns the feed off. Needs tenancy.tenants.
+	TokenFile string        `koanf:"token_file" yaml:"token_file"` // File holding the bearer token sent to the feed, read on every poll.
+	Every     time.Duration `koanf:"every" yaml:"every"`           // Poll interval.
+	Stale     time.Duration `koanf:"stale" yaml:"stale"`           // Time without a good poll after which every feed tenant is dropped; declared tenants stay.
+	Groups    []string      `koanf:"groups" yaml:"groups"`         // Token groups admitted to every feed tenant.
+	Reserved  []string      `koanf:"reserved" yaml:"reserved"`     // Tenant ids a feed may never add, besides the declared ones.
 }
 
 // TenantConfig declares one tenant and the groups admitted to it.
@@ -218,7 +228,7 @@ type Log struct {
 func Default() Config {
 	return Config{
 		Database: Database{Driver: "sqlite", URL: "file:" + filepath.Join(dataDir(), "any-rag.db")},
-		Tenancy:  Tenancy{DefaultTenant: "default"},
+		Tenancy:  Tenancy{DefaultTenant: "default", Feed: Feed{Every: 30 * time.Second, Stale: 5 * time.Minute}},
 		Local:    Local{Principal: Principal{Subject: "local", Groups: []string{"*"}}},
 		Server:   Server{Listen: "127.0.0.1:7878", Roles: slices.Clone(roles), Metrics: Metrics{Enabled: true}},
 		Queue:    Queue{Workers: 2, Lease: 60 * time.Second, MaxAttempts: 8},

@@ -838,3 +838,26 @@ func TestConfigCollectionsExistInEveryDeclaredTenant(t *testing.T) {
 		t.Fatalf("tenant p1 collections = %v", names)
 	}
 }
+
+func TestSetTenantsCreatesConfiguredCollectionsForANewTenant(t *testing.T) {
+	var n atomic.Int64
+	cfg := stubConfig(databases(t)["sqlite"](t), "a")
+	cfg.Collections = []config.Collection{{Name: "sdd", Embedder: "e"}, {Name: "research", Embedder: "e"}}
+	e := open(t, cfg, &n)
+	ctx := context.Background()
+	if err := e.SetTenants(ctx, []config.TenantConfig{{Name: "p2", Groups: []string{"g"}}}); err != nil {
+		t.Fatal(err)
+	}
+	cols, err := e.ListCollections(ctx, rag.Principal{TenantID: "p2", Admin: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, c := range cols {
+		names = append(names, c.Name)
+	}
+	slices.Sort(names)
+	if !slices.Equal(names, []string{"research", "sdd"}) {
+		t.Fatalf("tenant p2 collections = %v", names)
+	}
+}
