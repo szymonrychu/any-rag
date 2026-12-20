@@ -66,7 +66,7 @@ async function ready() {
   throw new Error("ui not ready");
 }
 
-const pages = ["/", "/collections", "/jobs", "/meta?key=topic&value=demo", "/collections/notes", "/documents/notes/alpha.md"];
+const pages = ["/", "/collections", "/jobs", "/meta?key=topic&value=demo", "/collections/notes", "/documents/notes/alpha.md", "/graph"];
 const viewports = [[360, 800], [768, 1024], [1280, 800]];
 const failures = [];
 let browser;
@@ -110,6 +110,24 @@ try {
     for (const p of problems) failures.push(`${width}px: ${p}`);
     await page.close();
   }
+  const gpage = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  const gproblems = [];
+  gpage.on("console", (m) => { if (m.type() === "error") gproblems.push("console: " + m.text()); });
+  await gpage.goto(base + "/graph", { waitUntil: "networkidle" });
+  await gpage.waitForFunction(() => document.getElementById("gstat") && document.getElementById("gstat").textContent.trim() !== "");
+  const full = gpage.getByRole("button", { name: "Fullscreen" });
+  await full.click();
+  const gbox = await gpage.evaluate(() => {
+    const r = document.getElementById("graph").getBoundingClientRect();
+    return { w: r.width, h: r.height, cls: document.getElementById("gwrap").classList.contains("is-full") };
+  });
+  if ((await full.getAttribute("aria-pressed")) !== "true") failures.push("graph: Fullscreen not pressed after click");
+  if (!gbox.cls) failures.push("graph: #gwrap lacks is-full");
+  if (gbox.w < 1280 || gbox.h < 800 * 0.7) failures.push(`graph: fullscreen canvas ${gbox.w}x${gbox.h}`);
+  await gpage.keyboard.press("Escape");
+  if ((await full.getAttribute("aria-pressed")) !== "false") failures.push("graph: Escape did not leave fullscreen");
+  for (const p of gproblems) failures.push("graph: " + p);
+  await gpage.close();
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
   const epaper = () => page.evaluate(() => {
     const b = document.querySelector("button");
