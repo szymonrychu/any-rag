@@ -163,6 +163,14 @@
       if (animate) cy.animate({ fit: { eles: eles, padding: 30 } }, { duration: 250, complete: done });
       else { cy.fit(eles, 30); done(); }
     }
+    var wrap = $("gwrap"), fullBtn = $("gfull");
+    function setFull(on) {
+      wrap.classList.toggle("is-full", on);
+      fullBtn.setAttribute("aria-pressed", on ? "true" : "false");
+      cy.resize();
+      fitAll(true);
+    }
+    fullBtn.addEventListener("click", function () { setFull(!wrap.classList.contains("is-full")); });
     cy.on("zoom", function () { if (!pending) { pending = true; window.requestAnimationFrame(updateLabels); } });
 
     layout(cy, false);
@@ -288,7 +296,11 @@
     cy.on("mouseout", "node", function (ev) { ev.target.removeClass("hov"); ev.target.connectedEdges().removeClass("hov"); box.removeAttribute("title"); });
     cy.on("mouseover", "edge", function (ev) { ev.target.addClass("hov"); });
     cy.on("mouseout", "edge", function (ev) { ev.target.removeClass("hov"); });
-    document.addEventListener("keydown", function (ev) { if (ev.key === "Escape" && focused) clearFocus(); });
+    document.addEventListener("keydown", function (ev) {
+      if (ev.key !== "Escape") return;
+      if (wrap.classList.contains("is-full")) setFull(false);
+      else if (focused) clearFocus();
+    });
 
     // Find: highlight nodes whose name or path contains the text; Enter
     // focuses the first match.

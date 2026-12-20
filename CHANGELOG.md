@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- The /graph map has a Fullscreen toggle: a window-filling overlay that keeps the toolbar, legend and info panel, refits the graph, and leaves on the button or Escape.
+
 ## v0.20.0 - 2026-12-19
 
 ### Added

@@ -1,5 +1,6 @@
 {{template "head" .}}
 <div class="head"><h1>Graph{{if .Query}} for "{{.Query}}"{{end}}</h1><span class="muted push">Click a node to preview it and focus its neighbours, double-click to open it. Solid edges are manual links, dashed come from ingest, colored ones join semantically similar documents.</span></div>
+<div class="gwrap" id="gwrap">
 <div class="gbar">
 <form method="get" action="/graph" id="gform">
 {{if .Query}}<input type="hidden" name="q" value="{{.Query}}">{{range .Methods}}<input type="hidden" name="method" value="{{.}}">{{end}}{{end}}
@@ -12,6 +13,7 @@
 <label class="chk"><input type="checkbox" id="gisolated"> hide unlinked</label>
 <button type="button" id="gfit">Fit</button>
 <button type="button" id="grelayout">Re-layout</button>
+<button type="button" id="gfull" aria-pressed="false">Fullscreen</button>
 <span class="muted push" id="gstat" aria-live="polite"></span>
 </div>
 <div class="gstage">
@@ -19,6 +21,8 @@
 <div id="glegend" class="glegend" hidden></div>
 <aside id="ginfo" class="ginfo" hidden aria-live="polite"></aside>
 </div>
+</div>
+<div id="__________cytoscape_stylesheet" hidden></div>
 <script src="{{asset "cytoscape.min.js"}}"></script>
 <script src="{{asset "layout-base.js"}}"></script>
 <script src="{{asset "cose-base.js"}}"></script>
