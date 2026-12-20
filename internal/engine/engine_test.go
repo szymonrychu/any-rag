@@ -818,3 +818,23 @@ func TestSimilarPairsCloseReadableDocumentsOnce(t *testing.T) {
 		t.Errorf("201 docs: err = %v, want ErrInvalid", err)
 	}
 }
+
+func TestConfigCollectionsExistInEveryDeclaredTenant(t *testing.T) {
+	var n atomic.Int64
+	cfg := stubConfig(databases(t)["sqlite"](t), "a")
+	cfg.Collections = []config.Collection{{Name: "sdd", Embedder: "e"}, {Name: "research", Embedder: "e"}}
+	cfg.Tenancy.Tenants = []config.TenantConfig{{Name: "default"}, {Name: "p1"}}
+	e := open(t, cfg, &n)
+	cols, err := e.ListCollections(context.Background(), rag.Principal{TenantID: "p1", Admin: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, c := range cols {
+		names = append(names, c.Name)
+	}
+	slices.Sort(names)
+	if !slices.Equal(names, []string{"research", "sdd"}) {
+		t.Fatalf("tenant p1 collections = %v", names)
+	}
+}

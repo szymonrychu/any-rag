@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -190,7 +191,27 @@ func (e *Engine) start(ctx context.Context, cfg *config.Config, noReconcile bool
 	if noReconcile {
 		return nil
 	}
-	sys := system(e.principal.TenantID)
+	tenants := []rag.TenantID{e.principal.TenantID}
+	for _, t := range cfg.Tenancy.Tenants {
+		if id := rag.TenantID(t.Name); !slices.Contains(tenants, id) {
+			tenants = append(tenants, id)
+		}
+	}
+	for _, t := range tenants {
+		if err := e.reconcileCollections(ctx, cfg, system(t)); err != nil {
+			return err
+		}
+		if _, _, err := EnqueueRestamp(ctx, e.st, e.rules.For(t), system(t)); err != nil {
+			return err
+		}
+	}
+	if err := e.enqueueGC(ctx); err != nil {
+		return err
+	}
+	return e.sweepPending(ctx)
+}
+
+func (e *Engine) reconcileCollections(ctx context.Context, cfg *config.Config, sys rag.Principal) error {
 	if err := e.st.EnsureTenant(ctx, sys.TenantID); err != nil {
 		return err
 	}
@@ -215,19 +236,7 @@ func (e *Engine) start(ctx context.Context, cfg *config.Config, noReconcile bool
 			return err
 		}
 	}
-	tenants := []rag.TenantID{sys.TenantID}
-	for _, t := range cfg.Tenancy.Tenants {
-		tenants = append(tenants, rag.TenantID(t.Name))
-	}
-	for _, t := range tenants {
-		if _, _, err = EnqueueRestamp(ctx, e.st, e.rules.For(t), system(t)); err != nil {
-			return err
-		}
-	}
-	if err := e.enqueueGC(ctx); err != nil {
-		return err
-	}
-	return e.sweepPending(ctx)
+	return nil
 }
 
 // sweepPending queues an embed job for every collection, of any tenant, with
