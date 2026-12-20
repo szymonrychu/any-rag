@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -225,6 +226,26 @@ func (e *Engine) prepareTenant(ctx context.Context, t rag.TenantID) error {
 	return nil
 }
 
+// EnqueueStale re-checks every prepared tenant for documents stamped with
+// other rules than this engine's. A rolling update can leave the restamp job
+// this engine queued to the old pod's worker, which completes it as a no-op;
+// the check queues it again until the documents carry this engine's hash.
+func (e *Engine) EnqueueStale(ctx context.Context) error {
+	e.mu.Lock()
+	tenants := make([]rag.TenantID, 0, len(e.known))
+	for t := range e.known {
+		tenants = append(tenants, t)
+	}
+	e.mu.Unlock()
+	var errs []error
+	for _, t := range tenants {
+		if _, _, err := EnqueueRestamp(ctx, e.st, e.rules.For(t), system(t)); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
 func (e *Engine) SetTenants(ctx context.Context, tenants []config.TenantConfig) error {
 	for _, t := range tenants {
 		id := rag.TenantID(t.Name)
@@ -373,18 +394,25 @@ func (e *Engine) Drain(ctx context.Context) error { return e.worker.Drain(ctx) }
 
 // Run is the service-mode worker: n loops that reap, drain and wait for a
 // wake-up until ctx is done.
-// It also queues the tombstone GC every gcEvery.
+// It also queues the tombstone GC every gcEvery and the stale-ACL check every
+// restampEvery.
 func (e *Engine) Run(ctx context.Context, n int) error {
 	go func() {
-		t := time.NewTicker(gcEvery)
-		defer t.Stop()
+		gc := time.NewTicker(gcEvery)
+		defer gc.Stop()
+		restamp := time.NewTicker(restampEvery)
+		defer restamp.Stop()
 		for {
 			select {
 			case <-ctx.Done():
 				return
-			case <-t.C:
+			case <-gc.C:
 				if err := e.enqueueGC(ctx); err != nil && ctx.Err() == nil {
 					slog.Warn("queue tombstone gc", "error", err)
+				}
+			case <-restamp.C:
+				if err := e.EnqueueStale(ctx); err != nil && ctx.Err() == nil {
+					slog.Warn("queue acl restamp", "error", err)
 				}
 			}
 		}

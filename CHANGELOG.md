@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## v0.24.0 - 2026-12-20
+
+### Fixed
+
+- A rules change during a rolling update no longer leaves documents on the old read/write groups until the next restart: service mode re-checks every minute and re-queues the ACL restamp when the old pod's worker swallowed it.
+
 ## v0.23.0 - 2026-12-20
 
 ### Added
