@@ -152,6 +152,9 @@ func (e *Engine) removeUnsent(ctx context.Context, p rag.Principal, req SyncRequ
 // gcEvery is how often service mode queues the tombstone GC.
 const gcEvery = time.Hour
 
+// restampEvery is how often service mode re-checks for stale ACL stamps.
+const restampEvery = time.Minute
+
 // enqueueGC queues one gc_tombstones job (deduplicated).
 func (e *Engine) enqueueGC(ctx context.Context) error {
 	_, err := e.st.EnqueueJob(ctx, system(e.principal.TenantID), queue.Enqueue{Kind: rag.JobGCTombstones, Payload: json.RawMessage(`{}`), DedupKey: "gc"})

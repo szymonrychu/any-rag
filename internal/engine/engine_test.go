@@ -345,6 +345,38 @@ func TestChangedRulesRestampAtStartup(t *testing.T) {
 	}
 }
 
+func TestRollingUpdateRestampIsRequeuedWhenOldWorkerSwallowsIt(t *testing.T) {
+	ctx := context.Background()
+	var n atomic.Int64
+	cfg := stubConfig(databases(t)["sqlite"](t), "a")
+	cfg.Access.Rules[0].Read = []string{"old"}
+	oldPod := open(t, cfg, &n)
+	if _, err := oldPod.Ingest(ctx, oldPod.LocalPrincipal(), rag.IngestRequest{Collection: "docs", Files: corpus, Wait: true}); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg.Access.Rules[0].Read = []string{"new"}
+	newPod := open(t, cfg, &n)
+	if err := oldPod.Drain(ctx); err != nil {
+		t.Fatal(err)
+	}
+	reader := rag.Principal{Subject: "r", TenantID: "default", Groups: []string{"new"}}
+	ref := rag.DocRef{Collection: "docs", Path: "cats.md"}
+	if _, err := newPod.GetDocument(ctx, reader, ref, rag.GetOptions{}); err == nil {
+		t.Fatal("old pod's worker restamped with the new rules")
+	}
+
+	if err := newPod.EnqueueStale(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := newPod.Drain(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := newPod.GetDocument(ctx, reader, ref, rag.GetOptions{}); err != nil {
+		t.Fatalf("new group cannot read after the periodic check: %v", err)
+	}
+}
+
 func TestLocalPrincipalComesFromConfig(t *testing.T) {
 	cases := []struct {
 		name             string
