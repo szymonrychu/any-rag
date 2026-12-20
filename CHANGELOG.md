@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Changed
+
+- Config collections are created in every declared tenant at startup, not only the local principal's tenant.
+
 ## v0.21.0 - 2026-12-20
 
 ### Added
