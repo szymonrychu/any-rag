@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Changed
+
+- ci: the macOS tests run only on workflow_dispatch or on a pull request labelled `ci-macos`, so a missing macOS runner no longer blocks merges and releases.
+
 ## v0.25.1 - 2026-12-25
 
 ### Fixed
