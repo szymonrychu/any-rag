@@ -471,7 +471,7 @@ type Graph struct {
 
 // SimilarRequest asks which of Docs are semantically close to each other.
 // K is the most neighbours kept per document (default 3, at most 10), Min the
-// lowest cosine kept (default 0.5). Docs holds at most 200 documents.
+// lowest cosine kept (default 0.52). Docs holds at most 200 documents.
 type SimilarRequest struct {
 	Docs []DocRef `json:"docs"`
 	K    int      `json:"k,omitempty"`
@@ -479,7 +479,7 @@ type SimilarRequest struct {
 }
 
 // SimilarLink is an undirected pair of documents and the cosine similarity
-// of their mean chunk vectors. From sorts before To.
+// of their best pair of windows. From sorts before To.
 type SimilarLink struct {
 	From  DocRef  `json:"from"`
 	To    DocRef  `json:"to"`

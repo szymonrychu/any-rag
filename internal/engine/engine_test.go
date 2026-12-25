@@ -851,6 +851,41 @@ func TestSimilarPairsCloseReadableDocumentsOnce(t *testing.T) {
 	}
 }
 
+// section is a heading and a paragraph of one repeated word, so its stub
+// vector is that word's, long enough to stay a chunk of its own.
+func section(word string) string {
+	return "## " + word + "\n\n" + strings.Repeat(word+" ", 60) + "\n\n"
+}
+
+func TestSimilarUsesTheBestPairOfParts(t *testing.T) {
+	ctx := context.Background()
+	var n atomic.Int64
+	e := open(t, stubConfig(databases(t)["sqlite"](t), "a"), &n)
+	doc := func(path string, words ...string) rag.IngestFile {
+		var b strings.Builder
+		for _, w := range words {
+			b.WriteString(section(w))
+		}
+		return rag.IngestFile{Path: path, Content: []byte(b.String())}
+	}
+	files := []rag.IngestFile{
+		doc("a.md", "shared", "apple", "pear", "grape", "melon"),
+		doc("b.md", "shared", "zebra", "otter", "heron", "lynx"),
+		doc("c.md", "quark"),
+	}
+	if _, err := e.Ingest(ctx, e.LocalPrincipal(), rag.IngestRequest{Collection: "docs", Files: files, Wait: true}); err != nil {
+		t.Fatal(err)
+	}
+	docs := []rag.DocRef{{Collection: "docs", Path: "a.md"}, {Collection: "docs", Path: "b.md"}, {Collection: "docs", Path: "c.md"}}
+	got, err := e.Similar(ctx, e.LocalPrincipal(), rag.SimilarRequest{Docs: docs, Min: 0.6})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].From.Path != "a.md" || got[0].To.Path != "b.md" || got[0].Score < 0.99 || got[0].Score > 1 {
+		t.Fatalf("similar = %+v, want only a.md-b.md at 0.99 or more", got)
+	}
+}
+
 func TestConfigCollectionsExistInEveryDeclaredTenant(t *testing.T) {
 	var n atomic.Int64
 	cfg := stubConfig(databases(t)["sqlite"](t), "a")

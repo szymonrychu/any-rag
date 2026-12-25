@@ -89,7 +89,7 @@ paths:
       responses: {"200": {description: Graph, content: {application/json: {schema: {$ref: "#/components/schemas/Graph"}}}}, "400": {$ref: "#/components/responses/E400"}, "401": {$ref: "#/components/responses/E401"}, "403": {$ref: "#/components/responses/E403"}}
   /api/v1/graph/similar:
     post:
-      summary: Semantic neighbours among the given documents (cosine of mean chunk vectors, one embedding space)
+      summary: Semantic neighbours among the given documents (cosine of the best pair of windows, one embedding space)
       requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/SimilarRequest"}}}}
       responses: {"200": {description: "Undirected pairs, best first", content: {application/json: {schema: {type: array, items: {$ref: "#/components/schemas/SimilarLink"}}}}}, "400": {$ref: "#/components/responses/E400"}, "401": {$ref: "#/components/responses/E401"}, "403": {$ref: "#/components/responses/E403"}}
   /api/v1/chunks/{id}:
@@ -305,7 +305,7 @@ components:
       type: object
       required: [docs]
       additionalProperties: false
-      properties: {docs: {type: array, maxItems: 200, items: {$ref: "#/components/schemas/DocRef"}}, k: {type: integer, description: "Neighbours per document, default 3, at most 10"}, min: {type: number, description: "Lowest cosine kept, default 0.5"}}
+      properties: {docs: {type: array, maxItems: 200, items: {$ref: "#/components/schemas/DocRef"}}, k: {type: integer, description: "Neighbours per document, default 3, at most 10"}, min: {type: number, description: "Lowest cosine kept, default 0.52"}}
     SimilarLink:
       type: object
       required: [from, to, score]
