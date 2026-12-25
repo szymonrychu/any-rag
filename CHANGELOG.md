@@ -2,6 +2,32 @@
 
 ## Unreleased
 
+## v0.27.0 - 2026-12-26
+
+### Breaking
+
+- MCP `search`: `text` is the matching part; new `part`, `parts`; `start_line`, `end_line` are those of the part; `context` holds neighbouring parts, each with `part`; `truncated`, `include_content` and `document_content` are gone (a call with `include_content` is an error); hits and links that do not fit one answer are left out and counted in `note`.
+- MCP `get_document`: new inputs `part` and `cursor`; with content the answer holds as many parts as fit and `part`, `last_part`, `parts`, `next_part`, `next_cursor`, `note`, `base_hash`.
+- REST: `context` entries next to a long chunk are now parts.
+- MCP `get_chunk`: new `part`, `last_part`, `parts`; a chunk over the limit stops at a part and names the next.
+- MCP `ingest`: new input `base_hash`. It refuses to overwrite a document that does not fit one answer unless it was read from part 1 to its last part, following `next_cursor`.
+
+### Added
+
+- Documents have numbered parts; a search hit names the part that matched, and brief hits carry `part` and `parts`.
+- REST: `part` on a hit, part numbers on a chunk and a brief hit, `?parts=true` on a document.
+- A hit in the web page opens the document at the part that matched.
+
+### Changed
+
+- Similar documents are compared by their best pair of parts instead of the mean vector; the default floor is 0.52 (was 0.5).
+- A backup restores only into the version that wrote it (schema 13).
+
+### Fixed
+
+- A text the embedder refuses for its length is embedded in smaller windows; failed documents are tried again after the upgrade.
+- A query over the embedder's limit is cut for vector search and noted, not failed.
+
 ## v0.26.0 - 2026-12-25
 
 ### Added

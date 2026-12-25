@@ -2,12 +2,13 @@ Use any-rag as the shared, searchable memory of markdown documents: look things 
 
 ## Search
 
-- Search first when a question may be answered by stored documents, notes, specs or past decisions. Tool `search` (CLI `any-rag search`) returns ranked paragraphs with a citation (collection and path); cite them.
-- Use `get_document` and `get_chunk` for the full text or one paragraph behind a hit, `links` and `graph` to follow related documents, `list_collections` to see what exists.
+- Search first when a question may be answered by stored documents, notes, specs or past decisions. Tool `search` (CLI `any-rag search`) returns the matching part of each hit with a citation (collection and path) and its number in the document (part 7 of 31); cite them.
+- Use `get_document` and `get_chunk` for the text or one paragraph behind a hit. `get_document` returns as many parts as fit one answer; to read on, pass `next_cursor` as `cursor`.
+- Use `links` and `graph` to follow related documents, `list_collections` to see what exists.
 
 ## Store
 
-- `ingest` stores or updates one markdown document in a collection under a path (CLI `any-rag ingest`). Re-ingesting the same content is a no-op, so ingest freely. Use stable paths: the path is the identity of the document.
+- `ingest` stores or replaces one whole markdown document in a collection under a path (CLI `any-rag ingest`). To replace one, read it from part 1 to its last part, following `next_cursor`, and pass the `base_hash` of that answer. Re-ingesting the same content is a no-op, so ingest freely. Use stable paths: the path is the identity of the document.
 - `link` and `unlink` connect two existing documents with a relation (relates_to, builds_on, derived_from, contradicts, supersedes, see_also).
 - `delete_document` removes a document; it needs a write group.
 

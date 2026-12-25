@@ -98,7 +98,8 @@ func (e *Engine) embedMissing(ctx context.Context, iso *isolation, chunks []rag.
 // embedSplit embeds chunks, and halves them down to one when the request may
 // have broken the embedder. Before each split it waits for the embedder to
 // answer a small probe, so an outage fails the job (to be retried) and no
-// chunk. knownBad halves at once.
+// chunk. A refusal for length is the text's fault: no probe, and nothing is
+// remembered. knownBad halves at once.
 func (e *Engine) embedSplit(ctx context.Context, iso *isolation, chunks []rag.Chunk, knownBad bool) error {
 	if !knownBad || len(chunks) == 1 {
 		err := e.embed(ctx, iso.p, iso.emb, iso.col.SpaceID, chunks)
@@ -108,9 +109,11 @@ func (e *Engine) embedSplit(ctx context.Context, iso *isolation, chunks []rag.Ch
 		if !suspect(ctx, err) {
 			return err
 		}
-		e.remember(iso.key(), chunks)
-		if e.awaitEmbedder(ctx, iso.emb) != nil {
-			return err
+		if !embed.TooLong(err) {
+			e.remember(iso.key(), chunks)
+			if e.awaitEmbedder(ctx, iso.emb) != nil {
+				return err
+			}
 		}
 		if len(chunks) == 1 {
 			return e.retryAlone(ctx, iso, chunks[0])
@@ -148,7 +151,7 @@ func (e *Engine) retryAlone(ctx context.Context, iso *isolation, c rag.Chunk) er
 
 // vouchAndMark marks the chunks that failed alone once emb takes an ordinary
 // text the size of a full chunk; when it does not, it is out and nothing is
-// marked. The caller holds the write lock of emb.
+// marked. Refusing that text for its length vouches too: the embedder is up. The caller holds the write lock of emb.
 func (e *Engine) vouchAndMark(ctx context.Context, iso *isolation, emb embed.Embedder) error {
 	if err := e.awaitEmbedder(ctx, emb); err != nil {
 		return err
@@ -158,7 +161,7 @@ func (e *Engine) vouchAndMark(ctx context.Context, iso *isolation, emb embed.Emb
 		tokens = min(tokens, limit)
 	}
 	// Twelve bytes are four estimated tokens.
-	if _, err := emb.EmbedDocuments(ctx, []string{strings.Repeat("plain words ", tokens/4)}); err != nil {
+	if _, err := emb.EmbedDocuments(ctx, []string{strings.Repeat("plain words ", tokens/4)}); err != nil && !embed.TooLong(err) {
 		return fmt.Errorf("%d chunks failed to embed and so does an ordinary text: %w", len(iso.bad), unnamed(err))
 	}
 	return e.markBad(ctx, iso)

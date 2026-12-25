@@ -8,8 +8,8 @@ import (
 func TestShortChunkIsOneWindowOfEmbedText(t *testing.T) {
 	c := Chunk{HeadingPath: "A > B", Text: "short text"}
 	w := c.Windows(256, 32)
-	if len(w) != 1 || w[0] != c.EmbedText() {
-		t.Fatalf("got %q", w)
+	if len(w) != 1 || w[0].Text != c.EmbedText() {
+		t.Fatalf("got %+v", w)
 	}
 }
 
@@ -26,10 +26,10 @@ func TestLongParagraphYieldsOverlappingWindowsWithinLimit(t *testing.T) {
 		t.Fatalf("want several windows, got %d", len(ws))
 	}
 	for i, w := range ws {
-		if EstimateTokens(w) > limit {
-			t.Errorf("window %d has %d tokens over limit %d", i, EstimateTokens(w), limit)
+		if EstimateTokens(w.Text) > limit {
+			t.Errorf("window %d has %d tokens over limit %d", i, EstimateTokens(w.Text), limit)
 		}
-		if !strings.HasPrefix(w, "Head\n\n") {
+		if !strings.HasPrefix(w.Text, "Head\n\n") {
 			t.Errorf("window %d lacks heading path", i)
 		}
 	}
@@ -38,11 +38,11 @@ func TestLongParagraphYieldsOverlappingWindowsWithinLimit(t *testing.T) {
 		"wxxxxd we wxf wxxg wxxxh wxxxxi wj wxk wxxl",
 		"wxxf wxxxg wxxxxh wi wxj wxxk wxxxl wxxxxm wn",
 	} {
-		if !strings.HasSuffix(ws[i], " "+want) || !strings.HasPrefix(ws[i+1], "Head\n\n"+want+" ") {
-			t.Errorf("windows %d and %d do not overlap by %q:\n%q\n%q", i, i+1, want, ws[i], ws[i+1])
+		if !strings.HasSuffix(ws[i].Text, " "+want) || !strings.HasPrefix(ws[i+1].Text, "Head\n\n"+want+" ") {
+			t.Errorf("windows %d and %d do not overlap by %q:\n%q\n%q", i, i+1, want, ws[i].Text, ws[i+1].Text)
 		}
 	}
-	last := strings.Fields(ws[len(ws)-1])
+	last := strings.Fields(ws[len(ws)-1].Text)
 	if last[len(last)-1] != words[len(words)-1] {
 		t.Errorf("tail dropped: %q", last[len(last)-1])
 	}
@@ -58,7 +58,7 @@ func TestWindowsWithoutLimitIsSingle(t *testing.T) {
 func TestOversizedWordStillTerminates(t *testing.T) {
 	c := Chunk{Text: strings.Repeat("a", 4000) + " tail"}
 	ws := c.Windows(16, 4)
-	if len(ws) < 2 || !strings.HasSuffix(ws[len(ws)-1], "tail") {
+	if len(ws) < 2 || !strings.HasSuffix(ws[len(ws)-1].Text, "tail") {
 		t.Fatalf("got %d windows", len(ws))
 	}
 }
@@ -84,8 +84,17 @@ func TestLargeTableWindowsStayWithinBudget(t *testing.T) {
 		t.Fatalf("want several windows, got %d", len(ws))
 	}
 	for i, w := range ws {
-		if EstimateTokens(w) > 8000-100 {
-			t.Errorf("window %d has %d tokens over budget", i, EstimateTokens(w))
+		if EstimateTokens(w.Text) > 8000-100 {
+			t.Errorf("window %d has %d tokens over budget", i, EstimateTokens(w.Text))
 		}
+	}
+}
+
+func TestWindowsEndAtABlankLine(t *testing.T) {
+	first := strings.Repeat("alpha ", 34) + "end"
+	c := Chunk{HeadingPath: "Head", Text: first + "\n\n" + strings.Repeat("beta ", 100)}
+	w := c.Windows(100, 10)[0]
+	if c.Text[w.Start:w.End] != first || w.Text != "Head\n\n"+first {
+		t.Fatalf("first window %+v", w)
 	}
 }

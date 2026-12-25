@@ -70,7 +70,7 @@ func TestBriefAnswersAreSmall(t *testing.T) {
 		args map[string]any
 		keys string
 	}{
-		"search":       {map[string]any{"query": "q"}, `{"hits":[{"collection":"docs","heading_path":"H","id":"c1","path":"p.md","score":0,"snippet":`},
+		"search":       {map[string]any{"query": "q"}, `{"hits":[{"collection":"docs","heading_path":"H","id":"c1","part":0,"parts":0,"path":"p.md","score":0,"snippet":`},
 		"find_by_meta": {map[string]any{"key": "k"}, `{"documents":[{"collection":"docs","path":"p.md","status":"ready","title":"T"}]}`},
 	} {
 		size := map[bool]int{}

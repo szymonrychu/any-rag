@@ -108,14 +108,22 @@ func (e *Engine) search(ctx context.Context, p rag.Principal, req rag.SearchRequ
 	seedBoth := methods[rag.SearchGraph] && !methods[rag.SearchVector] && !methods[rag.SearchLexical]
 	var vecLists, lexLists [][]rag.ChunkID
 	sim, lexical := map[rag.ChunkID]float64{}, map[rag.ChunkID]bool{}
+	window := map[rag.ChunkID]store.VectorHit{} // the best window of each vector hit
+	cut := 0                                    // fewest bytes of a query the vector search used, when cut
 	for _, query := range queries {
 		if methods[rag.SearchVector] || seedBoth {
 			for space, in := range bySpace {
-				hits, err := e.vectorList(ctx, p, space, in, query, pool)
+				hits, used, err := e.vectorList(ctx, p, space, in, query, pool)
 				if err != nil {
 					return nil, err
 				}
+				if used < len(query) && (cut == 0 || used < cut) {
+					cut = used
+				}
 				for _, h := range hits {
+					if best, ok := window[h.ChunkID]; !ok || h.Score > best.Score {
+						window[h.ChunkID] = h
+					}
 					sim[h.ChunkID] = max(sim[h.ChunkID], h.Score)
 				}
 				vecLists = append(vecLists, chunkIDs(hits, func(h store.VectorHit) rag.ChunkID { return h.ChunkID }))
@@ -131,6 +139,13 @@ func (e *Engine) search(ctx context.Context, p rag.Principal, req rag.SearchRequ
 			}
 			lexLists = append(lexLists, chunkIDs(hits, func(h store.LexicalHit) rag.ChunkID { return h.ChunkID }))
 		}
+	}
+	if cut > 0 && req.Note != nil {
+		note := fmt.Sprintf("the query is longer than the embedder takes: vector search used its first %d bytes", cut)
+		if *req.Note != "" {
+			note = *req.Note + "; " + note
+		}
+		*req.Note = note
 	}
 	var lists [][]rag.ChunkID
 	graphSet := map[rag.ChunkID]bool{}
@@ -156,7 +171,7 @@ func (e *Engine) search(ctx context.Context, p rag.Principal, req rag.SearchRequ
 	}
 	snippetReq := req
 	snippetReq.Query = queries[0]
-	out, err := e.hits(ctx, p, snippetReq, limit, search.Fuse(0, lists...))
+	out, err := e.hits(ctx, p, snippetReq, limit, search.Fuse(0, lists...), strings.Join(queries, " "), window)
 	if err != nil {
 		return nil, err
 	}
@@ -188,16 +203,18 @@ func (e *Engine) search(ctx context.Context, p rag.Principal, req rag.SearchRequ
 	return out, nil
 }
 
-func (e *Engine) vectorList(ctx context.Context, p rag.Principal, space rag.SpaceID, cols []string, query string, k int) ([]store.VectorHit, error) {
+// vectorList also returns the bytes of query its vector stands for.
+func (e *Engine) vectorList(ctx context.Context, p rag.Principal, space rag.SpaceID, cols []string, query string, k int) ([]store.VectorHit, int, error) {
 	emb, ok := e.spaces[space]
 	if !ok {
-		return nil, fmt.Errorf("collections %v: no configured embedder for space %d", cols, space)
+		return nil, 0, fmt.Errorf("collections %v: no configured embedder for space %d", cols, space)
 	}
-	v, err := emb.EmbedQuery(ctx, query)
+	v, used, err := e.embedQuery(ctx, emb, query)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", errEmbedQuery, err)
+		return nil, 0, err
 	}
-	return e.st.KNN(ctx, p, store.VectorQuery{Space: space, Collections: cols, Vector: v, K: k})
+	hits, err := e.st.KNN(ctx, p, store.VectorQuery{Space: space, Collections: cols, Vector: v, K: k})
+	return hits, used, err
 }
 
 // chunkIDs keeps the ranked chunk ids of a hit list.
@@ -210,8 +227,10 @@ func chunkIDs[H any](hits []H, id func(H) rag.ChunkID) []rag.ChunkID {
 }
 
 // hits loads the fused chunks with their citations, keeping the fused order,
-// skipping repeated chunks and documents over their cap, up to limit hits.
-func (e *Engine) hits(ctx context.Context, p rag.Principal, req rag.SearchRequest, limit int, fused []search.Fused) ([]rag.SearchHit, error) {
+// skipping repeated chunks and documents over their cap, up to limit hits. Each
+// names the part of its document that matched: all is every phrasing of the
+// query, window the range of the best vector window of a chunk.
+func (e *Engine) hits(ctx context.Context, p rag.Principal, req rag.SearchRequest, limit int, fused []search.Fused, all string, window map[rag.ChunkID]store.VectorHit) ([]rag.SearchHit, error) {
 	perDoc := cmp.Or(req.MaxPerDocument, defaultPerDocument)
 	out := make([]rag.SearchHit, 0, limit)
 	docs := make([]rag.DocumentID, 0, limit)
@@ -237,25 +256,34 @@ func (e *Engine) hits(ctx context.Context, p rag.Principal, req rag.SearchReques
 		}
 		seenHash[c.ChunkHash] = true
 		perDocCount[c.DocumentID]++
-		out = append(out, rag.SearchHit{Chunk: c, Score: f.Score, Snippet: search.Snippet(c.Text, req.Query)})
+		out = append(out, rag.SearchHit{Chunk: c, Score: f.Score})
 		docs = append(docs, c.DocumentID)
 	}
 	refs, err := e.st.DocRefs(ctx, p, docs)
 	if err != nil {
 		return nil, err
 	}
+	parts := map[rag.DocumentID]docParts{}
 	for i := range out {
-		ref := refs[out[i].Chunk.DocumentID]
+		c := out[i].Chunk
+		ref := refs[c.DocumentID]
 		out[i].Collection, out[i].Path = ref.Collection, ref.Path
-		if n := min(max(req.Context, 0), maxSearchContext); n > 0 {
-			around, err := e.st.ChunksAround(ctx, p, out[i].Chunk.DocumentID, out[i].Chunk.Ordinal, n)
-			if err != nil {
+		d, ok := parts[c.DocumentID]
+		if !ok {
+			if d, err = e.docParts(ctx, p, ref); err != nil && !isNotFound(err) {
 				return nil, err
 			}
-			for _, c := range around {
-				out[i].Context = append(out[i].Context, rag.ContextChunk{Ordinal: c.Ordinal, StartLine: c.StartLine, EndLine: c.EndLine, Text: c.Text})
+			parts[c.DocumentID] = d
+		}
+		// Not found: replaced by a newer version since it was loaded.
+		if at := slices.IndexFunc(d.chunks, func(o rag.Chunk) bool { return o.ID == c.ID }); at >= 0 {
+			w := window[c.ID]
+			out[i].Part = d.part(at, search.BestPiece(c.Text, d.pieces[at], w.Start, w.End, all))
+			if n := min(max(req.Context, 0), maxSearchContext); n > 0 {
+				out[i].Context = d.around(out[i].Part.Number, n)
 			}
 		}
+		out[i].Snippet = search.Snippet(out[i].PartText(), req.Query)
 	}
 	return out, nil
 }

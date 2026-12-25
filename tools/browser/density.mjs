@@ -44,6 +44,12 @@ const alpha = "# Alpha\n\nThe quick brown fox jumps over the lazy dog, and the d
 writeFileSync(path.join(docs, "alpha.md"), alpha);
 writeFileSync(path.join(docs, "beta.md"), "# Beta\n\nSee [alpha](alpha.md). A second document with a very long heading-less line that must wrap inside the page instead of pushing it wider than a phone.\n");
 
+// A hit far down a long document, and one far inside a single long line.
+const lines = Array.from({ length: 3000 }, (_, i) => (i % 40 === 0 ? `\n## Section ${i / 40}\n` : i === 2500 ? "the zebrafinch sings here" : `line ${i} of a long document with a few plain words`));
+writeFileSync(path.join(docs, "long.md"), "# Long\n" + lines.join("\n") + "\n");
+const wide = "plain words. ".repeat(540) + "the quokka sits here. " + "plain words. ".repeat(230);
+writeFileSync(path.join(docs, "wide.md"), "# Wide\n\n" + wide + "\n");
+
 const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("ANY_RAG_")));
 env.HOME = work;
 env.XDG_CONFIG_HOME = work;
@@ -106,6 +112,31 @@ try {
       if (m.over > 0) failures.push(`${at}: horizontal overflow ${m.over}px`);
       if (m.row > 72) failures.push(`${at}: first row ${m.row}px, max 72`);
       for (const f of m.fields) if (f < 16) failures.push(`${at}: field font ${f}px, min 16`);
+    }
+    for (const word of width === 768 ? [] : ["zebrafinch", "quokka"]) {
+      const at = `${width}px hit ${word}`;
+      await page.goto(`${base}/search?q=${word}&method=lexical`, { waitUntil: "networkidle" });
+      const href = await page.locator('a[href*="#hit"]').first().getAttribute("href");
+      await page.goto(base + href, { waitUntil: "networkidle" });
+      const m = await page.evaluate(async (word) => {
+        await new Promise((r) => setTimeout(r, 300));
+        const hit = document.getElementById("hit");
+        const top = hit ? hit.getBoundingClientRect().top : -1;
+        // The word the search was for must be in the marked part; a part can be
+        // taller than a phone screen, so it may sit below the fold.
+        const walk = document.createTreeWalker(document.querySelector("pre.src"), NodeFilter.SHOW_TEXT);
+        let marked = false;
+        for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+          if (!n.data.includes(word)) continue;
+          marked = !!n.parentElement.closest("mark, span.hl");
+          break;
+        }
+        const de = document.documentElement;
+        return { top, marked, height: window.innerHeight, over: de.scrollWidth - de.clientWidth };
+      }, word);
+      if (m.top < 0 || m.top >= m.height) failures.push(`${at}: #hit at ${m.top}px of ${m.height}`);
+      if (!m.marked) failures.push(`${at}: the word is not in the marked part`);
+      if (m.over > 0) failures.push(`${at}: horizontal overflow ${m.over}px`);
     }
     for (const p of problems) failures.push(`${width}px: ${p}`);
     await page.close();

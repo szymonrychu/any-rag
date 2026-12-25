@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"sync"
 	"testing"
@@ -155,7 +156,7 @@ func Run(t *testing.T, open Opener) {
 		c, err := f.s.GetChunk(ctx, f.a, "c2")
 		want := chunk("c2", 1, "two")
 		want.DocumentID = got.ID
-		if err != nil || c != want {
+		if err != nil || !reflect.DeepEqual(c, want) {
 			t.Errorf("chunk = %+v, %v; want %+v", c, err, want)
 		}
 		w2 := write(ref, "h2", chunk("c3", 0, "three"))
@@ -382,51 +383,26 @@ func Run(t *testing.T, open Opener) {
 		}
 	})
 
-	t.Run("GetChunksAndChunksAroundScopedByTenantAndGroup", func(t *testing.T) {
+	t.Run("GetChunksScopedByTenantAndGroup", func(t *testing.T) {
 		f := setup(t, open)
 		f.collection(t, f.a, "docs")
 		f.collection(t, f.b, "docs")
-		put := func(p rag.Principal, groups ...string) rag.DocumentID {
+		put := func(p rag.Principal) {
 			w := write(ref, "h1", chunk("c0", 0, "zero"), chunk("c1", 1, "one"), chunk("c2", 2, "two"), chunk("c3", 3, "three"))
-			if groups != nil {
-				w.ReadGroups = groups
-			}
-			d, err := f.s.PutDocument(ctx, p, w)
-			if err != nil {
+			if _, err := f.s.PutDocument(ctx, p, w); err != nil {
 				t.Fatal(err)
 			}
-			return d.ID
 		}
-		doc := put(f.a)
-		texts := func(cs []rag.Chunk) (out []string) {
-			for _, c := range cs {
-				out = append(out, c.Text)
-			}
-			return out
-		}
-		for _, c := range []struct {
-			ordinal, n int
-			want       []string
-		}{{1, 1, []string{"zero", "two"}}, {0, 2, []string{"one", "two"}}, {3, 1, []string{"two"}}, {1, 9, []string{"zero", "two", "three"}}} {
-			if got, err := f.s.ChunksAround(ctx, f.a, doc, c.ordinal, c.n); err != nil || !slices.Equal(texts(got), c.want) {
-				t.Errorf("ChunksAround(%d, %d) = %v, %v; want %v", c.ordinal, c.n, texts(got), err, c.want)
-			}
-		}
+		put(f.a)
 		got, err := f.s.GetChunks(ctx, f.a, []rag.ChunkID{"c1", "c3", "missing"})
 		if err != nil || len(got) != 2 || got["c1"].Text != "one" || got["c3"].Text != "three" {
 			t.Errorf("GetChunks = %+v, %v", got, err)
 		}
 		// Another tenant and a group without read access see nothing.
-		if got, _ := f.s.ChunksAround(ctx, f.b, doc, 1, 1); len(got) != 0 {
-			t.Errorf("ChunksAround across tenants = %+v", got)
-		}
 		if got, _ := f.s.GetChunks(ctx, f.b, []rag.ChunkID{"c1"}); len(got) != 0 {
 			t.Errorf("GetChunks across tenants = %+v", got)
 		}
 		none := reader("default", "nope")
-		if got, _ := f.s.ChunksAround(ctx, none, doc, 1, 1); len(got) != 0 {
-			t.Errorf("ChunksAround without read group = %+v", got)
-		}
 		if got, _ := f.s.GetChunks(ctx, none, []rag.ChunkID{"c1"}); len(got) != 0 {
 			t.Errorf("GetChunks without read group = %+v", got)
 		}

@@ -4,9 +4,9 @@
 <div class="cols">
 <div class="wide">
 {{if .Chunk}}<div class="panel passage"><h2>Matched passage</h2>
-<p class="muted">{{.Chunk.HeadingPath}} - lines {{.Chunk.StartLine}} to {{.Chunk.EndLine}}</p>
+<p class="muted">{{.Chunk.HeadingPath}} - lines {{.Chunk.StartLine}} to {{.Chunk.EndLine}}{{if .Part}} - part {{.Part}} of {{.Parts}}{{end}}</p>
 <pre>{{range .Passage}}{{if .Match}}<mark>{{.Text}}</mark>{{else}}{{.Text}}{{end}}{{end}}</pre></div>{{end}}
-{{if .Lines}}<pre class="src" aria-label="Markdown source">{{range .Lines}}<span data-n="{{.N}}"{{if .First}} id="hit"{{end}}{{if .Hit}} class="hl"{{end}}>{{.Text}}</span>{{end}}</pre><script defer src="{{asset "mermaid-init.js"}}" data-mermaid="{{asset "mermaid.min.js"}}"></script>{{else}}<p class="muted">No stored content.</p>{{end}}
+{{if .Lines}}<pre class="src{{if .Big}} big{{end}}" aria-label="Markdown source">{{range $l := .Lines}}<span data-n="{{.N}}"{{if .Mark}}><code>{{range .Segs}}{{if .Match}}<mark{{if $l.First}} id="hit"{{end}}>{{.Text}}</mark>{{else}}{{.Text}}{{end}}{{end}}</code>{{else}}{{if .First}} id="hit"{{end}}{{if .Hit}} class="hl"{{end}}>{{.Text}}{{end}}</span>{{end}}</pre><script defer src="{{asset "mermaid-init.js"}}" data-mermaid="{{asset "mermaid.min.js"}}"></script>{{else}}<p class="muted">No stored content.</p>{{end}}
 </div>
 <div class="narrow">
 <div class="panel"><h2>Details</h2><dl>

@@ -31,6 +31,8 @@ embedders:
 
 `dimensions` is required: it is part of the space identity and every response vector is checked against it. Never write the key in the file; reference an environment variable. Tuning: `batch_size` (texts per request), `batch_chars` (characters per request, default 24000; a longer text is sent alone), `concurrency` (batches in flight), `max_tokens` (default 8000), `extra_body` (merged into each request, for example to ask the API for fewer dimensions). Rate limits (429) and 5xx answers are retried with backoff.
 
+`max_tokens` counts 3 bytes a token. For a server that takes N tokens, with a byte-level tokenizer set N/3 minus a small margin for special tokens. A text the server still refuses for its length is cut into smaller windows.
+
 ## Spaces and changing the model
 
 The embedding space is the hash of provider, model, revision, dimensions, `normalise`, `doc_prefix`, `query_prefix` and `extra_body`. Vectors of different spaces are never compared. Changing any of those on a collection's embedder re-embeds it in the background (vectors of the old space are never mixed in). Changing `base_url`, `api_key`, `batch_size` or `concurrency` does not change the space. Models that need instruction prefixes (E5, BGE) take them from `doc_prefix` and `query_prefix`.

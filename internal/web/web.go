@@ -22,6 +22,7 @@ import (
 	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/szymonrychu/any-rag/internal/api"
@@ -528,7 +529,7 @@ func (h *handler) search(p rag.Principal, w http.ResponseWriter, r *http.Request
 		views := make([]hit, 0, len(hits))
 		for i, x := range hits {
 			v, rel, more := hitRelated(hits, i)
-			views = append(views, hit{x.Collection, x.Path, x.Chunk.HeadingPath, docURL(x.Collection, x.Path, string(x.Chunk.ID), query), x.Score, highlight(x.Snippet, query), v, rel, more})
+			views = append(views, hit{x.Collection, x.Path, x.Chunk.HeadingPath, docURL(x.Collection, x.Path, string(x.Chunk.ID), x.Part.Number, query), x.Score, highlight(x.Snippet, query), v, rel, more})
 		}
 		gv := url.Values{"q": {query}, "method": methodStrings(methods)}
 		if c := q.Get("collection"); c != "" {
@@ -544,11 +545,14 @@ func (h *handler) search(p rag.Principal, w http.ResponseWriter, r *http.Request
 	return nil
 }
 
-func docURL(collection, path, chunk, query string) string {
+func docURL(collection, path, chunk string, part int, query string) string {
 	u := "/documents/" + url.PathEscape(collection) + "/" + escapePath(path)
 	v := url.Values{}
 	if chunk != "" {
 		v.Set("chunk", chunk)
+	}
+	if part > 0 {
+		v.Set("part", strconv.Itoa(part))
 	}
 	if query != "" {
 		v.Set("q", query)
@@ -573,16 +577,19 @@ func escapePath(p string) string {
 type documentData struct {
 	Doc     rag.Document
 	Out, In []Related
-	Chunk   *rag.Chunk
-	Lines   []srcLine
+	// Chunk is the matched chunk; with Part its Text and lines are those of
+	// the part's share of it.
+	Chunk *rag.Chunk
+	Part  int
+	Lines []srcLine
 }
 
 // buildDocument reads a document with its content, its related documents and,
-// for a chunk of that document, the chunk and its marked lines. A chunk of
-// another document is ignored: the page never shows text outside the document
-// it was asked for.
-func (h *handler) buildDocument(ctx context.Context, p rag.Principal, ref rag.DocRef, chunkID string) (documentData, error) {
-	doc, err := h.o.Service.GetDocument(ctx, p, ref, rag.GetOptions{Content: true})
+// for a chunk of that document, the chunk and its marked bytes: those of part,
+// else the whole chunk. A chunk of another document is ignored: the page never
+// shows text outside the document it was asked for.
+func (h *handler) buildDocument(ctx context.Context, p rag.Principal, ref rag.DocRef, chunkID string, part int) (documentData, error) {
+	doc, err := h.o.Service.GetDocument(ctx, p, ref, rag.GetOptions{Content: true, Parts: true})
 	if err != nil {
 		return documentData{}, err
 	}
@@ -594,30 +601,41 @@ func (h *handler) buildDocument(ctx context.Context, p rag.Principal, ref rag.Do
 		}
 		d.Out, d.In = splitDirections(related(ref, links))
 	}
-	lo, hi := 0, -1
+	start, end := 0, 0
 	if chunkID != "" {
 		if c, err := h.o.Service.GetChunk(ctx, p, rag.ChunkID(chunkID)); err == nil && c.DocumentID == doc.ID {
 			d.Chunk = &c
-			lo, hi = c.StartLine, c.EndLine
+			start, end = c.StartByte, c.EndByte
+			if part > 0 && part <= len(doc.PartSpans) {
+				sp := doc.PartSpans[part-1]
+				if from, to := max(sp.Start, start), min(sp.End, end, len(doc.Content)); from < to {
+					start, end, d.Part = from, to, part
+					c.Text = doc.Content[from:to]
+					c.StartLine = 1 + strings.Count(doc.Content[:from], "\n")
+					c.EndLine = c.StartLine + strings.Count(strings.TrimRight(c.Text, "\n"), "\n")
+				}
+			}
 		}
 	}
-	d.Lines = sourceLines(doc.Content, lo, hi)
+	d.Lines = sourceLines(doc.Content, start, end)
 	return d, nil
 }
 
 func (h *handler) document(p rag.Principal, w http.ResponseWriter, r *http.Request) error {
 	q := r.URL.Query()
-	d, err := h.buildDocument(r.Context(), p, rag.DocRef{Collection: r.PathValue("c"), Path: r.PathValue("path")}, q.Get("chunk"))
+	part, _ := strconv.Atoi(q.Get("part"))
+	d, err := h.buildDocument(r.Context(), p, rag.DocRef{Collection: r.PathValue("c"), Path: r.PathValue("path")}, q.Get("chunk"), part)
 	if err != nil {
 		return err
 	}
-	data := map[string]any{"Title": d.Doc.Path, "Subject": p.Subject, "Doc": d.Doc, "LinksOut": d.Out, "LinksIn": d.In, "Lines": d.Lines}
+	data := map[string]any{"Title": d.Doc.Path, "Subject": p.Subject, "Doc": d.Doc, "LinksOut": d.Out, "LinksIn": d.In, "Lines": d.Lines, "Big": len(d.Lines) > bigSource}
 	if len(d.Doc.FrontMatter) > 0 {
 		b, _ := json.MarshalIndent(d.Doc.FrontMatter, "", "  ")
 		data["Front"] = string(b)
 	}
 	if d.Chunk != nil {
 		data["Chunk"], data["Passage"] = *d.Chunk, highlight(d.Chunk.Text, q.Get("q"))
+		data["Part"], data["Parts"] = d.Part, len(d.Doc.PartSpans)
 	}
 	h.render(w, r, http.StatusOK, "document.html", data)
 	return nil
@@ -647,27 +665,54 @@ func (h *handler) job(p rag.Principal, w http.ResponseWriter, r *http.Request) e
 	return nil
 }
 
+const (
+	// longLine is the length above which a line marks only its matched bytes.
+	longLine = 2000
+	// bigSource is the number of lines above which the browser renders only the
+	// lines in view.
+	bigSource = 2000
+)
+
 // srcLine is one numbered line of a document's markdown source; Hit marks the
-// lines of the matched chunk.
+// lines of the matched bytes.
 type srcLine struct {
 	N    int    `json:"n"`
 	Text string `json:"text"`
 	Hit  bool   `json:"hit"`
-	// First is the first line of the chunk, the #hit anchor of a search result.
+	// First is the line of the #hit anchor of a search result.
 	First bool `json:"first,omitempty"`
+	// Mark is the matched part of a long line, in UTF-16 units of Text.
+	Mark *span `json:"mark,omitempty"`
+	Segs []Seg `json:"-"` // Text around Mark
 }
 
-// sourceLines numbers the lines of content from 1 and marks lines lo to hi
-// (1-based, inclusive). A trailing newline adds no empty last line.
-func sourceLines(content string, lo, hi int) []srcLine {
+// sourceLines numbers the lines of content from 1 and marks those overlapping
+// bytes start to end (end 0: none). A trailing newline adds no empty last line.
+func sourceLines(content string, start, end int) []srcLine {
 	if content == "" {
 		return nil
 	}
-	parts := strings.Split(strings.TrimSuffix(content, "\n"), "\n")
-	out := make([]srcLine, len(parts))
-	for i, t := range parts {
-		n := i + 1
-		out[i] = srcLine{N: n, Text: strings.TrimSuffix(t, "\r"), Hit: n >= lo && n <= hi, First: n == lo}
+	lines := strings.Split(strings.TrimSuffix(content, "\n"), "\n")
+	out := make([]srcLine, len(lines))
+	off, anchor, marked := 0, -1, false
+	for i, raw := range lines {
+		t := strings.TrimSuffix(raw, "\r")
+		l := srcLine{N: i + 1, Text: t, Hit: start < off+len(raw)+1 && end > off}
+		if len(t) > longLine && l.Hit {
+			lo, hi := max(start-off, 0), min(end-off, len(t))
+			if l.Hit = lo < hi; l.Hit {
+				l.Segs = []Seg{{Text: t[:lo]}, {Text: t[lo:hi], Match: true}, {Text: t[hi:]}}
+				l.Mark = &spans(l.Segs)[0]
+			}
+		}
+		if l.Hit && (anchor < 0 || l.Mark != nil && !marked) {
+			anchor, marked = i, l.Mark != nil
+		}
+		out[i] = l
+		off += len(raw) + 1
+	}
+	if anchor >= 0 {
+		out[anchor].First = true
 	}
 	return out
 }

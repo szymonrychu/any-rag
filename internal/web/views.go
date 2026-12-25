@@ -143,6 +143,7 @@ type hitView struct {
 	ChunkID    string    `json:"chunk_id"`
 	Heading    string    `json:"heading_path"`
 	Score      float64   `json:"score"`
+	Part       int       `json:"part"`
 	Snippet    string    `json:"snippet"`
 	Highlights []span    `json:"highlights"`
 	Via        via       `json:"via"`
@@ -170,7 +171,7 @@ func (h *handler) searchView(p rag.Principal, w http.ResponseWriter, r *http.Req
 	for i, x := range hits {
 		v, rel, more := hitRelated(hits, i)
 		v.Methods = nonNil(v.Methods)
-		out.Hits[i] = hitView{x.Collection, x.Path, string(x.Chunk.ID), x.Chunk.HeadingPath, x.Score, x.Snippet, spans(highlight(x.Snippet, req.Query)), v, nonNil(rel), nonNil(more)}
+		out.Hits[i] = hitView{x.Collection, x.Path, string(x.Chunk.ID), x.Chunk.HeadingPath, x.Score, x.Part.Number, x.Snippet, spans(highlight(x.Snippet, req.Query)), v, nonNil(rel), nonNil(more)}
 	}
 	return writeView(w, out)
 }
@@ -213,7 +214,8 @@ const similarDocs = 200
 
 func (h *handler) documentView(p rag.Principal, w http.ResponseWriter, r *http.Request) error {
 	ref := rag.DocRef{Collection: r.PathValue("collection"), Path: r.PathValue("path")}
-	d, err := h.buildDocument(r.Context(), p, ref, r.URL.Query().Get("chunk"))
+	part, _ := strconv.Atoi(r.URL.Query().Get("part"))
+	d, err := h.buildDocument(r.Context(), p, ref, r.URL.Query().Get("chunk"), part)
 	if err != nil {
 		return err
 	}

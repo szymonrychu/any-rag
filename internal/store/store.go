@@ -51,6 +51,9 @@ type Embedding struct {
 	ChunkHash string
 	Window    int
 	Vector    []float32
+	// Start and End are the bytes of the chunk text the vector stands for;
+	// 0,0 means the whole chunk.
+	Start, End int
 }
 
 // VectorQuery asks for the K chunks nearest to Vector among the named
@@ -67,6 +70,8 @@ type VectorHit struct {
 	ChunkID    rag.ChunkID
 	DocumentID rag.DocumentID
 	Score      float64
+	// Start and End are those of the best window.
+	Start, End int
 }
 
 // VectorIndex stores embeddings and answers nearest-neighbour queries.
@@ -236,9 +241,6 @@ type Store interface {
 	GetChunk(ctx context.Context, p rag.Principal, id rag.ChunkID) (rag.Chunk, error)
 	// GetChunks returns the readable ones of the tenant's chunks by id (one query).
 	GetChunks(ctx context.Context, p rag.Principal, ids []rag.ChunkID) (map[rag.ChunkID]rag.Chunk, error)
-	// ChunksAround returns the readable chunks of the document within n ordinals
-	// of ordinal, the chunk at ordinal itself excluded, in ordinal order.
-	ChunksAround(ctx context.Context, p rag.Principal, doc rag.DocumentID, ordinal, n int) ([]rag.Chunk, error)
 	// DocumentContent returns the stored Markdown of a live document the principal may read.
 	DocumentContent(ctx context.Context, p rag.Principal, ref rag.DocRef) (string, error)
 	// ListEmbeddings returns the collection's embeddings, in its space, of the

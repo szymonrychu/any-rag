@@ -123,7 +123,7 @@ func (s *Store) ListEmbeddings(ctx context.Context, p rag.Principal, collection 
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.ro.QueryContext(ctx, `SELECT e.chunk_hash, e.window, e.vector FROM embeddings e
+	rows, err := s.ro.QueryContext(ctx, `SELECT e.chunk_hash, e.window, e.start_byte, e.end_byte, e.vector FROM embeddings e
 		JOIN collections col ON col.tenant_id = e.tenant_id AND col.space_id = e.space_id
 		WHERE e.tenant_id = ? AND col.name = ? AND e.chunk_hash IN (SELECT value FROM json_each(?))
 		ORDER BY e.chunk_hash, e.window`, p.TenantID, collection, string(js))
@@ -135,7 +135,7 @@ func (s *Store) ListEmbeddings(ctx context.Context, p rag.Principal, collection 
 	for rows.Next() {
 		var e store.Embedding
 		var blob []byte
-		if err := rows.Scan(&e.ChunkHash, &e.Window, &blob); err != nil {
+		if err := rows.Scan(&e.ChunkHash, &e.Window, &e.Start, &e.End, &blob); err != nil {
 			return nil, err
 		}
 		e.Vector = decodeVector(blob)

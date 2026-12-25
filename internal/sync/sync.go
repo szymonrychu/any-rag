@@ -97,6 +97,10 @@ type Record struct {
 	ChunkHash string `json:"chunk_hash,omitempty"`
 	Window    int    `json:"window,omitempty"`
 	Vector    string `json:"vector,omitempty"`
+	// StartByte and EndByte are the bytes of the chunk text the vector stands
+	// for; both absent means the whole chunk.
+	StartByte int `json:"start_byte,omitempty"`
+	EndByte   int `json:"end_byte,omitempty"`
 }
 
 // Encode appends the record as one line.

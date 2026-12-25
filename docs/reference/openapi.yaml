@@ -42,8 +42,8 @@ paths:
   /api/v1/collections/{c}/documents/{path}:
     parameters: [{name: c, in: path, required: true, schema: {type: string}}, {name: path, in: path, required: true, schema: {type: string}}]
     get:
-      summary: Document metadata; with content=true also its markdown
-      parameters: [{name: content, in: query, schema: {type: boolean}, description: "Add the full markdown in content"}]
+      summary: Document metadata; with content=true also its markdown, with parts=true also the bytes of its parts
+      parameters: [{name: content, in: query, schema: {type: boolean}, description: "Add the full markdown in content"}, {name: parts, in: query, schema: {type: boolean}, description: "Add the full markdown in content and the bytes of each part in part_spans"}]
       responses: {"200": {description: Document, content: {application/json: {schema: {$ref: "#/components/schemas/Document"}}}}, "401": {$ref: "#/components/responses/E401"}, "403": {$ref: "#/components/responses/E403"}, "404": {$ref: "#/components/responses/E404"}}
     patch:
       summary: Set and unset keys of the document's meta (or internal_meta); needs write access
@@ -89,7 +89,7 @@ paths:
       responses: {"200": {description: Graph, content: {application/json: {schema: {$ref: "#/components/schemas/Graph"}}}}, "400": {$ref: "#/components/responses/E400"}, "401": {$ref: "#/components/responses/E401"}, "403": {$ref: "#/components/responses/E403"}}
   /api/v1/graph/similar:
     post:
-      summary: Semantic neighbours among the given documents (cosine of mean chunk vectors, one embedding space)
+      summary: Semantic neighbours among the given documents (cosine of the best pair of windows, one embedding space)
       requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/SimilarRequest"}}}}
       responses: {"200": {description: "Undirected pairs, best first", content: {application/json: {schema: {type: array, items: {$ref: "#/components/schemas/SimilarLink"}}}}}, "400": {$ref: "#/components/responses/E400"}, "401": {$ref: "#/components/responses/E401"}, "403": {$ref: "#/components/responses/E403"}}
   /api/v1/chunks/{id}:
@@ -160,7 +160,7 @@ components:
       type: object
       required: [id, collection, path, score, heading_path, snippet]
       additionalProperties: false
-      properties: {id: {type: string}, collection: {type: string}, path: {type: string}, score: {type: number}, heading_path: {type: string}, snippet: {type: string}}
+      properties: {id: {type: string}, collection: {type: string}, path: {type: string}, score: {type: number}, heading_path: {type: string}, snippet: {type: string}, part: {type: integer, description: "Number of the part that matched"}, parts: {type: integer, description: "Parts of the document"}}
     BriefPage:
       type: object
       required: [documents]
@@ -206,6 +206,7 @@ components:
         internal_meta: {$ref: "#/components/schemas/MetaMap"}
         meta_updated_at: {type: string, format: date-time}
         content: {type: string, description: "Full markdown, only with content=true"}
+        part_spans: {type: array, items: {$ref: "#/components/schemas/PartSpan"}, description: "Bytes of content each part holds"}
     MetaMap:
       type: object
       description: "String map; keys are 1-64 characters of a-z, 0-9, _, . or -, values at most 2048 bytes, at most 64 keys"
@@ -251,16 +252,30 @@ components:
         start_byte: {type: integer}
         end_byte: {type: integer}
         lang: {type: string}
+        part: {type: integer, description: "First part of the document holding the chunk"}
+        last_part: {type: integer}
+        parts: {type: integer, description: "Parts of the document"}
+        part_spans: {type: array, items: {$ref: "#/components/schemas/PartSpan"}, description: "Bytes of text each part holds, when over one"}
+    PartSpan:
+      type: object
+      required: [start_byte, end_byte]
+      additionalProperties: false
+      properties: {start_byte: {type: integer}, end_byte: {type: integer}}
+    Part:
+      type: object
+      required: [number, of, start_line, end_line]
+      additionalProperties: false
+      properties: {number: {type: integer}, of: {type: integer}, start_line: {type: integer}, end_line: {type: integer}, text: {type: string, description: "Absent when it is the whole chunk text"}}
     SearchHit:
       type: object
       required: [chunk, collection, path, score, snippet, similarity, lexical_matched, graph_matched]
       additionalProperties: false
-      properties: {chunk: {$ref: "#/components/schemas/Chunk"}, collection: {type: string}, path: {type: string}, score: {type: number}, snippet: {type: string}, similarity: {type: number, description: "Best cosine similarity of the hit, 0 when no vector list held it"}, lexical_matched: {type: boolean}, graph_matched: {type: boolean, description: "True when the graph list (linked neighbours of the top hits) held the hit"}, context: {type: array, items: {$ref: "#/components/schemas/ContextChunk"}}, links: {type: array, items: {$ref: "#/components/schemas/Link"}}, document_content: {type: string, description: "Full markdown of the document on its first hit, only with include_content"}}
+      properties: {chunk: {$ref: "#/components/schemas/Chunk"}, collection: {type: string}, path: {type: string}, score: {type: number}, snippet: {type: string}, part: {$ref: "#/components/schemas/Part"}, similarity: {type: number, description: "Best cosine similarity of the hit, 0 when no vector list held it"}, lexical_matched: {type: boolean}, graph_matched: {type: boolean, description: "True when the graph list (linked neighbours of the top hits) held the hit"}, context: {type: array, items: {$ref: "#/components/schemas/ContextChunk"}}, links: {type: array, items: {$ref: "#/components/schemas/Link"}}, document_content: {type: string, description: "Full markdown of the document on its first hit, only with include_content"}}
     ContextChunk:
       type: object
       required: [ordinal, start_line, end_line, text]
       additionalProperties: false
-      properties: {ordinal: {type: integer}, start_line: {type: integer}, end_line: {type: integer}, text: {type: string}}
+      properties: {ordinal: {type: integer}, start_line: {type: integer}, end_line: {type: integer}, text: {type: string}, part: {type: integer}}
     Relation:
       type: string
       enum: [relates_to, builds_on, derived_from, contradicts, supersedes, see_also]
@@ -290,7 +305,7 @@ components:
       type: object
       required: [docs]
       additionalProperties: false
-      properties: {docs: {type: array, maxItems: 200, items: {$ref: "#/components/schemas/DocRef"}}, k: {type: integer, description: "Neighbours per document, default 3, at most 10"}, min: {type: number, description: "Lowest cosine kept, default 0.5"}}
+      properties: {docs: {type: array, maxItems: 200, items: {$ref: "#/components/schemas/DocRef"}}, k: {type: integer, description: "Neighbours per document, default 3, at most 10"}, min: {type: number, description: "Lowest cosine kept, default 0.52"}}
     SimilarLink:
       type: object
       required: [from, to, score]

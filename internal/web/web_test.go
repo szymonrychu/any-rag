@@ -47,6 +47,7 @@ func (f *fakeService) Search(_ context.Context, _ rag.Principal, req rag.SearchR
 		Collection: "docs", Path: "dir/a b.md", Score: 0.5,
 		Snippet: "Alpha <script>alert(1)</script> beta",
 		Chunk:   rag.Chunk{ID: "c1", HeadingPath: "A > B"},
+		Part:    rag.Part{Number: 1, Of: 1},
 	}}, nil
 }
 
@@ -68,7 +69,7 @@ func (f *fakeService) GetDocument(_ context.Context, _ rag.Principal, ref rag.Do
 func (f *fakeService) GetChunk(_ context.Context, _ rag.Principal, id rag.ChunkID) (rag.Chunk, error) {
 	switch id {
 	case "c1":
-		return rag.Chunk{ID: id, DocumentID: "d1", HeadingPath: "A > B", Text: "the Needle in a haystack", StartLine: 2, EndLine: 2}, nil
+		return rag.Chunk{ID: id, DocumentID: "d1", HeadingPath: "A > B", Text: "the Needle in a haystack", StartLine: 2, EndLine: 2, StartByte: 8, EndByte: 32}, nil
 	case "other":
 		return rag.Chunk{ID: id, DocumentID: "d2", Text: "foreign passage"}, nil
 	}
@@ -187,7 +188,7 @@ func TestSearchEscapesAndHighlights(t *testing.T) {
 	if strings.Contains(body, "<script>alert") {
 		t.Fatalf("snippet markup was not escaped: %s", body)
 	}
-	for _, want := range []string{"<mark>Alpha</mark>", "&lt;script&gt;", `href="/documents/docs/dir/a%20b.md?chunk=c1&amp;q=alpha#hit"`} {
+	for _, want := range []string{"<mark>Alpha</mark>", "&lt;script&gt;", `href="/documents/docs/dir/a%20b.md?chunk=c1&amp;part=1&amp;q=alpha#hit"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("search page lacks %q", want)
 		}
@@ -314,6 +315,38 @@ func TestVendoredScriptsMatchRecordedChecksum(t *testing.T) {
 		if !strings.Contains(string(ver), hex.EncodeToString(sum[:])) {
 			t.Errorf("served %s checksum %x is not the one in %s.VERSION", name, sum, name)
 		}
+	}
+}
+
+// longLineService holds one 6,000 byte line in three parts of 2,000 bytes.
+type longLineService struct{ fakeService }
+
+var longLine = strings.Repeat("a", 2000) + strings.Repeat("b", 2000) + strings.Repeat("c", 2000)
+
+func (*longLineService) GetDocument(_ context.Context, _ rag.Principal, ref rag.DocRef, o rag.GetOptions) (rag.Document, error) {
+	d := rag.Document{ID: "d1", Collection: ref.Collection, Path: ref.Path, Status: rag.DocReady}
+	if o.Content || o.Parts {
+		d.Content = longLine + "\n"
+	}
+	if o.Parts {
+		d.PartSpans = []rag.PartSpan{{Start: 0, End: 2000}, {Start: 2000, End: 4000}, {Start: 4000, End: 6001}}
+	}
+	return d, nil
+}
+
+func (*longLineService) GetChunk(_ context.Context, _ rag.Principal, id rag.ChunkID) (rag.Chunk, error) {
+	return rag.Chunk{ID: id, DocumentID: "d1", Text: longLine, StartLine: 1, EndLine: 1, EndByte: 6000}, nil
+}
+
+func TestDocumentViewMarksThePartInALongLine(t *testing.T) {
+	base, c := start(t, &longLineService{}, local(), 0)
+	_, body := get(t, c, base+"/documents/docs/long.md?chunk=c1&part=2")
+	a, b, last := longLine[:2000], longLine[2000:4000], longLine[4000:]
+	if !strings.Contains(body, a+`<mark id="hit">`+b+`</mark>`+last) || strings.Count(body, `id="hit"`) != 1 {
+		t.Errorf("part 2 not marked inside the whole line: %s", body)
+	}
+	if !strings.Contains(body, "part 2 of 3") {
+		t.Errorf("passage does not name the part: %s", body)
 	}
 }
 

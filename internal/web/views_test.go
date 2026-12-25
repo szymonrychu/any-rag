@@ -57,7 +57,7 @@ func (viewsService) GetDocument(_ context.Context, _ rag.Principal, ref rag.DocR
 }
 
 func (viewsService) GetChunk(context.Context, rag.Principal, rag.ChunkID) (rag.Chunk, error) {
-	return rag.Chunk{ID: "c1", DocumentID: "d1", HeadingPath: "A", Text: "one two", StartLine: 2, EndLine: 3}, nil
+	return rag.Chunk{ID: "c1", DocumentID: "d1", HeadingPath: "A", Text: "one two", StartLine: 2, EndLine: 3, StartByte: 4, EndByte: 11}, nil
 }
 
 func (viewsService) Links(context.Context, rag.Principal, rag.DocRef) ([]rag.Link, error) {

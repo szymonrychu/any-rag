@@ -17,13 +17,16 @@ type BriefHit struct {
 	Score       float64 `json:"score"`
 	HeadingPath string  `json:"heading_path"`
 	Snippet     string  `json:"snippet"`
+	// Part is the number of the part that matched, of Parts.
+	Part  int `json:"part"`
+	Parts int `json:"parts"`
 }
 
 // BriefHits returns the brief form of hits, never nil.
 func BriefHits(hits []SearchHit) []BriefHit {
 	out := make([]BriefHit, len(hits))
 	for i, h := range hits {
-		out[i] = BriefHit{h.Chunk.ID, h.Collection, h.Path, h.Score, h.Chunk.HeadingPath, h.Snippet}
+		out[i] = BriefHit{h.Chunk.ID, h.Collection, h.Path, h.Score, h.Chunk.HeadingPath, h.Snippet, h.Part.Number, h.Part.Of}
 	}
 	return out
 }

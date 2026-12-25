@@ -46,7 +46,7 @@ func related(self rag.DocRef, links []rag.Link) []Related {
 			rel = rag.RelationRelatesTo
 		}
 		r := Related{Relation: rel, Out: isOut, Ingest: l.Origin == "ingest", Collection: other.Collection, Path: other.Path,
-			URL: docURL(other.Collection, other.Path, "", ""), Foreign: other.Collection != self.Collection}
+			URL: docURL(other.Collection, other.Path, "", 0, ""), Foreign: other.Collection != self.Collection}
 		key := r
 		key.Ingest = false
 		if seen[key] {
@@ -121,7 +121,7 @@ func (h *handler) metaPage(p rag.Principal, w http.ResponseWriter, r *http.Reque
 	type row struct{ Collection, Path, URL string }
 	rows := make([]row, len(page.Documents))
 	for i, d := range page.Documents {
-		rows[i] = row{d.Collection, d.Path, docURL(d.Collection, d.Path, "", "")}
+		rows[i] = row{d.Collection, d.Path, docURL(d.Collection, d.Path, "", 0, "")}
 	}
 	data := map[string]any{"Title": "Meta " + key, "Subject": p.Subject, "Key": key, "Value": mq.Value, "Docs": rows}
 	if page.NextCursor != "" {
