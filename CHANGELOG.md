@@ -8,6 +8,10 @@
 
 - `embedders.<name>.batch_chars`: openai embedders limit a request by characters too (default 24000).
 
+### Changed
+
+- ci: the macOS tests run only on workflow_dispatch or on a pull request labelled `ci-macos`, so a missing macOS runner no longer blocks merges and releases.
+
 ### Fixed
 
 - Postgres: listing the chunks of a document looks it up once instead of once per chunk of the tenant, so graphs with similar documents load again.
