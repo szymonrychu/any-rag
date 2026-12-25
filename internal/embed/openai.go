@@ -265,18 +265,29 @@ func (o *openAI) post(ctx context.Context, payload []byte, n int) (vecs [][]floa
 			return nil, 0, false, fmt.Errorf("embeddings: %w", ctx.Err())
 		}
 		// url.Error text carries the URL only, never headers or the key.
-		return nil, 0, transientTransport(err), fmt.Errorf("embeddings: %w", err)
+		cause := "connection failed"
+		if ne := net.Error(nil); errors.As(err, &ne) && ne.Timeout() {
+			cause = "timeout"
+		}
+		return nil, 0, transientTransport(err), &unavailableError{cause, fmt.Errorf("embeddings: %w", err)}
 	}
 	defer func() { _ = resp.Body.Close() }()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes))
 	if err != nil {
-		return nil, 0, true, fmt.Errorf("embeddings: read response: %w", err)
+		return nil, 0, true, &unavailableError{"connection failed", fmt.Errorf("embeddings: read response: %w", err)}
 	}
 	if resp.StatusCode != http.StatusOK {
 		// The status is reported; the body is never echoed (it may repeat credentials).
 		transient := resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500
-		return nil, parseRetryAfter(resp.Header.Get("Retry-After")), transient,
-			fmt.Errorf("embeddings: server returned status %d", resp.StatusCode)
+		err := fmt.Errorf("embeddings: server returned status %d", resp.StatusCode)
+		if transient {
+			cause := "server error " + strconv.Itoa(resp.StatusCode)
+			if resp.StatusCode == http.StatusTooManyRequests {
+				cause = "rate limited"
+			}
+			err = &unavailableError{cause, err}
+		}
+		return nil, parseRetryAfter(resp.Header.Get("Retry-After")), transient, err
 	}
 	var parsed struct {
 		Data []struct {

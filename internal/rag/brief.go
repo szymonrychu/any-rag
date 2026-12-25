@@ -3,8 +3,11 @@ package rag
 // NoteHeader carries the note of a degraded search over HTTP.
 const NoteHeader = "X-Any-Rag-Note"
 
-// LexicalFallbackNote is the note of a search that could not embed its query.
-const LexicalFallbackNote = "vector search is unavailable (the embedding provider failed), these are lexical results only"
+// LexicalFallbackNote is the note of a search that could not embed its query;
+// cause says why in a few words.
+func LexicalFallbackNote(cause string) string {
+	return "vector search is unavailable (embedding provider: " + cause + "), these are lexical results only"
+}
 
 // BriefHit is a SearchHit cut down to its citation and a short excerpt.
 type BriefHit struct {

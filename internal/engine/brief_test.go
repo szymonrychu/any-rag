@@ -3,6 +3,7 @@ package engine_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync/atomic"
 	"testing"
 
@@ -18,7 +19,7 @@ type downStub struct {
 	down *atomic.Bool
 }
 
-var errDown = errors.New("connection refused")
+var errDown = fmt.Errorf("embeddings: %w", context.DeadlineExceeded)
 
 func (s downStub) EmbedQuery(ctx context.Context, t string) ([]float32, error) {
 	if s.down.Load() {
@@ -47,10 +48,12 @@ func TestSearchFallsBackToLexicalWhenTheQueryCannotBeEmbedded(t *testing.T) {
 
 	var note string
 	hits, err := e.Search(ctx, p, rag.SearchRequest{Query: "purr", Note: &note})
-	if err != nil || len(hits) == 0 || hits[0].Path != "cats.md" || !hits[0].LexicalMatched || note != rag.LexicalFallbackNote {
+	if err != nil || len(hits) == 0 || hits[0].Path != "cats.md" || !hits[0].LexicalMatched || note != rag.LexicalFallbackNote("timeout") {
 		t.Fatalf("hits %+v, note %q, err %v; want the lexical hit and the note", hits, note, err)
 	}
-	if _, err := e.Search(ctx, p, rag.SearchRequest{Query: "purr", Methods: []rag.SearchMethod{rag.SearchVector}}); !errors.Is(err, errDown) {
-		t.Fatalf("vector only = %v, want the embedder error", err)
+	for _, m := range []rag.SearchMethod{rag.SearchVector, rag.SearchGraph} {
+		if _, err := e.Search(ctx, p, rag.SearchRequest{Query: "purr", Methods: []rag.SearchMethod{m}}); !errors.Is(err, errDown) {
+			t.Fatalf("%s without lexical = %v, want the embedder error", m, err)
+		}
 	}
 }

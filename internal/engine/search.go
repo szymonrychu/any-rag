@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/szymonrychu/any-rag/internal/embed"
 	"github.com/szymonrychu/any-rag/internal/rag"
 	"github.com/szymonrychu/any-rag/internal/search"
 	"github.com/szymonrychu/any-rag/internal/store"
@@ -34,12 +35,15 @@ const (
 // document keeps at most MaxPerDocument hits, and only then is the result cut
 // to the limit (at most maxSearchLimit).
 //
-// When the query cannot be embedded, a search that did not ask for vectors only
-// falls back to the lexical list and says so in req.Note.
+// When the embedding provider is unavailable, a search with no methods chosen,
+// or with lexical among them, goes on without vectors and says so in req.Note.
 func (e *Engine) Search(ctx context.Context, p rag.Principal, req rag.SearchRequest) ([]rag.SearchHit, error) {
 	hits, err := e.search(ctx, p, req)
-	vectorOnly := len(req.Methods) > 0 && !slices.ContainsFunc(req.Methods, func(m rag.SearchMethod) bool { return m != rag.SearchVector })
-	if !errors.Is(err, errEmbedQuery) || ctx.Err() != nil || vectorOnly {
+	if !errors.Is(err, errEmbedQuery) || ctx.Err() != nil || (len(req.Methods) > 0 && !slices.Contains(req.Methods, rag.SearchLexical)) {
+		return hits, err
+	}
+	cause, unavailable := embed.Unavailable(err)
+	if !unavailable {
 		return hits, err
 	}
 	slog.Warn("vector search unavailable, using lexical", "error", err)
@@ -49,7 +53,7 @@ func (e *Engine) Search(ctx context.Context, p rag.Principal, req rag.SearchRequ
 	}
 	req.Methods = methods
 	if req.Note != nil {
-		*req.Note = rag.LexicalFallbackNote
+		*req.Note = rag.LexicalFallbackNote(cause)
 	}
 	return e.search(ctx, p, req)
 }

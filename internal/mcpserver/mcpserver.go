@@ -188,7 +188,8 @@ func New(svc rag.Service, principal PrincipalFunc, log *slog.Logger, opts Option
 	}
 	t := tools{svc: svc, principal: principal, log: log, maxContent: opts.maxContent()}
 	ro := &mcp.ToolAnnotations{ReadOnlyHint: true}
-	mcp.AddTool(s, &mcp.Tool{Name: "search", Description: "Search the readable documents; returns ranked paragraphs with their citation.", Annotations: ro}, run(t, t.search))
+	mcp.AddTool(s, &mcp.Tool{Name: "search", Description: "Search the readable documents; returns ranked paragraphs with their citation.", Annotations: ro,
+		OutputSchema: eitherItems[searchOut, searchHit, rag.BriefHit]("hits")}, run(t, t.search))
 	mcp.AddTool(s, &mcp.Tool{Name: "get_document", Description: "Get a document's metadata and status by collection and path; with content true also the full markdown.", Annotations: ro}, run(t, t.getDocument))
 	mcp.AddTool(s, &mcp.Tool{Name: "get_chunk", Description: "Get one paragraph by chunk id.", Annotations: ro}, run(t, t.getChunk))
 	mcp.AddTool(s, &mcp.Tool{Name: "list_collections", Description: "List the collections of the caller's tenant.", Annotations: ro}, run(t, t.listCollections))
@@ -199,7 +200,8 @@ func New(svc rag.Service, principal PrincipalFunc, log *slog.Logger, opts Option
 	mcp.AddTool(s, &mcp.Tool{Name: "links", Description: "List the readable links of a document, both directions.", Annotations: ro}, run(t, t.links))
 	mcp.AddTool(s, &mcp.Tool{Name: "graph", Description: "Show the most linked readable documents and the links among them.", Annotations: ro}, run(t, t.graph))
 	addTool(s, &mcp.Tool{Name: "set_meta", Description: "Set and unset meta keys of one document, or its internal_meta with internal (needs a write group)."}, run(t, t.setMeta), fieldDescriptions[setMetaIn](fields, "set"))
-	mcp.AddTool(s, &mcp.Tool{Name: "find_by_meta", Description: "List the readable documents holding a meta (or internal_meta) key, optionally with an exact value; paged by cursor.", Annotations: ro}, run(t, t.findByMeta))
+	mcp.AddTool(s, &mcp.Tool{Name: "find_by_meta", Description: "List the readable documents holding a meta (or internal_meta) key, optionally with an exact value; paged by cursor.", Annotations: ro,
+		OutputSchema: eitherItems[metaOut, rag.Document, rag.BriefDocument]("documents")}, run(t, t.findByMeta))
 	mcp.AddTool(s, &mcp.Tool{Name: "job_status", Description: "Get the status of an ingestion job by id.", Annotations: ro}, run(t, t.jobStatus))
 	return s
 }
@@ -217,6 +219,19 @@ func fieldDescriptions[In any](fields []rag.MetaField, prop string) *jsonschema.
 	}
 	sc.Properties[prop].Description += "; internal_meta keys are limited to these definitions (a value must fully match its pattern; a new document must set the required ones):\n" + rag.DescribeMetaFields(fields)
 	return sc
+}
+
+// eitherItems is the inferred schema of Out with the items of its list prop
+// being a Full or a Brief (nil when it cannot be inferred).
+func eitherItems[Out, Full, Brief any](prop string) any {
+	out, err1 := jsonschema.For[Out](nil)
+	full, err2 := jsonschema.For[Full](nil)
+	brief, err3 := jsonschema.For[Brief](nil)
+	if errors.Join(err1, err2, err3) != nil || out.Properties[prop] == nil {
+		return nil
+	}
+	out.Properties[prop].Items = &jsonschema.Schema{AnyOf: []*jsonschema.Schema{full, brief}}
+	return out
 }
 
 // addTool registers h; a non-nil schema replaces the inferred input schema.

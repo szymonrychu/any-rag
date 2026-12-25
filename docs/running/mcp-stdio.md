@@ -20,4 +20,4 @@ Whole documents: `get_document` with `content: true` also returns the full markd
 
 Small answers: `search` with `brief: true` returns only id, collection, path, score, heading_path and a short snippet per hit (no context, links or document content), and `find_by_meta` with `brief: true` only collection, path, title and status. The HTTP API takes `brief` in the search body and `?brief=true` on the meta route; the CLI has `--brief` on `search` and `meta find`.
 
-When the query cannot be embedded (the provider is down, fails or takes over 15 seconds), `search` answers with lexical results and says so: `note` over MCP, the `X-Any-Rag-Note` header over HTTP, a `note:` line on stderr in the CLI. A search for `vector` only fails instead.
+When the embedding provider is unavailable (transport error, over 15 seconds, 429 or 5xx), `search` answers with lexical results and says so, with the cause: `note` over MCP, the `X-Any-Rag-Note` header over HTTP, a `note:` line on stderr in the CLI. A search whose chosen `methods` lack `lexical` fails instead, as does a rejected request (401, 403, 404) or a wrong dimension.

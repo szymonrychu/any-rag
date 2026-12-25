@@ -54,6 +54,18 @@ func TestBriefAnswersAreSmall(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = cs.Close() }()
+	tools, err := cs.ListTools(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range tools.Tools {
+		if tool.Name != "search" && tool.Name != "find_by_meta" {
+			continue
+		}
+		if b, err := json.Marshal(tool.OutputSchema); err != nil || !strings.Contains(string(b), `"anyOf"`) || !strings.Contains(string(b), `"collection"`) {
+			t.Errorf("%s output schema lost its item types: %s, %v", tool.Name, b, err)
+		}
+	}
 	for tool, c := range map[string]struct {
 		args map[string]any
 		keys string
