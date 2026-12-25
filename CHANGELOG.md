@@ -17,7 +17,7 @@
 
 - `search` answers with lexical results and a note (`note` over MCP, `X-Any-Rag-Note` over HTTP, stderr in the CLI) naming the cause, instead of `internal error`, when the embedding provider is unavailable (transport error, timeout, 429 or 5xx) and no methods were chosen or `lexical` is one of them. Query embedding gives up after 15 seconds instead of 2 minutes per attempt.
 - Postgres: listing the chunks of a document looks it up once instead of once per chunk of the tenant, so graphs with similar documents load again.
-- An embed job no longer stops at a batch the embedder cannot take: after a dropped or refused connection, a timeout, 400, 413, 422 or 5xx it waits (about 5 minutes at most) for the embedder to answer a small probe and halves the batch. A chunk that fails again while no other document is being embedded marks its documents `failed`, the job embeds the rest and ends `failed` with the cause. While the probe fails too, or after 5 chunks in a row fail with no success between, nothing more is marked and the job is retried.
+- An embed job no longer stops at a batch the embedder cannot take: after a dropped or refused connection, a timeout, 400, 413, 422 or 5xx it waits (about 5 minutes at most) for the embedder to answer a small probe and halves the batch. A chunk that fails again while no other document is being embedded marks its documents `failed`, the job embeds the rest and ends `failed` with the cause. While the probe fails too, or the embedder does not take an ordinary text after chunks failed with no success between, they are not marked and the job is retried.
 - Ingest or sync of identical content tries a `failed` document again.
 
 ## v0.25.1 - 2026-12-25

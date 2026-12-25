@@ -305,9 +305,9 @@ func (e *Engine) embed(ctx context.Context, p rag.Principal, emb embed.Embedder,
 	vecs, err := emb.EmbedDocuments(ctx, texts)
 	if err != nil {
 		if embed.Splittable(err) {
-			return suspectError{err}
+			return suspectError{unnamed(err)}
 		}
-		return err
+		return unnamed(err)
 	}
 	if len(vecs) != len(texts) {
 		return queue.Permanent(fmt.Errorf("embedder returned %d vectors for %d texts", len(vecs), len(texts)))

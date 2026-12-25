@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net/http"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -286,4 +287,52 @@ func TestIdenticalContentRetriesAFailedDocument(t *testing.T) {
 			wantStatus(t, e, map[string]rag.DocStatus{ref.Path: rag.DocReady})
 		})
 	}
+}
+
+// The error of a job that waited out an outage names no endpoint.
+func TestTheJobErrorOfAnOutageNamesNoEndpoint(t *testing.T) {
+	ctx := context.Background()
+	cfg := stubConfig(databases(t)["sqlite"](t), "a")
+	noWait := func(context.Context, time.Duration) error { return nil }
+	e, err := engine.New(ctx, &cfg, engine.WithProbeSleep(noWait), engine.WithLocalFactory(func(config.Embedder) (embed.Embedder, error) {
+		return embed.NewOpenAI(config.Embedder{BaseURL: "http://llm.example.com/v1", Model: "m", Dimensions: 2},
+			embed.WithHTTPClient(&http.Client{Transport: refusing{}}), embed.WithSleep(noWait))
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = e.Close() })
+	res, err := e.Ingest(ctx, e.LocalPrincipal(), rag.IngestRequest{Collection: "docs", Files: corpus})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if j := drainOnce(t, e, res.JobIDs[0]); j.LastError != "connection failed" {
+		t.Fatalf("job error = %q, want the cause alone", j.LastError)
+	}
+}
+
+type refusing struct{}
+
+func (refusing) RoundTrip(*http.Request) (*http.Response, error) { return nil, syscall.ECONNREFUSED }
+
+// Many breaking chunks with no success between are marked once the embedder
+// takes an ordinary text.
+func TestManyBreakingChunksInARowAreMarked(t *testing.T) {
+	ctx := context.Background()
+	e := openFragile(t, databases(t)["sqlite"](t), &faults{})
+	var files []rag.IngestFile
+	want := map[string]rag.DocStatus{}
+	for i := range 6 {
+		path := fmt.Sprintf("bad%d.md", i)
+		files = append(files, rag.IngestFile{Path: path, Content: []byte(fmt.Sprintf("# B%d\n\npoison %d\n", i, i))})
+		want[path] = rag.DocFailed
+	}
+	res, err := e.Ingest(ctx, e.LocalPrincipal(), rag.IngestRequest{Collection: "docs", Files: files})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if j := drainOnce(t, e, res.JobIDs[0]); j.Status != rag.JobFailed {
+		t.Fatalf("job = %+v, want failed", j)
+	}
+	wantStatus(t, e, want)
 }

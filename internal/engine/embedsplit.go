@@ -5,10 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/szymonrychu/any-rag/internal/embed"
+	"github.com/szymonrychu/any-rag/internal/markdown"
 	"github.com/szymonrychu/any-rag/internal/queue"
 	"github.com/szymonrychu/any-rag/internal/rag"
 )
@@ -19,8 +21,8 @@ const (
 	maxProbeWait = 5 * time.Minute
 	probeStep    = 30 * time.Second
 	probeTimeout = 30 * time.Second
-	// maxBadInARow chunks failing with no success between mean the embedder,
-	// not the chunks, is at fault: none of them is marked.
+	// After maxBadInARow chunks failing with no success between, the embedder
+	// has to take an ordinary text before they are marked.
 	maxBadInARow = 5
 )
 
@@ -84,12 +86,13 @@ func (e *Engine) embedMissing(ctx context.Context, iso *isolation, chunks []rag.
 	if err == nil && len(known) > 0 {
 		err = e.embedSplit(ctx, iso, known, true)
 	}
-	// Whatever else went wrong, the chunks that failed alone are recorded,
-	// unless there are so many that none of them is trusted.
-	if len(iso.bad) >= maxBadInARow {
+	if err != nil || len(iso.bad) == 0 {
 		return err
 	}
-	return errors.Join(e.markBad(ctx, iso), err)
+	// Nothing has succeeded since these failed.
+	iso.emb.mu.Lock()
+	defer iso.emb.mu.Unlock()
+	return e.vouchAndMark(ctx, iso, iso.emb.Embedder)
 }
 
 // embedSplit embeds chunks, and halves them down to one when the request may
@@ -138,9 +141,27 @@ func (e *Engine) retryAlone(ctx context.Context, iso *isolation, c rag.Chunk) er
 	}
 	iso.bad = append(iso.bad, badChunk{c.ChunkHash, err})
 	if len(iso.bad) >= maxBadInARow {
-		return fmt.Errorf("%d chunks in a row failed to embed with no success between: %s", len(iso.bad), reason(err))
+		return e.vouchAndMark(ctx, iso, alone)
 	}
 	return nil
+}
+
+// vouchAndMark marks the chunks that failed alone once emb takes an ordinary
+// text the size of a full chunk; when it does not, it is out and nothing is
+// marked. The caller holds the write lock of emb.
+func (e *Engine) vouchAndMark(ctx context.Context, iso *isolation, emb embed.Embedder) error {
+	if err := e.awaitEmbedder(ctx, emb); err != nil {
+		return err
+	}
+	tokens := markdown.DefaultMaxTokens
+	if limit := emb.MaxTokens(); limit > 0 {
+		tokens = min(tokens, limit)
+	}
+	// Twelve bytes are four estimated tokens.
+	if _, err := emb.EmbedDocuments(ctx, []string{strings.Repeat("plain words ", tokens/4)}); err != nil {
+		return fmt.Errorf("%d chunks failed to embed and so does an ordinary text: %w", len(iso.bad), unnamed(err))
+	}
+	return e.markBad(ctx, iso)
 }
 
 // markBad marks failed the documents of the chunks that failed alone.
@@ -169,6 +190,20 @@ func (e *Engine) remember(key string, chunks []rag.Chunk) {
 	e.suspects[key] = hashes
 }
 
+// causeError reads as the cause of an unreachable provider alone: the full
+// text names the endpoint, and job errors are shown to readers.
+type causeError struct{ error }
+
+func (e causeError) Error() string { return reason(e.error) }
+func (e causeError) Unwrap() error { return e.error }
+
+func unnamed(err error) error {
+	if _, ok := embed.Unavailable(err); ok {
+		return causeError{err}
+	}
+	return err
+}
+
 // reason says why a request failed without naming the endpoint.
 func reason(err error) string {
 	if cause, ok := embed.Unavailable(err); ok {
@@ -190,7 +225,7 @@ func (e *Engine) awaitEmbedder(ctx context.Context, emb embed.Embedder) error {
 		_, err := emb.EmbedDocuments(pctx, []string{"ping"})
 		cancel()
 		if err == nil || !embed.Splittable(err) || waited >= maxProbeWait {
-			return err
+			return unnamed(err)
 		}
 		d := min(queue.Backoff(attempt), probeStep)
 		waited += d
