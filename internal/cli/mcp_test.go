@@ -85,6 +85,15 @@ func mcpScenario(t *testing.T, s *mcp.ClientSession, col string) {
 	if e := mcpCall(t, s, "search", map[string]any{"query": "giraffe acacia", "collections": []string{col}, "methods": []string{"lexical"}}, &hits); e != "" || len(hits.Hits) == 0 || hits.Hits[0].Path != "zoo/giraffe.md" {
 		t.Fatalf("search = %+v %q", hits, e)
 	}
+	var brief struct {
+		Hits []struct {
+			Part  int `json:"part"`
+			Parts int `json:"parts"`
+		}
+	}
+	if e := mcpCall(t, s, "search", map[string]any{"query": "giraffe acacia", "collections": []string{col}, "methods": []string{"lexical"}, "brief": true}, &brief); e != "" || len(brief.Hits) == 0 || brief.Hits[0].Part != 1 || brief.Hits[0].Parts != 1 {
+		t.Fatalf("brief search = %+v %q, want part 1 of 1", brief, e)
+	}
 	var doc struct{ Status string }
 	if e := mcpCall(t, s, "get_document", map[string]any{"collection": col, "path": "zoo/giraffe.md"}, &doc); e != "" || doc.Status != "ready" {
 		t.Fatalf("get_document = %+v %q", doc, e)

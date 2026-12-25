@@ -326,7 +326,7 @@ func (s *Service) Search(ctx context.Context, _ rag.Principal, req rag.SearchReq
 	var brief []rag.BriefHit
 	err = body.Decode(&brief)
 	for _, h := range brief {
-		out = append(out, rag.SearchHit{Chunk: rag.Chunk{ID: h.ID, HeadingPath: h.HeadingPath}, Collection: h.Collection, Path: h.Path, Score: h.Score, Snippet: h.Snippet})
+		out = append(out, rag.SearchHit{Chunk: rag.Chunk{ID: h.ID, HeadingPath: h.HeadingPath}, Collection: h.Collection, Path: h.Path, Score: h.Score, Snippet: h.Snippet, Part: rag.Part{Number: h.Part, Of: h.Parts}})
 	}
 	return out, err
 }
