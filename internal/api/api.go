@@ -145,6 +145,7 @@ func New(o Options) *Server {
 			s.mux.HandleFunc("GET "+MetadataPath+MCPPath, func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, http.StatusOK, res) })
 		}
 		s.mux.Handle(MCPPath, s.authenticated(o.MCP, res))
+		s.mountTenantMCP()
 	}
 	if o.Metrics != nil && !o.MetricsSeparate {
 		s.mux.Handle("GET /metrics", o.Metrics.Handler())
