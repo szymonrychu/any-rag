@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/szymonrychu/any-rag/internal/embed"
@@ -13,50 +14,167 @@ import (
 )
 
 const (
-	// maxProbes bounds how long a job waits for a failing embedder before it
-	// retries later: with queue.Backoff about two minutes of waiting.
-	maxProbes    = 8
+	// A job waits about maxProbeWait for a failing embedder, probing at most
+	// probeStep apart, before it retries later.
+	maxProbeWait = 5 * time.Minute
+	probeStep    = 30 * time.Second
 	probeTimeout = 30 * time.Second
+	// maxBadInARow chunks failing with no success between mean the embedder,
+	// not the chunks, is at fault: none of them is marked.
+	maxBadInARow = 5
 )
+
+// gated shares mu between everything that sends documents to one embedder:
+// requests hold it for reading, the retry of a suspect chunk holds it for
+// writing, so nothing else can be what breaks it. Queries do not take it and
+// so never wait.
+type gated struct {
+	embed.Embedder
+	mu *sync.RWMutex
+}
+
+func (g gated) EmbedDocuments(ctx context.Context, texts []string) ([][]float32, error) {
+	g.mu.RLock()
+	defer g.mu.RUnlock()
+	return g.Embedder.EmbedDocuments(ctx, texts)
+}
 
 // suspectError is an embedder failure that what was sent may have caused.
 type suspectError struct{ error }
 
 func (e suspectError) Unwrap() error { return e.error }
 
+// isolation is the state of one job looking for the chunks that break emb.
+type isolation struct {
+	p   rag.Principal
+	emb gated
+	col rag.Collection
+	// bad are the chunks that failed alone since the last success.
+	bad []badChunk
+	// failed is the permanent error of the last chunk marked failed.
+	failed error
+}
+
+type badChunk struct {
+	hash string
+	err  error
+}
+
+func (i *isolation) key() string { return string(i.p.TenantID) + "/" + i.col.Name }
+
+// embedMissing embeds one page of missing chunks, isolating the ones that
+// break the embedder. What the last attempt found to fail is embedded after the
+// rest and halved without being sent whole again.
+func (e *Engine) embedMissing(ctx context.Context, iso *isolation, chunks []rag.Chunk) error {
+	e.mu.Lock()
+	learned := e.suspects[iso.key()]
+	e.mu.Unlock()
+	var known, rest []rag.Chunk
+	for _, c := range chunks {
+		if learned[c.ChunkHash] {
+			known = append(known, c)
+		} else {
+			rest = append(rest, c)
+		}
+	}
+	var err error
+	if len(rest) > 0 {
+		err = e.embedSplit(ctx, iso, rest, false)
+	}
+	if err == nil && len(known) > 0 {
+		err = e.embedSplit(ctx, iso, known, true)
+	}
+	// Whatever else went wrong, the chunks that failed alone are recorded,
+	// unless there are so many that none of them is trusted.
+	if len(iso.bad) >= maxBadInARow {
+		return err
+	}
+	return errors.Join(e.markBad(ctx, iso), err)
+}
+
 // embedSplit embeds chunks, and halves them down to one when the request may
 // have broken the embedder. Before each split it waits for the embedder to
 // answer a small probe, so an outage fails the job (to be retried) and no
-// chunk. A chunk failing twice with an answering embedder marks its documents
-// failed; bad is the permanent error of the last such chunk.
-func (e *Engine) embedSplit(ctx context.Context, p rag.Principal, emb embed.Embedder, col rag.Collection, chunks []rag.Chunk) (bad, err error) {
-	err = e.embed(ctx, p, emb, col.SpaceID, chunks)
-	if !suspect(ctx, err) {
-		return nil, err
-	}
-	if e.awaitEmbedder(ctx, emb) != nil {
-		return nil, err
-	}
-	if len(chunks) == 1 {
-		// Once more: the first failure may have been a passing one.
-		if err = e.embed(ctx, p, emb, col.SpaceID, chunks); !suspect(ctx, err) || e.awaitEmbedder(ctx, emb) != nil {
-			return nil, err
+// chunk. knownBad halves at once.
+func (e *Engine) embedSplit(ctx context.Context, iso *isolation, chunks []rag.Chunk, knownBad bool) error {
+	if !knownBad || len(chunks) == 1 {
+		err := e.embed(ctx, iso.p, iso.emb, iso.col.SpaceID, chunks)
+		if err == nil {
+			return e.markBad(ctx, iso)
 		}
-		slog.Warn("chunk failed to embed", "tenant", p.TenantID, "collection", col.Name, "chunk_hash", chunks[0].ChunkHash, "error", err)
-		bad = queue.Permanent(fmt.Errorf("chunk %s failed to embed: %w", chunks[0].ChunkHash, err))
-		return bad, e.st.FailChunk(ctx, p, col.Name, chunks[0].ChunkHash)
+		if !suspect(ctx, err) {
+			return err
+		}
+		e.remember(iso.key(), chunks)
+		if e.awaitEmbedder(ctx, iso.emb) != nil {
+			return err
+		}
+		if len(chunks) == 1 {
+			return e.retryAlone(ctx, iso, chunks[0])
+		}
 	}
 	half := len(chunks) / 2
-	for _, part := range [][]rag.Chunk{chunks[:half], chunks[half:]} {
-		partBad, err := e.embedSplit(ctx, p, emb, col, part)
-		if partBad != nil {
-			bad = partBad
-		}
-		if err != nil {
-			return bad, err
-		}
+	if err := e.embedSplit(ctx, iso, chunks[:half], false); err != nil {
+		return err
 	}
-	return bad, nil
+	return e.embedSplit(ctx, iso, chunks[half:], false)
+}
+
+// retryAlone sends a suspect chunk once more with nothing beside it. It is bad
+// when it fails again and the embedder answers afterwards.
+func (e *Engine) retryAlone(ctx context.Context, iso *isolation, c rag.Chunk) error {
+	iso.emb.mu.Lock()
+	defer iso.emb.mu.Unlock()
+	alone := iso.emb.Embedder
+	if err := e.awaitEmbedder(ctx, alone); err != nil {
+		return err
+	}
+	err := e.embed(ctx, iso.p, alone, iso.col.SpaceID, []rag.Chunk{c})
+	if err == nil {
+		return e.markBad(ctx, iso)
+	}
+	if !suspect(ctx, err) || e.awaitEmbedder(ctx, alone) != nil {
+		return err
+	}
+	iso.bad = append(iso.bad, badChunk{c.ChunkHash, err})
+	if len(iso.bad) >= maxBadInARow {
+		return fmt.Errorf("%d chunks in a row failed to embed with no success between: %s", len(iso.bad), reason(err))
+	}
+	return nil
+}
+
+// markBad marks failed the documents of the chunks that failed alone.
+func (e *Engine) markBad(ctx context.Context, iso *isolation) error {
+	for _, b := range iso.bad {
+		cause := reason(b.err)
+		slog.Warn("chunk failed to embed", "tenant", iso.p.TenantID, "collection", iso.col.Name, "chunk_hash", b.hash, "cause", cause)
+		if err := e.st.FailChunk(ctx, iso.p, iso.col.Name, b.hash); err != nil {
+			return err
+		}
+		iso.failed = queue.Permanent(fmt.Errorf("chunk %s failed to embed: %s", b.hash, cause))
+	}
+	iso.bad = nil
+	return nil
+}
+
+// remember keeps the hashes of the last failed request of a collection, so a
+// later attempt of its job starts from there.
+func (e *Engine) remember(key string, chunks []rag.Chunk) {
+	hashes := make(map[string]bool, len(chunks))
+	for _, c := range chunks {
+		hashes[c.ChunkHash] = true
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.suspects[key] = hashes
+}
+
+// reason says why a request failed without naming the endpoint.
+func reason(err error) string {
+	if cause, ok := embed.Unavailable(err); ok {
+		return cause
+	}
+	return err.Error()
 }
 
 func suspect(ctx context.Context, err error) bool {
@@ -66,14 +184,17 @@ func suspect(ctx context.Context, err error) bool {
 // awaitEmbedder probes emb with a tiny request, backing off while it fails in
 // a way an outage would.
 func (e *Engine) awaitEmbedder(ctx context.Context, emb embed.Embedder) error {
+	var waited time.Duration
 	for attempt := 1; ; attempt++ {
 		pctx, cancel := context.WithTimeout(ctx, probeTimeout)
 		_, err := emb.EmbedDocuments(pctx, []string{"ping"})
 		cancel()
-		if err == nil || !embed.Splittable(err) || attempt == maxProbes {
+		if err == nil || !embed.Splittable(err) || waited >= maxProbeWait {
 			return err
 		}
-		if err := e.sleep(ctx, queue.Backoff(attempt)); err != nil {
+		d := min(queue.Backoff(attempt), probeStep)
+		waited += d
+		if err := e.sleep(ctx, d); err != nil {
 			return err
 		}
 	}

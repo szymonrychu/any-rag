@@ -291,7 +291,8 @@ Non-obvious decisions, newest last. Each entry: date, decision, why.
 ## 2026-12-25 ListChunks document lookup
 
 - Postgres `ListChunks` filters the documents subquery by the tenant argument. Correlating it with `chunks.tenant_id` made it run once per chunk of the tenant. SQLite already searches chunks by `document_id` with the old form, so it is unchanged.
-- Embed jobs isolate a poison chunk in the engine, not the client: only an `EmbedDocuments` error splits (a store error must never fail a document), and only after a probe answers, so an outage fails the job and no document. The result is document status `failed` plus the job's `last_error` (no migration, so no per-document error). `MissingEmbeddings` skips failed documents, or every later job would crash the embedder again; such a document is retried when its content or the collection's space changes.
+- Embed jobs isolate a poison chunk in the engine, not the client: only an `EmbedDocuments` error splits (a store error must never fail a document), and only after a probe answers, so an outage fails the job and no document. The result is document status `failed` plus the job's `last_error` (no migration, so no per-document error). `MissingEmbeddings` skips failed documents, or every later job would crash the embedder again; identical ingest or sync puts such a document back to pending.
+- Parallel jobs share one embedder, so a per-embedder RWMutex gates document requests: the retry of a single suspect chunk holds it for writing, and only that failure marks. Queries do not take it (no wait; one small text cannot be what breaks a chunk). The lock is per process: an `ingest` command beside a server is not covered. What a job learned (hashes of the last failed request) is kept in memory only.
 
 ## 2026-12-25 brief answers, lexical fallback
 

@@ -161,7 +161,11 @@ func (e *Engine) ingestFile(ctx context.Context, p rag.Principal, ref rag.DocRef
 	prev, err := e.st.GetDocument(ctx, system(p.TenantID), ref)
 	switch {
 	case err == nil && !prev.Deleted && prev.ContentHash == hash:
-		return false, nil
+		// Unchanged, but a failed document is tried again.
+		if prev.Status != rag.DocFailed || !mayWrite(p, prev) {
+			return false, nil
+		}
+		return true, e.st.RetryDocument(ctx, p, ref)
 	case err != nil && !isNotFound(err):
 		return false, err
 	}
@@ -225,6 +229,7 @@ func (e *Engine) embedHandler(ctx context.Context, j queue.Claimed) error {
 	// meanwhile. A batch failing permanently is logged and skipped, and a chunk
 	// that breaks the embedder marks its documents failed; either error is
 	// returned once the rest is embedded.
+	iso := &isolation{p: sys, col: col, emb: emb}
 	var after string
 	var failed error
 	for settled, rescan := 0, false; ; {
@@ -255,9 +260,9 @@ func (e *Engine) embedHandler(ctx context.Context, j queue.Claimed) error {
 			rescan = false
 		}
 		after = missing[len(missing)-1].ChunkHash
-		bad, err := e.embedSplit(ctx, sys, emb, col, missing)
-		if bad != nil {
-			failed = bad
+		err = e.embedMissing(ctx, iso, missing)
+		if iso.failed != nil {
+			failed = iso.failed
 		}
 		if err != nil {
 			if !queue.IsPermanent(err) {

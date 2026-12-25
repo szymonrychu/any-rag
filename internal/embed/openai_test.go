@@ -461,6 +461,7 @@ func TestOpenAIBatchesAreLimitedByCharacters(t *testing.T) {
 func TestSplittableStatuses(t *testing.T) {
 	for status, want := range map[int]bool{
 		http.StatusRequestEntityTooLarge: true, http.StatusBadGateway: true,
+		http.StatusBadRequest: true, http.StatusUnprocessableEntity: true,
 		http.StatusUnauthorized: false, http.StatusTooManyRequests: false,
 	} {
 		s := newStub(t)

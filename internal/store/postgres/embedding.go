@@ -60,6 +60,15 @@ func (s *Store) FailChunk(ctx context.Context, p rag.Principal, collection, hash
 	return err
 }
 
+// RetryDocument puts a failed document back to pending.
+func (s *Store) RetryDocument(ctx context.Context, p rag.Principal, ref rag.DocRef) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE documents SET status = 'pending'
+		WHERE tenant_id = $1 AND path = $2 AND status = 'failed' AND deleted_at IS NULL
+		AND collection_id IN (SELECT id FROM collections WHERE tenant_id = $3 AND name = $4)`,
+		p.TenantID, ref.Path, p.TenantID, ref.Collection)
+	return err
+}
+
 // DocRefs maps the readable ones of the tenant's document ids to collection and path.
 func (s *Store) DocRefs(ctx context.Context, p rag.Principal, ids []rag.DocumentID) (map[rag.DocumentID]rag.DocRef, error) {
 	js, err := json.Marshal(ids)

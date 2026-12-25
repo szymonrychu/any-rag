@@ -203,6 +203,8 @@ type Store interface {
 	// FailChunk marks failed the pending documents of the collection that hold
 	// the chunk hash, so it is not sent to the embedder again.
 	FailChunk(ctx context.Context, p rag.Principal, collection, hash string) error
+	// RetryDocument puts a failed document back to pending.
+	RetryDocument(ctx context.Context, p rag.Principal, ref rag.DocRef) error
 	// PendingCollections lists, across tenants, the collections holding
 	// live pending documents (the startup sweep re-queues their embedding).
 	PendingCollections(ctx context.Context) ([]TenantCollection, error)

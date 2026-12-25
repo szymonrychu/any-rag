@@ -403,10 +403,10 @@ func (e *Engine) applyRecord(ctx context.Context, p rag.Principal, rep *rag.Appl
 		// The document's own write groups refuse the principal: decided before
 		// comparing hashes, so skipped and conflict counts reveal nothing.
 		return forbidden()
-	case live && cur.ContentHash == hash || !live && hash == "":
+	case live && cur.ContentHash == hash && cur.Status != rag.DocFailed || !live && hash == "":
 		rep.Skipped++
 		return false, nil
-	case live && !opt.Force && cur.ContentHash != r.ParentHash && !slices.Contains(r.Ancestors, cur.ContentHash):
+	case live && !opt.Force && cur.ContentHash != hash && cur.ContentHash != r.ParentHash && !slices.Contains(r.Ancestors, cur.ContentHash):
 		rep.Conflicts = append(rep.Conflicts, ref.Path)
 		return false, nil
 	case opt.DryRun:

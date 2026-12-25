@@ -34,7 +34,7 @@ type Engine struct {
 	st        store.Store
 	rules     *access.Set
 	embedders *embed.Registry
-	spaces    map[rag.SpaceID]embed.Embedder
+	spaces    map[rag.SpaceID]gated
 	byName    map[string]rag.SpaceID
 	principal rag.Principal
 	worker    *queue.Worker
@@ -46,6 +46,7 @@ type Engine struct {
 	cfg       *config.Config
 	mu        sync.Mutex
 	known     map[rag.TenantID]bool
+	suspects  map[string]map[string]bool // chunk hashes of the last failed request per tenant/collection
 }
 
 var _ rag.Service = (*Engine)(nil)
@@ -141,7 +142,7 @@ func New(ctx context.Context, cfg *config.Config, opts ...Option) (*Engine, erro
 	if o.wrapStore != nil {
 		st = o.wrapStore(st)
 	}
-	e := &Engine{st: st, rules: rules, embedders: reg, spaces: map[rag.SpaceID]embed.Embedder{}, byName: map[string]rag.SpaceID{},
+	e := &Engine{st: st, rules: rules, embedders: reg, spaces: map[rag.SpaceID]gated{}, suspects: map[string]map[string]bool{}, byName: map[string]rag.SpaceID{},
 		principal: resolveLocal(rules, cfg),
 		retention: cfg.Sync.TombstoneRetention, metrics: o.metrics, spoolDir: o.spoolDir, sleep: o.sleep, fields: metaFields(cfg.Meta), cfg: cfg, known: map[rag.TenantID]bool{}}
 	handlers := map[rag.JobKind]queue.Handler{
@@ -203,7 +204,7 @@ func (e *Engine) start(ctx context.Context, cfg *config.Config, noReconcile bool
 		if err != nil {
 			return err
 		}
-		e.spaces[id], e.byName[name] = e.measured(name, emb), id
+		e.spaces[id], e.byName[name] = gated{e.measured(name, emb), &sync.RWMutex{}}, id
 	}
 	if noReconcile {
 		return nil

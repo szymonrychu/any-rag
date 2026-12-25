@@ -341,11 +341,16 @@ func (e statusError) Error() string {
 
 // Splittable reports whether a failed request may have failed because of what
 // it held, so sending fewer texts can help: the connection dropped, was refused
-// or timed out, or the server answered 413 or 5xx.
+// or timed out, or the server answered 400, 413,
+// 422 or 5xx.
 func Splittable(err error) bool {
 	var status statusError
 	if errors.As(err, &status) {
-		return int(status) == http.StatusRequestEntityTooLarge || status >= http.StatusInternalServerError
+		switch int(status) {
+		case http.StatusBadRequest, http.StatusRequestEntityTooLarge, http.StatusUnprocessableEntity:
+			return true
+		}
+		return status >= http.StatusInternalServerError
 	}
 	return transientTransport(err)
 }
