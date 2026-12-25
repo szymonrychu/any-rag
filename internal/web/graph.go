@@ -98,7 +98,7 @@ type graphData struct {
 func nodeID(r rag.DocRef) string { return r.Collection + "/" + r.Path }
 
 func docNode(r rag.DocRef, degree int) graphNode {
-	return graphNode{ID: nodeID(r), Label: shortName(r.Path), Collection: r.Collection, Path: r.Path, URL: docURL(r.Collection, r.Path, "", ""), Degree: degree}
+	return graphNode{ID: nodeID(r), Label: shortName(r.Path), Collection: r.Collection, Path: r.Path, URL: docURL(r.Collection, r.Path, "", 0, ""), Degree: degree}
 }
 
 // shortName is the file name of a document path without its Markdown

@@ -927,6 +927,10 @@ mark { background: var(--md-sys-color-tertiary-container); color: inherit; borde
 .src span::before { content: attr(data-n); padding-right: var(--app-space-2); text-align: right; color: var(--muted); border-right: 1px solid var(--line); user-select: none; }
 .src span.hl { background: var(--accent-soft); }
 .src span.hl::before { color: var(--accent); border-right: 2px solid var(--accent); }
+/* A long line marks only its matched bytes: the code box keeps them in one grid cell. */
+.src code { font-size: inherit; }
+.src mark { scroll-margin-top: 40vh; }
+.src.big span { content-visibility: auto; contain-intrinsic-size: auto 1.55em; }
 .passage { border-left: 3px solid var(--accent); margin: 0 0 var(--app-space-3); }
 .passage pre { margin: var(--app-space-1) 0 0; white-space: pre-wrap; overflow-wrap: anywhere; background: none; border: 0; padding: 0; }
 .panel + .panel { margin-top: var(--app-space-3); }
