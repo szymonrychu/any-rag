@@ -288,6 +288,17 @@ Non-obvious decisions, newest last. Each entry: date, decision, why.
 - 2026-12-20: accepted trade-off of the periodic restamp check: while old and new pods overlap in a rolling update, the old pod's check can restamp documents back to its old rules for at most about a minute, so a revoked group can regain read access in that window; once the old pod stops, the new pod's next tick fixes it. Accepted because an old pod enforces the old rules anyway while it serves. `acl_config_hash` has no index, so StaleACL scans each tenant's documents once a minute: fine at the current size; an index on (tenant_id, acl_config_hash) is the fix if the corpus grows.
 - 2026-12-25: T-996 (S-126) `/t/<tenant>/mcp` rewrites the path tenant into `X-Any-Rag-Tenant` before Auth, so grant check and 403s stay in one place; claude.ai connectors cannot send headers. Not tried against a live connector.
 
+## 2026-12-25 ListChunks document lookup
+
+- Postgres `ListChunks` filters the documents subquery by the tenant argument. Correlating it with `chunks.tenant_id` made it run once per chunk of the tenant. SQLite already searches chunks by `document_id` with the old form, so it is unchanged.
+- Embed jobs isolate a poison chunk in the engine, not the client: only an `EmbedDocuments` error splits (a store error must never fail a document), and only after a probe answers, so an outage fails the job and no document. The result is document status `failed` plus the job's `last_error` (no migration, so no per-document error). `MissingEmbeddings` skips failed documents, or every later job would crash the embedder again; identical ingest or sync puts such a document back to pending.
+- Parallel jobs share one embedder, so a per-embedder RWMutex gates document requests: the retry of a single suspect chunk holds it for writing, and only that failure marks. Chunks with no success after them are marked only once an ordinary chunk-sized text passes. Unavailable errors leave the engine as their cause alone, because the full text names the endpoint. Queries do not take it (no wait; one small text cannot be what breaks a chunk). The lock is per process: an `ingest` command beside a server is not covered. What a job learned (hashes of the last failed request) is kept in memory only.
+
+## 2026-12-25 brief answers, lexical fallback
+
+- `brief` is a separate shape (`rag.BriefHit`, `rag.BriefPage`), not omitted fields, so full answers keep every key. The title is the front matter or meta `title`; documents do not store a heading title.
+- The fallback is in `engine.Search`, only when the provider is unavailable (`embed.Unavailable`: transport, timeout, 429, 5xx) and the chosen methods are empty or hold lexical; `SearchRequest.Note` carries the note (the service returns a bare hit list and the HTTP body stays an array, hence the header). The 15s bound is in the openai embedder's `EmbedQuery` only: documents keep the 2 minute client timeout.
+
 ## 2026-12-25 optional macOS tests
 
 - macOS tests are on demand (`test-macos`, as in any-sdd S-88): queued macOS runners cancelled ci, and tag.yml needs a successful ci.

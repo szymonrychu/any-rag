@@ -161,7 +161,11 @@ func (e *Engine) ingestFile(ctx context.Context, p rag.Principal, ref rag.DocRef
 	prev, err := e.st.GetDocument(ctx, system(p.TenantID), ref)
 	switch {
 	case err == nil && !prev.Deleted && prev.ContentHash == hash:
-		return false, nil
+		// Unchanged, but a failed document is tried again.
+		if prev.Status != rag.DocFailed || !mayWrite(p, prev) {
+			return false, nil
+		}
+		return true, e.st.RetryDocument(ctx, p, ref)
 	case err != nil && !isNotFound(err):
 		return false, err
 	}
@@ -222,8 +226,10 @@ func (e *Engine) embedHandler(ctx context.Context, j queue.Claimed) error {
 	}
 	// after is the keyset cursor of the pass over the missing hashes. A pass
 	// that reaches the end rescans from the start for versions written
-	// meanwhile. A batch failing permanently is logged and skipped, and its
-	// error returned once the other batches are embedded.
+	// meanwhile. A batch failing permanently is logged and skipped, and a chunk
+	// that breaks the embedder marks its documents failed; either error is
+	// returned once the rest is embedded.
+	iso := &isolation{p: sys, col: col, emb: emb}
 	var after string
 	var failed error
 	for settled, rescan := 0, false; ; {
@@ -254,7 +260,11 @@ func (e *Engine) embedHandler(ctx context.Context, j queue.Claimed) error {
 			rescan = false
 		}
 		after = missing[len(missing)-1].ChunkHash
-		if err := e.embed(ctx, sys, emb, col.SpaceID, missing); err != nil {
+		err = e.embedMissing(ctx, iso, missing)
+		if iso.failed != nil {
+			failed = iso.failed
+		}
+		if err != nil {
 			if !queue.IsPermanent(err) {
 				return err
 			}
@@ -294,7 +304,10 @@ func (e *Engine) embed(ctx context.Context, p rag.Principal, emb embed.Embedder,
 	}
 	vecs, err := emb.EmbedDocuments(ctx, texts)
 	if err != nil {
-		return err
+		if embed.Splittable(err) {
+			return suspectError{unnamed(err)}
+		}
+		return unnamed(err)
 	}
 	if len(vecs) != len(texts) {
 		return queue.Permanent(fmt.Errorf("embedder returned %d vectors for %d texts", len(vecs), len(texts)))

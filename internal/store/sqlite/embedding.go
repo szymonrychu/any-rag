@@ -30,7 +30,7 @@ func (s *Store) MissingEmbeddings(ctx context.Context, p rag.Principal, collecti
 	rows, err := s.ro.QueryContext(ctx, `SELECT c.chunk_hash, MIN(c.heading_path), MIN(c.text) FROM chunks c
 		JOIN documents d ON d.tenant_id = c.tenant_id AND d.id = c.document_id
 		JOIN collections col ON col.tenant_id = d.tenant_id AND col.id = d.collection_id
-		WHERE c.tenant_id = ? AND col.name = ? AND d.deleted_at IS NULL
+		WHERE c.tenant_id = ? AND col.name = ? AND d.deleted_at IS NULL AND d.status <> 'failed'
 		AND c.chunk_hash > ?
 		AND NOT EXISTS (SELECT 1 FROM embeddings e WHERE e.tenant_id = c.tenant_id AND e.space_id = col.space_id AND e.chunk_hash = c.chunk_hash)
 		GROUP BY c.chunk_hash ORDER BY c.chunk_hash LIMIT ?`, p.TenantID, collection, after, limit)
@@ -47,6 +47,25 @@ func (s *Store) MissingEmbeddings(ctx context.Context, p rag.Principal, collecti
 		out = append(out, c)
 	}
 	return out, rows.Err()
+}
+
+// FailChunk marks failed the pending documents of the collection that hold the chunk hash.
+func (s *Store) FailChunk(ctx context.Context, p rag.Principal, collection, hash string) error {
+	_, err := s.rw.ExecContext(ctx, `UPDATE documents SET status = 'failed'
+		WHERE tenant_id = ? AND status = 'pending' AND deleted_at IS NULL
+		AND collection_id IN (SELECT id FROM collections WHERE tenant_id = ? AND name = ?)
+		AND EXISTS (SELECT 1 FROM chunks c WHERE c.document_id = documents.id AND c.chunk_hash = ?)`,
+		p.TenantID, p.TenantID, collection, hash)
+	return err
+}
+
+// RetryDocument puts a failed document back to pending.
+func (s *Store) RetryDocument(ctx context.Context, p rag.Principal, ref rag.DocRef) error {
+	_, err := s.rw.ExecContext(ctx, `UPDATE documents SET status = 'pending'
+		WHERE tenant_id = ? AND path = ? AND status = 'failed' AND deleted_at IS NULL
+		AND collection_id IN (SELECT id FROM collections WHERE tenant_id = ? AND name = ?)`,
+		p.TenantID, ref.Path, p.TenantID, ref.Collection)
+	return err
 }
 
 // DocRefs maps the readable ones of the tenant's document ids to collection and path.

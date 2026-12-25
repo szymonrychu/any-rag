@@ -3,11 +3,14 @@ package engine
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/szymonrychu/any-rag/internal/embed"
 	"github.com/szymonrychu/any-rag/internal/rag"
 	"github.com/szymonrychu/any-rag/internal/search"
 	"github.com/szymonrychu/any-rag/internal/store"
@@ -31,7 +34,36 @@ const (
 // the limit; after fusion repeated chunks (same chunk_hash) are dropped and a
 // document keeps at most MaxPerDocument hits, and only then is the result cut
 // to the limit (at most maxSearchLimit).
+//
+// When the embedding provider is unavailable, a search with no methods chosen,
+// or with lexical among them, goes on without vectors and says so in req.Note.
 func (e *Engine) Search(ctx context.Context, p rag.Principal, req rag.SearchRequest) ([]rag.SearchHit, error) {
+	hits, err := e.search(ctx, p, req)
+	if !errors.Is(err, errEmbedQuery) || ctx.Err() != nil || (len(req.Methods) > 0 && !slices.Contains(req.Methods, rag.SearchLexical)) {
+		return hits, err
+	}
+	cause, unavailable := embed.Unavailable(err)
+	if !unavailable {
+		return hits, err
+	}
+	slog.Warn("vector search unavailable, using lexical", "error", err)
+	methods := []rag.SearchMethod{rag.SearchLexical}
+	if len(req.Methods) == 0 || slices.Contains(req.Methods, rag.SearchGraph) {
+		methods = append(methods, rag.SearchGraph)
+	}
+	req.Methods = methods
+	if req.Note != nil {
+		*req.Note = rag.LexicalFallbackNote(cause)
+	}
+	return e.search(ctx, p, req)
+}
+
+var errEmbedQuery = errors.New("embed query")
+
+func (e *Engine) search(ctx context.Context, p rag.Principal, req rag.SearchRequest) ([]rag.SearchHit, error) {
+	if req.Brief {
+		req.Context, req.IncludeContent = 0, false
+	}
 	var queries []string
 	for _, q := range append([]string{req.Query}, req.Queries...) {
 		if strings.TrimSpace(q) != "" {
@@ -135,8 +167,10 @@ func (e *Engine) Search(ctx context.Context, p rag.Principal, req rag.SearchRequ
 		out[i].LexicalMatched = methods[rag.SearchLexical] && lexical[out[i].Chunk.ID]
 		out[i].GraphMatched = graphSet[out[i].Chunk.ID]
 	}
-	if err := e.attachLinks(ctx, p, out, names); err != nil {
-		return nil, err
+	if !req.Brief {
+		if err := e.attachLinks(ctx, p, out, names); err != nil {
+			return nil, err
+		}
 	}
 	if req.IncludeContent {
 		seen := map[rag.DocRef]bool{}
@@ -161,7 +195,7 @@ func (e *Engine) vectorList(ctx context.Context, p rag.Principal, space rag.Spac
 	}
 	v, err := emb.EmbedQuery(ctx, query)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", errEmbedQuery, err)
 	}
 	return e.st.KNN(ctx, p, store.VectorQuery{Space: space, Collections: cols, Vector: v, K: k})
 }

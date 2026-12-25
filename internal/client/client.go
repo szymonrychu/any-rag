@@ -296,7 +296,28 @@ func (s *Service) GetChunk(ctx context.Context, _ rag.Principal, id rag.ChunkID)
 
 // Search implements rag.Service.
 func (s *Service) Search(ctx context.Context, _ rag.Principal, req rag.SearchRequest) (out []rag.SearchHit, err error) {
-	return out, s.call(ctx, http.MethodPost, "/search", nil, req, &out)
+	b, err := json.Marshal(req)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := s.request(ctx, http.MethodPost, "/search", nil, bytes.NewReader(b), "application/json")
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if req.Note != nil {
+		*req.Note = resp.Header.Get(rag.NoteHeader)
+	}
+	body := json.NewDecoder(io.LimitReader(resp.Body, maxJSON))
+	if !req.Brief {
+		return out, body.Decode(&out)
+	}
+	var brief []rag.BriefHit
+	err = body.Decode(&brief)
+	for _, h := range brief {
+		out = append(out, rag.SearchHit{Chunk: rag.Chunk{ID: h.ID, HeadingPath: h.HeadingPath}, Collection: h.Collection, Path: h.Path, Score: h.Score, Snippet: h.Snippet})
+	}
+	return out, err
 }
 
 // Job implements rag.Service.
@@ -601,5 +622,19 @@ func (s *Service) FindByMeta(ctx context.Context, _ rag.Principal, q rag.MetaQue
 	if q.Limit > 0 {
 		v.Set("limit", strconv.Itoa(q.Limit))
 	}
-	return pg, s.call(ctx, http.MethodGet, path, v, nil, &pg)
+	if !q.Brief {
+		return pg, s.call(ctx, http.MethodGet, path, v, nil, &pg)
+	}
+	v.Set("brief", "true")
+	var brief rag.BriefPage
+	err = s.call(ctx, http.MethodGet, path, v, nil, &brief)
+	pg.NextCursor = brief.NextCursor
+	for _, d := range brief.Documents {
+		doc := rag.Document{Collection: d.Collection, Path: d.Path, Status: d.Status}
+		if d.Title != "" {
+			doc.FrontMatter = map[string]any{"title": d.Title}
+		}
+		pg.Documents = append(pg.Documents, doc)
+	}
+	return pg, err
 }

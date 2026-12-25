@@ -155,9 +155,14 @@ func (h *handler) searchView(p rag.Principal, w http.ResponseWriter, r *http.Req
 	if err != nil {
 		return err
 	}
+	var note string
+	req.Note = &note
 	hits, err := h.o.Service.Search(r.Context(), p, req)
 	if err != nil {
 		return err
+	}
+	if note != "" {
+		w.Header().Set(rag.NoteHeader, note)
 	}
 	out := struct {
 		Hits []hitView `json:"hits"`

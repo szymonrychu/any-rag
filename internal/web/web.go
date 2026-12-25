@@ -511,10 +511,13 @@ func (h *handler) search(p rag.Principal, w http.ResponseWriter, r *http.Request
 		if c := q.Get("collection"); c != "" {
 			req.Collections = []string{c}
 		}
+		var note string
+		req.Note = &note
 		hits, err := h.o.Service.Search(r.Context(), p, req)
 		if err != nil {
 			return err
 		}
+		data["Note"] = note
 		type hit struct {
 			Collection, Path, Heading, URL string
 			Score                          float64

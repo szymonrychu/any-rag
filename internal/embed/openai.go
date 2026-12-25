@@ -19,24 +19,35 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"github.com/szymonrychu/any-rag/internal/config"
 )
 
 const (
-	defaultBatchSize   = 64
-	defaultMaxTokens   = 8000 // per-text input limit when the config sets none
+	defaultBatchSize = 64
+	defaultMaxTokens = 8000 // per-text input limit when the config sets none
+	// defaultBatchChars bounds the text of one request: one text of the
+	// default max_tokens at the estimate of three bytes a token.
+	defaultBatchChars  = 3 * defaultMaxTokens
 	defaultConcurrency = 4
 	maxAttempts        = 5
 	baseBackoff        = 500 * time.Millisecond
 	maxBackoff         = 30 * time.Second
 	maxRetryAfter      = 2 * time.Minute
+
+	defaultQueryTimeout = 15 * time.Second
 	// maxResponseBytes bounds how much of a response body is read.
 	maxResponseBytes = 256 << 20
 )
 
 // OpenAIOption customises the OpenAI-compatible client.
 type OpenAIOption func(*openAI)
+
+// WithQueryTimeout bounds EmbedQuery (tests; default 15s).
+func WithQueryTimeout(d time.Duration) OpenAIOption {
+	return func(o *openAI) { o.queryTimeout = d }
+}
 
 // WithSleep replaces the backoff wait (tests); it must return ctx.Err() when cancelled.
 func WithSleep(f func(context.Context, time.Duration) error) OpenAIOption {
@@ -54,11 +65,14 @@ type openAI struct {
 	apiKey      string
 	extra       map[string]any
 	batch       int
+	batchChars  int
 	concurrency int
 	maxTokens   int
 	space       Space
 	client      *http.Client
 	sleep       func(context.Context, time.Duration) error
+
+	queryTimeout time.Duration
 }
 
 // NewOpenAI builds an embedder for any OpenAI-compatible /embeddings endpoint
@@ -80,10 +94,13 @@ func NewOpenAI(c config.Embedder, opts ...OpenAIOption) (Embedder, error) {
 		apiKey:      c.APIKey,
 		extra:       c.ExtraBody,
 		batch:       orDefault(c.BatchSize, defaultBatchSize),
+		batchChars:  orDefault(c.BatchChars, defaultBatchChars),
 		concurrency: orDefault(c.Concurrency, defaultConcurrency),
 		maxTokens:   orDefault(c.MaxTokens, defaultMaxTokens),
 		client:      &http.Client{Timeout: 2 * time.Minute},
 		sleep:       sleepCtx,
+
+		queryTimeout: defaultQueryTimeout,
 		space: Space{
 			Provider: config.EmbedderKindOpenAI, Model: c.Model, Revision: c.Revision, ExtraHash: extraHash, Dims: c.Dimensions, Normalised: c.Normalise,
 			DocPrefix: c.DocPrefix, QueryPrefix: c.QueryPrefix,
@@ -130,7 +147,11 @@ func sleepCtx(ctx context.Context, d time.Duration) error {
 func (o *openAI) Space() Space   { return o.space }
 func (o *openAI) MaxTokens() int { return o.maxTokens }
 
+// A query is embedded while a caller waits, so it gives up, retries included,
+// long before the request timeout that documents get.
 func (o *openAI) EmbedQuery(ctx context.Context, text string) ([]float32, error) {
+	ctx, cancel := context.WithTimeout(ctx, o.queryTimeout)
+	defer cancel()
 	v, err := o.embed(ctx, []string{text}, o.space.QueryPrefix)
 	if err != nil {
 		return nil, err
@@ -154,8 +175,8 @@ func (o *openAI) embed(ctx context.Context, texts []string, prefix string) ([][]
 		firstErr error
 		sem      = make(chan struct{}, o.concurrency)
 	)
-	for start := 0; start < len(texts); start += o.batch {
-		end := min(start+o.batch, len(texts))
+	for start, end := 0, 0; start < len(texts); start = end {
+		end = o.batchEnd(texts, start)
 		select {
 		case sem <- struct{}{}:
 		case <-ctx.Done():
@@ -190,6 +211,18 @@ func (o *openAI) embed(ctx context.Context, texts []string, prefix string) ([][]
 		return nil, firstErr
 	}
 	return out, nil
+}
+
+// batchEnd returns the end of the batch beginning at start: at most o.batch
+// texts and o.batchChars characters, and always at least one text.
+func (o *openAI) batchEnd(texts []string, start int) int {
+	end, chars := start+1, utf8.RuneCountInString(texts[start])
+	for ; end < len(texts) && end-start < o.batch; end++ {
+		if chars += utf8.RuneCountInString(texts[end]); chars > o.batchChars {
+			break
+		}
+	}
+	return end
 }
 
 func (o *openAI) embedBatch(ctx context.Context, texts []string, prefix string) ([][]float32, error) {
@@ -250,18 +283,29 @@ func (o *openAI) post(ctx context.Context, payload []byte, n int) (vecs [][]floa
 			return nil, 0, false, fmt.Errorf("embeddings: %w", ctx.Err())
 		}
 		// url.Error text carries the URL only, never headers or the key.
-		return nil, 0, transientTransport(err), fmt.Errorf("embeddings: %w", err)
+		cause := "connection failed"
+		if ne := net.Error(nil); errors.As(err, &ne) && ne.Timeout() {
+			cause = "timeout"
+		}
+		return nil, 0, transientTransport(err), &unavailableError{cause, fmt.Errorf("embeddings: %w", err)}
 	}
 	defer func() { _ = resp.Body.Close() }()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes))
 	if err != nil {
-		return nil, 0, true, fmt.Errorf("embeddings: read response: %w", err)
+		return nil, 0, true, &unavailableError{"connection failed", fmt.Errorf("embeddings: read response: %w", err)}
 	}
 	if resp.StatusCode != http.StatusOK {
 		// The status is reported; the body is never echoed (it may repeat credentials).
 		transient := resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500
-		return nil, parseRetryAfter(resp.Header.Get("Retry-After")), transient,
-			fmt.Errorf("embeddings: server returned status %d", resp.StatusCode)
+		err := error(statusError(resp.StatusCode))
+		if transient {
+			cause := "server error " + strconv.Itoa(resp.StatusCode)
+			if resp.StatusCode == http.StatusTooManyRequests {
+				cause = "rate limited"
+			}
+			err = &unavailableError{cause, err}
+		}
+		return nil, parseRetryAfter(resp.Header.Get("Retry-After")), transient, err
 	}
 	var parsed struct {
 		Data []struct {
@@ -287,6 +331,28 @@ func (o *openAI) post(ctx context.Context, payload []byte, n int) (vecs [][]floa
 		vecs[i] = d.Embedding
 	}
 	return vecs, 0, false, nil
+}
+
+type statusError int
+
+func (e statusError) Error() string {
+	return fmt.Sprintf("embeddings: server returned status %d", int(e))
+}
+
+// Splittable reports whether a failed request may have failed because of what
+// it held, so sending fewer texts can help: the connection dropped, was refused
+// or timed out, or the server answered 400, 413,
+// 422 or 5xx.
+func Splittable(err error) bool {
+	var status statusError
+	if errors.As(err, &status) {
+		switch int(status) {
+		case http.StatusBadRequest, http.StatusRequestEntityTooLarge, http.StatusUnprocessableEntity:
+			return true
+		}
+		return status >= http.StatusInternalServerError
+	}
+	return transientTransport(err)
 }
 
 // transientTransport reports whether a client.Do error is worth retrying:
