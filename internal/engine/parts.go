@@ -11,7 +11,7 @@ import (
 )
 
 // minWindowTokens is the smallest window a text refused for its length is cut to.
-const minWindowTokens = 64 //nolint:unused // for the cutting of refused texts
+const minWindowTokens = 64
 
 // windowLimit is the tokens a window may take: what the embedder takes less the
 // prefix it prepends; 0 when its limit is unknown.

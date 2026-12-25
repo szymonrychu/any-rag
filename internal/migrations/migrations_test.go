@@ -215,8 +215,8 @@ func TestRunFromSeparateHandlesOnOneFileAllSucceed(t *testing.T) {
 	if err := dbs[0].QueryRow("SELECT count(*) FROM goose_db_version WHERE version_id > 0").Scan(&applied); err != nil {
 		t.Fatal(err)
 	}
-	if applied != 12 {
-		t.Errorf("applied migrations = %d, want 12 (latest)", applied)
+	if applied != 13 {
+		t.Errorf("applied migrations = %d, want 13 (latest)", applied)
 	}
 }
 
@@ -482,6 +482,54 @@ func TestUpgradeFromVersion1KeepsChunksAndFullTextSearch(t *testing.T) {
 		exec("DELETE FROM chunks WHERE id = 'k1'")
 		if got := ftsHits(t, db, driver, "needle"); fmt.Sprint(got) != "[k4]" {
 			t.Errorf("hits after delete = %v, want [k4]", got)
+		}
+	})
+}
+
+func TestUpgradeFromVersion12QueuesFailedDocumentsAndKeepsVectorsWhole(t *testing.T) {
+	eachDriver(t, func(t *testing.T, db *sql.DB, driver migrations.Driver) {
+		ctx := context.Background()
+		dialect, vector := goose.DialectSQLite3, "x'00000000'"
+		if driver == migrations.Postgres {
+			dialect, vector = goose.DialectPostgres, "'[1,0,0]'"
+		}
+		old, err := goose.NewProvider(dialect, db, os.DirFS(string(driver)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := old.UpTo(ctx, 12); err != nil {
+			t.Fatal(err)
+		}
+		doc := "INSERT INTO documents (id, tenant_id, collection_id, path, content_hash, origin_instance_id, status, deleted_at) VALUES "
+		for _, q := range []string{
+			"INSERT INTO embedding_spaces (space_key, provider, model, dims) VALUES ('k', 'p', 'm', 3)",
+			"INSERT INTO collections (id, tenant_id, name, space_id) VALUES ('c1', 'default', 'c', 1)",
+			doc + "('d1', 'default', 'c1', 'a.md', 'h', 'o', 'failed', NULL)",
+			doc + "('d2', 'default', 'c1', 'b.md', 'h', 'o', 'failed', CURRENT_TIMESTAMP)",
+			doc + "('d3', 'default', 'c1', 'c.md', 'h', 'o', 'ready', NULL)",
+			`INSERT INTO embeddings (tenant_id, space_id, chunk_hash, "window", vector) VALUES ('default', 1, 'h', 0, ` + vector + ")",
+		} {
+			if _, err := db.Exec(q); err != nil {
+				t.Fatalf("%s: %v", q, err)
+			}
+		}
+		if _, err := migrations.Run(ctx, db, driver); err != nil {
+			t.Fatal(err)
+		}
+		var got string
+		var start, end int
+		for _, id := range []string{"d1", "d2", "d3"} {
+			var status string
+			if err := db.QueryRow("SELECT status FROM documents WHERE id = '" + id + "'").Scan(&status); err != nil {
+				t.Fatal(err)
+			}
+			got += status + " "
+		}
+		if got != "pending failed ready " {
+			t.Errorf("statuses = %q, want pending failed ready", got)
+		}
+		if err := db.QueryRow("SELECT start_byte, end_byte FROM embeddings").Scan(&start, &end); err != nil || start != 0 || end != 0 {
+			t.Errorf("range = %d,%d, %v; want 0,0", start, end, err)
 		}
 	})
 }

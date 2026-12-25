@@ -236,7 +236,7 @@ func (e *Engine) writeEmbeddings(ctx context.Context, p rag.Principal, w io.Writ
 	}
 	for _, em := range es {
 		if err := sync.Encode(w, sync.Record{Type: sync.TypeEmbedding, SpaceKey: spaceKey, ChunkHash: em.ChunkHash,
-			Window: em.Window, Vector: sync.EncodeVector(em.Vector)}); err != nil {
+			Window: em.Window, Vector: sync.EncodeVector(em.Vector), StartByte: em.Start, EndByte: em.End}); err != nil {
 			return 0, err
 		}
 	}
@@ -356,7 +356,7 @@ func (e *Engine) apply(ctx context.Context, p rag.Principal, recs io.ReadCloser,
 			if err != nil {
 				return rep, invalidf("%v", err)
 			}
-			batch = append(batch, store.Embedding{ChunkHash: r.ChunkHash, Window: r.Window, Vector: v})
+			batch = append(batch, store.Embedding{ChunkHash: r.ChunkHash, Window: r.Window, Vector: v, Start: r.StartByte, End: r.EndByte})
 		}
 	}
 	if err := flush(); err != nil {

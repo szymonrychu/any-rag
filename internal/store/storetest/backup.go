@@ -104,7 +104,7 @@ func populate(t *testing.T, f fixture) {
 	must(err)
 	put(f.b, "notes", "n.md", "n1", chunk("n1", 0, "charlie note"))
 	must(f.s.PutEmbeddings(ctx, f.a, f.space, []store.Embedding{{ChunkHash: "ha2", Vector: []float32{1, 0, 0}}}))
-	must(f.s.PutEmbeddings(ctx, f.b, f.space, []store.Embedding{{ChunkHash: "hn1", Vector: []float32{0, 0.5, -0.25}}}))
+	must(f.s.PutEmbeddings(ctx, f.b, f.space, []store.Embedding{{ChunkHash: "hn1", Vector: []float32{0, 0.5, -0.25}, Start: 2, End: 9}}))
 	for _, p := range []rag.Principal{f.a, f.b} {
 		_, err := f.s.EnqueueJob(ctx, p, queue.Enqueue{Kind: rag.JobEmbedDocument, Collection: "docs", Payload: json.RawMessage(`{"v": 1}`), MaxAttempts: 3})
 		must(err)
@@ -146,7 +146,7 @@ func RunBackup(t *testing.T, src, dst Opener) {
 			t.Errorf("lexical after import = %+v, %v", lex, err)
 		}
 		knn, err := target.s.KNN(ctx, f.b, store.VectorQuery{Space: f.space, Collections: []string{"notes"}, Vector: []float32{0, 1, -0.5}, K: 5})
-		if err != nil || len(knn) != 1 || knn[0].ChunkID != "n1" {
+		if err != nil || len(knn) != 1 || knn[0].ChunkID != "n1" || knn[0].Start != 2 || knn[0].End != 9 {
 			t.Errorf("knn after import = %+v, %v", knn, err)
 		}
 		if pull, push, err := target.s.SyncCursors(ctx, f.b, "https://peer.example.com", "docs"); err != nil || pull != 4 || push != 2 {

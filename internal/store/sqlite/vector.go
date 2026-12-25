@@ -73,8 +73,9 @@ func (s *Store) PutEmbeddings(ctx context.Context, p rag.Principal, space rag.Sp
 			}
 			blob := encodeVector(e.Vector)
 			var id int64
-			err := tx.QueryRowContext(ctx, `INSERT INTO embeddings (tenant_id, space_id, chunk_hash, window, vector)
-				VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING RETURNING id`, p.TenantID, space, e.ChunkHash, e.Window, blob).Scan(&id)
+			err := tx.QueryRowContext(ctx, `INSERT INTO embeddings (tenant_id, space_id, chunk_hash, window, vector, start_byte, end_byte)
+				VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING RETURNING id`,
+				p.TenantID, space, e.ChunkHash, e.Window, blob, e.Start, e.End).Scan(&id)
 			if errors.Is(err, sql.ErrNoRows) {
 				continue
 			}
@@ -147,11 +148,11 @@ func (s *Store) KNN(ctx context.Context, p rag.Principal, q store.VectorQuery) (
 	if !s.bruteForce {
 		hits, ok, err := store.NearestChunks(q.K, vec0MaxK, func(limit int) ([]store.WindowMatch, error) {
 			return s.windowMatches(ctx, visibleChunks()+`,
-				win AS (SELECT e.id, e.chunk_hash, e.window FROM embeddings e
+				win AS (SELECT e.id, e.chunk_hash, e.window, e.start_byte, e.end_byte FROM embeddings e
 					WHERE e.tenant_id = ?1 AND e.space_id = ?2 AND e.chunk_hash IN (SELECT chunk_hash FROM visible)),
 				knn AS MATERIALIZED (SELECT rowid, distance FROM `+vecTable(q.Space)+`
 					WHERE embedding MATCH ?6 AND k = ?7 AND rowid IN (SELECT id FROM win))
-				SELECT win.chunk_hash, win.window, v.id, v.document_id, knn.distance
+				SELECT win.chunk_hash, win.window, win.start_byte, win.end_byte, v.id, v.document_id, knn.distance
 				FROM knn JOIN win ON win.id = knn.rowid JOIN visible v ON v.chunk_hash = win.chunk_hash`,
 				nil, append(args, limit)...)
 		})
@@ -160,7 +161,7 @@ func (s *Store) KNN(ctx context.Context, p rag.Principal, q store.VectorQuery) (
 		}
 	}
 	ms, err := s.windowMatches(ctx, visibleChunks()+`
-		SELECT e.chunk_hash, e.window, v.id, v.document_id, e.vector FROM embeddings e
+		SELECT e.chunk_hash, e.window, e.start_byte, e.end_byte, v.id, v.document_id, e.vector FROM embeddings e
 		JOIN visible v ON v.chunk_hash = e.chunk_hash WHERE e.tenant_id = ?1 AND e.space_id = ?2`,
 		q.Vector, args[:5]...)
 	return store.TopChunks(ms, q.K), err
@@ -179,7 +180,7 @@ func (s *Store) windowMatches(ctx context.Context, sqlText string, query []float
 	for rows.Next() {
 		var m store.WindowMatch
 		var last any
-		if err := rows.Scan(&m.ChunkHash, &m.Window, &m.ChunkID, &m.DocumentID, &last); err != nil {
+		if err := rows.Scan(&m.ChunkHash, &m.Window, &m.Start, &m.End, &m.ChunkID, &m.DocumentID, &last); err != nil {
 			return nil, err
 		}
 		switch v := last.(type) {

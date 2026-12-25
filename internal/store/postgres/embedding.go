@@ -120,7 +120,7 @@ func (s *Store) PendingCollections(ctx context.Context) ([]store.TenantCollectio
 
 // ListEmbeddings returns the vectors of the chunk hashes in the collection's space.
 func (s *Store) ListEmbeddings(ctx context.Context, p rag.Principal, collection string, hashes []string) ([]store.Embedding, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT e.chunk_hash, e."window", e.vector::halfvec FROM embeddings e
+	rows, err := s.db.QueryContext(ctx, `SELECT e.chunk_hash, e."window", e.start_byte, e.end_byte, e.vector::halfvec FROM embeddings e
 		JOIN collections col ON col.tenant_id = e.tenant_id AND col.space_id = e.space_id
 		WHERE e.tenant_id = $1 AND col.name = $2 AND e.chunk_hash = ANY($3)
 		ORDER BY e.chunk_hash, e."window"`, p.TenantID, collection, hashes)
@@ -132,7 +132,7 @@ func (s *Store) ListEmbeddings(ctx context.Context, p rag.Principal, collection 
 	for rows.Next() {
 		var e store.Embedding
 		var v pgvector.HalfVector
-		if err := rows.Scan(&e.ChunkHash, &e.Window, &v); err != nil {
+		if err := rows.Scan(&e.ChunkHash, &e.Window, &e.Start, &e.End, &v); err != nil {
 			return nil, err
 		}
 		e.Vector = v.Slice()

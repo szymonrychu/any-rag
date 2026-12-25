@@ -78,8 +78,9 @@ func (s *Store) PutEmbeddings(ctx context.Context, p rag.Principal, space rag.Sp
 			if err := store.CheckDims(space, dims, e.Vector); err != nil {
 				return err
 			}
-			if _, err := tx.ExecContext(ctx, `INSERT INTO embeddings (tenant_id, space_id, chunk_hash, "window", vector)
-				VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING`, p.TenantID, space, e.ChunkHash, e.Window, pgvector.NewHalfVector(e.Vector)); err != nil {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO embeddings (tenant_id, space_id, chunk_hash, "window", vector, start_byte, end_byte)
+				VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT DO NOTHING`,
+				p.TenantID, space, e.ChunkHash, e.Window, pgvector.NewHalfVector(e.Vector), e.Start, e.End); err != nil {
 				return err
 			}
 		}
@@ -116,11 +117,11 @@ const visibleChunks = `chunks c
 // their readable chunks.
 func knnIndexQuery(space rag.SpaceID, dims int) string {
 	return fmt.Sprintf(`WITH knn AS MATERIALIZED (
-		SELECT e.chunk_hash, e."window", (e.vector::halfvec(%[2]d)) <=> $5::halfvec(%[2]d) AS distance FROM embeddings e
+		SELECT e.chunk_hash, e."window", e.start_byte, e.end_byte, (e.vector::halfvec(%[2]d)) <=> $5::halfvec(%[2]d) AS distance FROM embeddings e
 		WHERE e.space_id = %[1]d AND e.tenant_id = $1
 		AND EXISTS (SELECT 1 FROM `+visibleChunks+readACL(3)+` AND c.chunk_hash = e.chunk_hash)
 		ORDER BY distance LIMIT $6)
-	SELECT e.chunk_hash, e."window", c.id, c.document_id, e.distance FROM knn e, `+visibleChunks+readACL(3)+`
+	SELECT e.chunk_hash, e."window", e.start_byte, e.end_byte, c.id, c.document_id, e.distance FROM knn e, `+visibleChunks+readACL(3)+`
 	AND c.chunk_hash = e.chunk_hash`, space, dims)
 }
 
@@ -131,7 +132,7 @@ func knnIndexQuery(space rag.SpaceID, dims int) string {
 // and it reads every readable window of the space: no cap, because a cap could
 // drop a nearest window and break the "never fewer hits than readable" promise.
 func knnExactQuery(space rag.SpaceID, dims int) string {
-	return fmt.Sprintf(`SELECT e.chunk_hash, e."window", c.id, c.document_id,
+	return fmt.Sprintf(`SELECT e.chunk_hash, e."window", e.start_byte, e.end_byte, c.id, c.document_id,
 		(e.vector::halfvec(%[2]d)) <=> $5::halfvec(%[2]d) FROM embeddings e, `+visibleChunks+readACL(3)+`
 	AND e.space_id = %[1]d AND e.tenant_id = $1 AND c.chunk_hash = e.chunk_hash`, space, dims)
 }
@@ -190,7 +191,7 @@ func windowMatches(ctx context.Context, tx *sql.Tx, query string, args ...any) (
 	var out []store.WindowMatch
 	for rows.Next() {
 		var m store.WindowMatch
-		if err := rows.Scan(&m.ChunkHash, &m.Window, &m.ChunkID, &m.DocumentID, &m.Distance); err != nil {
+		if err := rows.Scan(&m.ChunkHash, &m.Window, &m.Start, &m.End, &m.ChunkID, &m.DocumentID, &m.Distance); err != nil {
 			return nil, err
 		}
 		out = append(out, m)

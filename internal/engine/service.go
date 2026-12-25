@@ -290,9 +290,28 @@ func (e *Engine) collection(ctx context.Context, p rag.Principal, name string) (
 
 // embed embeds the chunks window by window and stores the vectors.
 func (e *Engine) embed(ctx context.Context, p rag.Principal, emb embed.Embedder, space rag.SpaceID, chunks []rag.Chunk) error {
+	limit := windowLimit(emb, emb.Space().DocPrefix)
+	err := e.embedWindows(ctx, p, emb, space, chunks, limit)
+	if len(chunks) != 1 || !embed.TooLong(err) {
+		return err
+	}
+	// The embedder takes less than it was said to: cut this chunk smaller.
+	size := markdown.EstimateTokens(markdown.Chunk{HeadingPath: chunks[0].HeadingPath, Text: chunks[0].Text}.EmbedText())
+	if limit > 0 {
+		size = min(size, limit)
+	}
+	for size > minWindowTokens && embed.TooLong(err) {
+		size = max(size/2, minWindowTokens)
+		err = e.embedWindows(ctx, p, emb, space, chunks, size)
+	}
+	return err
+}
+
+// embedWindows embeds chunks in windows of at most limit estimated tokens and
+// stores all their vectors at once.
+func (e *Engine) embedWindows(ctx context.Context, p rag.Principal, emb embed.Embedder, space rag.SpaceID, chunks []rag.Chunk, limit int) error {
 	var texts []string
 	var es []store.Embedding
-	limit := windowLimit(emb, emb.Space().DocPrefix)
 	for _, c := range chunks {
 		for i, w := range (markdown.Chunk{HeadingPath: c.HeadingPath, Text: c.Text}).Windows(limit, limit/8) {
 			texts = append(texts, w.Text)
