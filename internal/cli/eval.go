@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -76,7 +77,11 @@ only if the CI excludes 0.`,
 				for _, m := range modes {
 					for _, c := range cases {
 						start := time.Now()
-						hits, err := svc.Search(ctx, p, rag.SearchRequest{Query: c.Query, Collections: []string{col}, Limit: 20, Methods: sets[m]})
+						var note string
+						hits, err := svc.Search(ctx, p, rag.SearchRequest{Query: c.Query, Collections: []string{col}, Limit: 20, Methods: sets[m], Note: &note})
+						if err == nil && note != "" {
+							err = errors.New(note) // lexical results would be scored as this mode
+						}
 						if err != nil {
 							return result{}, fmt.Errorf("%s (%s): %w", c.ID, m, err)
 						}

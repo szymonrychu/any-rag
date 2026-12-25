@@ -38,6 +38,8 @@ type MetaQuery struct {
 	Cursor string `json:"cursor,omitempty"`
 	// Limit is the page size (below 1: 50, at most 200).
 	Limit int `json:"limit,omitempty"`
+	// Brief tells a remote service that only the BriefPage form is wanted.
+	Brief bool `json:"brief,omitempty"`
 }
 
 // MetaPage is one page of FindByMeta; NextCursor is empty on the last page.

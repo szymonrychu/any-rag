@@ -9,6 +9,7 @@ any-rag search <query> [flags]
 ### Options
 
 ```
+      --brief                only citation, score, heading and a short snippet of each hit
       --collection strings   collection to search (repeatable; default all readable)
       --context int          neighbouring chunks on each side of a hit, 0 to 3 (JSON output only)
   -h, --help                 help for search

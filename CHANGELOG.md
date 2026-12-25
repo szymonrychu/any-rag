@@ -7,6 +7,8 @@
 ### Added
 
 - `embedders.<name>.batch_chars`: openai embedders limit a request by characters too (default 24000).
+- `brief` (default false) on the MCP tools `search` and `find_by_meta`, the HTTP API (`brief` in the search body, `?brief=true` on the meta route) and the CLI (`search --brief`, `meta find --brief`): a search hit is only id, collection, path, score, heading_path and snippet, a document only collection, path, title and status.
+
 
 ### Changed
 
@@ -14,6 +16,7 @@
 
 ### Fixed
 
+- `search` answers with lexical results and a note (`note` over MCP, `X-Any-Rag-Note` over HTTP, stderr in the CLI) naming the cause, instead of `internal error`, when the embedding provider is unavailable (transport error, timeout, 429 or 5xx) and no methods were chosen or `lexical` is one of them. Query embedding gives up after 15 seconds instead of 2 minutes per attempt.
 - Postgres: listing the chunks of a document looks it up once instead of once per chunk of the tenant, so graphs with similar documents load again.
 - An embed job no longer stops at a batch the embedder cannot take: after a dropped or refused connection, a timeout, 413 or 5xx it waits for the embedder to answer a small probe and halves the batch. A single chunk that still fails marks its documents `failed`, the job embeds the rest and ends `failed` with the cause. While the probe fails too, nothing is marked and the job is retried.
 

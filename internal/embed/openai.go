@@ -35,12 +35,19 @@ const (
 	baseBackoff        = 500 * time.Millisecond
 	maxBackoff         = 30 * time.Second
 	maxRetryAfter      = 2 * time.Minute
+
+	defaultQueryTimeout = 15 * time.Second
 	// maxResponseBytes bounds how much of a response body is read.
 	maxResponseBytes = 256 << 20
 )
 
 // OpenAIOption customises the OpenAI-compatible client.
 type OpenAIOption func(*openAI)
+
+// WithQueryTimeout bounds EmbedQuery (tests; default 15s).
+func WithQueryTimeout(d time.Duration) OpenAIOption {
+	return func(o *openAI) { o.queryTimeout = d }
+}
 
 // WithSleep replaces the backoff wait (tests); it must return ctx.Err() when cancelled.
 func WithSleep(f func(context.Context, time.Duration) error) OpenAIOption {
@@ -64,6 +71,8 @@ type openAI struct {
 	space       Space
 	client      *http.Client
 	sleep       func(context.Context, time.Duration) error
+
+	queryTimeout time.Duration
 }
 
 // NewOpenAI builds an embedder for any OpenAI-compatible /embeddings endpoint
@@ -90,6 +99,8 @@ func NewOpenAI(c config.Embedder, opts ...OpenAIOption) (Embedder, error) {
 		maxTokens:   orDefault(c.MaxTokens, defaultMaxTokens),
 		client:      &http.Client{Timeout: 2 * time.Minute},
 		sleep:       sleepCtx,
+
+		queryTimeout: defaultQueryTimeout,
 		space: Space{
 			Provider: config.EmbedderKindOpenAI, Model: c.Model, Revision: c.Revision, ExtraHash: extraHash, Dims: c.Dimensions, Normalised: c.Normalise,
 			DocPrefix: c.DocPrefix, QueryPrefix: c.QueryPrefix,
@@ -136,7 +147,11 @@ func sleepCtx(ctx context.Context, d time.Duration) error {
 func (o *openAI) Space() Space   { return o.space }
 func (o *openAI) MaxTokens() int { return o.maxTokens }
 
+// A query is embedded while a caller waits, so it gives up, retries included,
+// long before the request timeout that documents get.
 func (o *openAI) EmbedQuery(ctx context.Context, text string) ([]float32, error) {
+	ctx, cancel := context.WithTimeout(ctx, o.queryTimeout)
+	defer cancel()
 	v, err := o.embed(ctx, []string{text}, o.space.QueryPrefix)
 	if err != nil {
 		return nil, err
@@ -268,17 +283,29 @@ func (o *openAI) post(ctx context.Context, payload []byte, n int) (vecs [][]floa
 			return nil, 0, false, fmt.Errorf("embeddings: %w", ctx.Err())
 		}
 		// url.Error text carries the URL only, never headers or the key.
-		return nil, 0, transientTransport(err), fmt.Errorf("embeddings: %w", err)
+		cause := "connection failed"
+		if ne := net.Error(nil); errors.As(err, &ne) && ne.Timeout() {
+			cause = "timeout"
+		}
+		return nil, 0, transientTransport(err), &unavailableError{cause, fmt.Errorf("embeddings: %w", err)}
 	}
 	defer func() { _ = resp.Body.Close() }()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes))
 	if err != nil {
-		return nil, 0, true, fmt.Errorf("embeddings: read response: %w", err)
+		return nil, 0, true, &unavailableError{"connection failed", fmt.Errorf("embeddings: read response: %w", err)}
 	}
 	if resp.StatusCode != http.StatusOK {
 		// The status is reported; the body is never echoed (it may repeat credentials).
 		transient := resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500
-		return nil, parseRetryAfter(resp.Header.Get("Retry-After")), transient, statusError(resp.StatusCode)
+		err := error(statusError(resp.StatusCode))
+		if transient {
+			cause := "server error " + strconv.Itoa(resp.StatusCode)
+			if resp.StatusCode == http.StatusTooManyRequests {
+				cause = "rate limited"
+			}
+			err = &unavailableError{cause, err}
+		}
+		return nil, parseRetryAfter(resp.Header.Get("Retry-After")), transient, err
 	}
 	var parsed struct {
 		Data []struct {

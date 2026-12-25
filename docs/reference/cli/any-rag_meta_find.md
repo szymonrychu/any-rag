@@ -9,6 +9,7 @@ any-rag meta find <key> [value] [flags]
 ### Options
 
 ```
+      --brief           only collection, path, title and status of each document
       --cursor string   next cursor of the previous page
   -h, --help            help for find
       --internal        look in internal_meta instead of meta

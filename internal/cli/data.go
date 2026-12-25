@@ -135,11 +135,30 @@ func newSearchCmd() *cobra.Command {
 				return usagef("the search query is empty")
 			}
 			n, _ := cmd.Flags().GetInt("context")
-			req := rag.SearchRequest{Query: strings.Join(args, " "), Collections: cols, Limit: k, Methods: ms, Context: n}
+			brief, _ := cmd.Flags().GetBool("brief")
+			var note string
+			req := rag.SearchRequest{Query: strings.Join(args, " "), Collections: cols, Limit: k, Methods: ms, Context: n, Brief: brief, Note: &note}
 			return serve(cmd, func(ctx context.Context, svc rag.Service, p rag.Principal) (result, error) {
 				hits, err := svc.Search(ctx, p, req)
 				if err != nil {
 					return result{}, err
+				}
+				if note != "" {
+					if _, err := fmt.Fprintln(cmd.ErrOrStderr(), "note: "+note); err != nil {
+						return result{}, err
+					}
+				}
+				if brief {
+					short := rag.BriefHits(hits)
+					return result{short, func(w io.Writer) error {
+						for _, h := range short {
+							if _, err := fmt.Fprintf(w, "%.4f\t%s/%s\t%s\t%s\n", h.Score, h.Collection, h.Path,
+								h.HeadingPath, strings.Join(strings.Fields(h.Snippet), " ")); err != nil {
+								return err
+							}
+						}
+						return nil
+					}}, nil
 				}
 				return result{hits, func(w io.Writer) error {
 					for _, h := range hits {
@@ -157,6 +176,7 @@ func newSearchCmd() *cobra.Command {
 	cmd.Flags().Int("k", 10, "maximum hits")
 	cmd.Flags().StringSlice("methods", []string{"vector", "lexical", "graph"}, "ranked lists to fuse: vector, lexical, graph")
 	cmd.Flags().Int("context", 0, "neighbouring chunks on each side of a hit, 0 to 3 (JSON output only)")
+	cmd.Flags().Bool("brief", false, "only citation, score, heading and a short snippet of each hit")
 	return cmd
 }
 

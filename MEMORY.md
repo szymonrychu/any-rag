@@ -293,6 +293,11 @@ Non-obvious decisions, newest last. Each entry: date, decision, why.
 - Postgres `ListChunks` filters the documents subquery by the tenant argument. Correlating it with `chunks.tenant_id` made it run once per chunk of the tenant. SQLite already searches chunks by `document_id` with the old form, so it is unchanged.
 - Embed jobs isolate a poison chunk in the engine, not the client: only an `EmbedDocuments` error splits (a store error must never fail a document), and only after a probe answers, so an outage fails the job and no document. The result is document status `failed` plus the job's `last_error` (no migration, so no per-document error). `MissingEmbeddings` skips failed documents, or every later job would crash the embedder again; such a document is retried when its content or the collection's space changes.
 
+## 2026-12-25 brief answers, lexical fallback
+
+- `brief` is a separate shape (`rag.BriefHit`, `rag.BriefPage`), not omitted fields, so full answers keep every key. The title is the front matter or meta `title`; documents do not store a heading title.
+- The fallback is in `engine.Search`, only when the provider is unavailable (`embed.Unavailable`: transport, timeout, 429, 5xx) and the chosen methods are empty or hold lexical; `SearchRequest.Note` carries the note (the service returns a bare hit list and the HTTP body stays an array, hence the header). The 15s bound is in the openai embedder's `EmbedQuery` only: documents keep the 2 minute client timeout.
+
 ## 2026-12-25 optional macOS tests
 
 - macOS tests are on demand (`test-macos`, as in any-sdd S-88): queued macOS runners cancelled ci, and tag.yml needs a successful ci.
