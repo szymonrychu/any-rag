@@ -292,4 +292,3 @@ Non-obvious decisions, newest last. Each entry: date, decision, why.
 
 - `brief` is a separate shape (`rag.BriefHit`, `rag.BriefPage`), not omitted fields, so full answers keep every key. The title is the front matter or meta `title`; documents do not store a heading title.
 - The fallback is in `engine.Search`, only when the provider is unavailable (`embed.Unavailable`: transport, timeout, 429, 5xx) and the chosen methods are empty or hold lexical; `SearchRequest.Note` carries the note (the service returns a bare hit list and the HTTP body stays an array, hence the header). The 15s bound is in the openai embedder's `EmbedQuery` only: documents keep the 2 minute client timeout.
-- macOS tests are on demand (`test-macos`, as in any-sdd S-88): queued macOS runners cancelled ci, and tag.yml needs a successful ci.

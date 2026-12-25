@@ -4,8 +4,8 @@ on:
   push:
     branches: [main]
   pull_request:
-    # "labeled" exists for the label-gated test-macos and local-model jobs only;
-    # every other job skips label events, since the code did not change.
+    # "labeled" exists for the label-gated local-model job only; every other
+    # job skips label events, since the code did not change.
     types: [opened, synchronize, reopened, labeled]
   workflow_dispatch:
 
@@ -31,7 +31,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -40,16 +40,6 @@ jobs:
       - name: Race detector (auth, api)
         if: runner.os == 'Linux'
         run: mise run test:race
-
-  # macOS runners are paid and often not available: the macOS tests run only
-  # on demand, from workflow_dispatch or on a pull request labelled ci-macos.
-  test-macos:
-    if: github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'ci-macos')
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
-      - run: mise run test
 
   docs:
     if: github.event.action != 'labeled'

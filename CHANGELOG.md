@@ -12,10 +12,6 @@
 
 - `search` answers with lexical results and a note (`note` over MCP, `X-Any-Rag-Note` over HTTP, stderr in the CLI) naming the cause, instead of `internal error`, when the embedding provider is unavailable (transport error, timeout, 429 or 5xx) and no methods were chosen or `lexical` is one of them. Query embedding gives up after 15 seconds instead of 2 minutes per attempt.
 
-### Changed
-
-- ci: the macOS tests run only on workflow_dispatch or on a pull request labelled `ci-macos`, so a missing macOS runner no longer blocks merges and releases.
-
 ## v0.25.1 - 2026-12-25
 
 ### Fixed
