@@ -29,7 +29,7 @@ func TestMCPTenantPathSelectsOnlyAGrantedTenant(t *testing.T) {
 	}
 	ts := httptest.NewServer(api.New(api.Options{
 		Auth:     v.Authenticate,
-		Resource: api.NewProtectedResource("https://x.example", iss.URL),
+		Resource: api.NewProtectedResource("https://rag.example.com", iss.URL),
 		MCP: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			p, _ := api.PrincipalFrom(r.Context())
 			_, _ = fmt.Fprint(w, p.TenantID)
@@ -65,10 +65,10 @@ func TestMCPTenantPathSelectsOnlyAGrantedTenant(t *testing.T) {
 		t.Errorf("header names another tenant = %d, want 403", code)
 	}
 	const metadata = "/.well-known/oauth-protected-resource/t/beta/mcp"
-	if code, _, challenge := get("/t/beta/mcp", "", ""); code != http.StatusUnauthorized || !strings.Contains(challenge, `resource_metadata="https://x.example`+metadata+`"`) {
+	if code, _, challenge := get("/t/beta/mcp", "", ""); code != http.StatusUnauthorized || !strings.Contains(challenge, `resource_metadata="https://rag.example.com`+metadata+`"`) {
 		t.Errorf("no token = %d %q", code, challenge)
 	}
-	if code, body, _ := get(metadata, "", ""); code != http.StatusOK || !strings.Contains(body, `"resource":"https://x.example/t/beta/mcp"`) {
+	if code, body, _ := get(metadata, "", ""); code != http.StatusOK || !strings.Contains(body, `"resource":"https://rag.example.com/t/beta/mcp"`) {
 		t.Errorf("metadata = %d %s", code, body)
 	}
 }
