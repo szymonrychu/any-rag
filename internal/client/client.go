@@ -17,6 +17,7 @@ import (
 	"net/textproto"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -271,15 +272,25 @@ func (s *Service) DeleteCollection(ctx context.Context, _ rag.Principal, name st
 	return s.call(ctx, http.MethodDelete, "/collections/"+url.PathEscape(name), nil, nil, nil)
 }
 
+// docPath is the route of a document. A path the server mux would rewrite
+// (empty or dot segments) is sent as one escaped segment, so that the call
+// reaches that document and not another.
 func docPath(ref rag.DocRef) string {
-	return "/collections/" + url.PathEscape(ref.Collection) + "/documents/" + escape(ref.Path)
+	p := escape(ref.Path)
+	if slices.ContainsFunc(strings.Split(ref.Path, "/"), func(s string) bool { return s == "" || s == "." || s == ".." }) {
+		p = escapeValue(ref.Path)
+	}
+	return "/collections/" + url.PathEscape(ref.Collection) + "/documents/" + p
 }
 
 // GetDocument implements rag.Service.
 func (s *Service) GetDocument(ctx context.Context, _ rag.Principal, ref rag.DocRef, opt rag.GetOptions) (d rag.Document, err error) {
-	var q url.Values
-	if opt.Content {
-		q = url.Values{"content": {"true"}}
+	q := url.Values{}
+	if opt.Content || opt.Parts {
+		q.Set("content", "true")
+	}
+	if opt.Parts {
+		q.Set("parts", "true")
 	}
 	return d, s.call(ctx, http.MethodGet, docPath(ref), q, nil, &d)
 }

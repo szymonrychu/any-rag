@@ -4,6 +4,8 @@
 
 **Paragraph (chunk).** Documents are split at block boundaries into paragraph-level units (paragraphs, list items, code blocks, tables, quotes); consecutive short ones under the same heading are merged up to about 64 estimated tokens (never across a heading, never past 256). Each keeps its heading path and line and byte range, which is what search hits cite. Identical text shares one embedding.
 
+**Part.** A document's Markdown is numbered in parts 1 to N of at most about 2000 bytes; a chunk is one part, a long chunk several. A search hit names the part that matched, and MCP answers are paged by part ([MCP over stdio](running/mcp-stdio.md)). The numbers hold until the document changes.
+
 **Collection.** A named set of documents bound to one embedder (and a full-text language). Collections are declared in the config under `collections` and created on first use, or managed with `any-rag collections`. Access rules (`access.rules`) match collection and path globs to read and write groups.
 
 **Space.** The embedding space: provider, model, revision, dimensions, prefixes and normalisation, hashed to a key. Vectors from different spaces are never compared, so changing a collection's embedder re-embeds it instead of mixing vectors.

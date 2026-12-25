@@ -443,10 +443,12 @@ func ref(r *http.Request) rag.DocRef {
 
 func (s *Server) getDocument(p rag.Principal, w http.ResponseWriter, r *http.Request) error {
 	var opts rag.GetOptions
-	if v := r.URL.Query().Get("content"); v != "" {
-		var err error
-		if opts.Content, err = strconv.ParseBool(v); err != nil {
-			return badRequest{fmt.Sprintf("content must be a boolean, got %q", v)}
+	for name, dst := range map[string]*bool{"content": &opts.Content, "parts": &opts.Parts} {
+		if v := r.URL.Query().Get(name); v != "" {
+			var err error
+			if *dst, err = strconv.ParseBool(v); err != nil {
+				return badRequest{fmt.Sprintf("%s must be a boolean, got %q", name, v)}
+			}
 		}
 	}
 	d, err := s.o.Service.GetDocument(r.Context(), p, ref(r), opts)

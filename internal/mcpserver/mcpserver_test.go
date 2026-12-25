@@ -3,6 +3,7 @@ package mcpserver_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"strings"
@@ -110,42 +111,204 @@ func TestSearchContextDefaultsToOne(t *testing.T) {
 type hitSpy struct{ rag.Service }
 
 func (hitSpy) Search(context.Context, rag.Principal, rag.SearchRequest) ([]rag.SearchHit, error) {
-	text := strings.Repeat("a", mcpserver.MaxText-1) + "éé"
-	return []rag.SearchHit{{Chunk: rag.Chunk{ID: "c1", DocumentID: "d1", Text: text}, Snippet: "SNIPPET", Path: "p.md"}}, nil
+	return []rag.SearchHit{{Chunk: rag.Chunk{ID: "c1", DocumentID: "d1", Text: "whole chunk", StartLine: 1, EndLine: 9}, Snippet: "SNIPPET", Path: "p.md",
+		Part: rag.Part{Number: 2, Of: 3, StartLine: 4, EndLine: 5, Text: "the part"}}}, nil
 }
 
-// The output carries no snippet or document id, keeps the chunk id, flags truncation and each text stops on a rune boundary within the cap.
+// The output carries no snippet or document id, keeps the chunk id and cites
+// the part that matched.
 func TestSearchOutputIsTrimmed(t *testing.T) {
+	var out struct {
+		Hits []struct {
+			ID, Text  string
+			Part      int `json:"part"`
+			Parts     int `json:"parts"`
+			StartLine int `json:"start_line"`
+			EndLine   int `json:"end_line"`
+		}
+	}
+	raw, msg := session(t, hitSpy{})("search", map[string]any{"query": "q"}, &out)
+	if msg != "" || len(out.Hits) != 1 {
+		t.Fatalf("output %s %q", raw, msg)
+	}
+	h := out.Hits[0]
+	if h.Text != "the part" || h.Part != 2 || h.Parts != 3 || h.StartLine != 4 || h.EndLine != 5 || h.ID != "c1" || strings.Contains(raw, "SNIPPET") || strings.Contains(raw, "d1") {
+		t.Fatalf("output %s", raw)
+	}
+}
+
+// session connects a client to a server over svc and returns a tool caller
+// that decodes the answer into out and returns its JSON and tool error text.
+func session(t *testing.T, svc rag.Service) func(tool string, args map[string]any, out any) (string, string) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	srv := mcpserver.New(hitSpy{}, mcpserver.Fixed(rag.Principal{}), slog.New(slog.NewTextHandler(io.Discard, nil)), mcpserver.Options{})
+	t.Cleanup(cancel)
+	srv := mcpserver.New(svc, mcpserver.Fixed(rag.Principal{}), slog.New(slog.NewTextHandler(io.Discard, nil)), mcpserver.Options{})
 	ct, st := mcp.NewInMemoryTransports()
 	ss, err := srv.Connect(ctx, st, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = ss.Close() }()
+	t.Cleanup(func() { _ = ss.Close() })
 	cs, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil).Connect(ctx, ct, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = cs.Close() }()
-	res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "search", Arguments: map[string]any{"query": "q"}})
-	if err != nil || res.IsError {
-		t.Fatalf("search = %+v, %v", res, err)
-	}
-	var out struct {
-		Hits []struct {
-			ID, Text  string
-			Truncated bool
+	t.Cleanup(func() { _ = cs.Close() })
+	return func(tool string, args map[string]any, out any) (string, string) {
+		t.Helper()
+		res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: tool, Arguments: args})
+		if err != nil {
+			t.Fatal(err)
 		}
+		if res.IsError {
+			return "", res.Content[0].(*mcp.TextContent).Text
+		}
+		b, _ := json.Marshal(res.StructuredContent)
+		if out != nil {
+			if err := json.Unmarshal(b, out); err != nil {
+				t.Fatalf("output %s: %v", b, err)
+			}
+		}
+		return string(b), ""
 	}
-	b, _ := json.Marshal(res.StructuredContent)
-	if err := json.Unmarshal(b, &out); err != nil || len(out.Hits) != 1 {
-		t.Fatalf("output %s: %v", b, err)
+}
+
+// pagedSpy serves one stored document and records the writes.
+type pagedSpy struct {
+	rag.Service
+	content string
+	ingests int
+}
+
+func (*pagedSpy) MetaFields(context.Context, rag.Principal) ([]rag.MetaField, error) {
+	return nil, nil
+}
+
+func (s *pagedSpy) GetDocument(_ context.Context, _ rag.Principal, ref rag.DocRef, opt rag.GetOptions) (rag.Document, error) {
+	if ref.Path != "p.md" {
+		return rag.Document{}, rag.ErrNotFound
 	}
-	if len(out.Hits[0].Text) != mcpserver.MaxText-1 || strings.Contains(string(b), "SNIPPET") || strings.Contains(string(b), "d1") || out.Hits[0].ID != "c1" || !out.Hits[0].Truncated {
-		t.Fatalf("text %d bytes, output %.200s", len(out.Hits[0].Text), b)
+	d := rag.Document{Collection: ref.Collection, Path: ref.Path, ContentHash: "current"}
+	if opt.Content || opt.Parts {
+		d.Content = s.content
+	}
+	for i := 0; opt.Parts && i < len(s.content); i += 2000 {
+		d.PartSpans = append(d.PartSpans, rag.PartSpan{Start: i, End: min(i+2000, len(s.content))})
+	}
+	return d, nil
+}
+
+func (s *pagedSpy) Ingest(context.Context, rag.Principal, rag.IngestRequest) (rag.IngestResult, error) {
+	s.ingests++
+	return rag.IngestResult{}, nil
+}
+
+var longText = strings.Repeat("abcd efgh ", 9000)
+
+func TestGetDocumentSaysWhichPartsItHolds(t *testing.T) {
+	call := session(t, &pagedSpy{content: longText})
+	var joined strings.Builder
+	for part, answers := 0, 0; ; answers++ {
+		args := map[string]any{"collection": "c", "path": "p.md", "content": true}
+		if part > 0 {
+			args = map[string]any{"collection": "c", "path": "p.md", "part": part}
+		}
+		var out struct {
+			Content   string `json:"content"`
+			Part      int    `json:"part"`
+			LastPart  int    `json:"last_part"`
+			Parts     int    `json:"parts"`
+			NextPart  int    `json:"next_part"`
+			Note      string `json:"note"`
+			BaseHash  string `json:"base_hash"`
+			PartSpans []any  `json:"part_spans"`
+		}
+		raw, msg := call("get_document", args, &out)
+		if msg != "" || out.PartSpans != nil || out.Parts != 45 || out.Part != max(part, 1) || len(raw) > 50000 {
+			t.Fatalf("answer %.300s %q", raw, msg)
+		}
+		joined.WriteString(out.Content)
+		if out.LastPart == out.Parts {
+			want := fmt.Sprintf("Parts %d to 45 of 45, the end of the document.", out.Part)
+			if answers == 0 || out.NextPart != 0 || out.BaseHash != "current" || out.Note != want {
+				t.Fatalf("last answer: next %d, base_hash %q, note %q", out.NextPart, out.BaseHash, out.Note)
+			}
+			break
+		}
+		want := fmt.Sprintf("Parts %d to %d of 45, not the whole document. For the rest call get_document again with part %d. Never ingest a document you have not read to its last part.", out.Part, out.LastPart, out.LastPart+1)
+		if out.NextPart != out.LastPart+1 || out.BaseHash != "" || out.Note != want {
+			t.Fatalf("next %d, base_hash %q, note %q", out.NextPart, out.BaseHash, out.Note)
+		}
+		part = out.NextPart
+	}
+	if joined.String() != longText {
+		t.Fatal("the answers do not join to the document")
+	}
+	if _, msg := call("get_document", map[string]any{"collection": "c", "path": "p.md", "part": 46}, nil); msg != "part must be 1 to 45" {
+		t.Fatalf("part 46: %q", msg)
+	}
+}
+
+func TestIngestRefusesToCutALongDocument(t *testing.T) {
+	const noHash = "this document has 45 parts and does not fit one get_document answer: read it to its last part and pass the base_hash of that answer, or the rest of it is lost"
+	const oldHash = "the document changed since you read it: read it again to its last part and use the new base_hash"
+	for name, tc := range map[string]struct {
+		stored, path, content, hash, refusal string
+	}{
+		"long, no hash":      {longText, "p.md", "# New", "", noHash},
+		"long, current hash": {longText, "p.md", "# New", "current", ""},
+		"long, old hash":     {longText, "p.md", "# New", "old", oldHash},
+		"long, same content": {longText, "p.md", longText, "", ""},
+		"short, no hash":     {"# Old", "p.md", "# New", "", ""},
+		"new path":           {longText, "new.md", "# New", "", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			spy := &pagedSpy{content: tc.stored}
+			args := map[string]any{"collection": "c", "path": tc.path, "content": tc.content}
+			if tc.hash != "" {
+				args["base_hash"] = tc.hash
+			}
+			_, msg := session(t, spy)("ingest", args, nil)
+			written := 0
+			if tc.refusal == "" {
+				written = 1
+			}
+			if msg != tc.refusal || spy.ingests != written {
+				t.Fatalf("error %q, %d writes", msg, spy.ingests)
+			}
+		})
+	}
+}
+
+type manyHits struct{ rag.Service }
+
+func (manyHits) MetaFields(context.Context, rag.Principal) ([]rag.MetaField, error) {
+	return nil, nil
+}
+
+func (manyHits) Search(context.Context, rag.Principal, rag.SearchRequest) ([]rag.SearchHit, error) {
+	hits := make([]rag.SearchHit, 100)
+	for i := range hits {
+		hits[i] = rag.SearchHit{Chunk: rag.Chunk{ID: "c", Text: "chunk"}, Path: "p.md",
+			Part:    rag.Part{Number: 1, Of: 1, Text: strings.Repeat("word ", 400)},
+			Context: []rag.ContextChunk{{Text: strings.Repeat("near ", 400), Part: 2}}}
+	}
+	return hits, nil
+}
+
+func TestSearchAnswerStaysWithinTheLimit(t *testing.T) {
+	var out struct {
+		Hits []struct{ Text string }
+		Note string
+	}
+	raw, msg := session(t, manyHits{})("search", map[string]any{"query": "q", "limit": 100}, &out)
+	if msg != "" || len(out.Hits) == 0 || len(out.Hits) == 100 || len(raw) >= 50000 {
+		t.Fatalf("%d hits, %d characters %q", len(out.Hits), len(raw), msg)
+	}
+	want := fmt.Sprintf("%d of 100 hits did not fit: lower limit or use brief", 100-len(out.Hits))
+	if out.Note != want || out.Hits[0].Text != strings.Repeat("word ", 400) {
+		t.Fatalf("note %q, text %.40q", out.Note, out.Hits[0].Text)
 	}
 }
 
@@ -276,6 +439,10 @@ func (nilService) MetaFields(context.Context, rag.Principal) ([]rag.MetaField, e
 
 func (*searchSpy) MetaFields(context.Context, rag.Principal) ([]rag.MetaField, error) {
 	return nil, nil
+}
+
+func (*linkSpy) GetDocument(context.Context, rag.Principal, rag.DocRef, rag.GetOptions) (rag.Document, error) {
+	return rag.Document{}, rag.ErrNotFound
 }
 
 func (hitSpy) MetaFields(context.Context, rag.Principal) ([]rag.MetaField, error) { return nil, nil }
