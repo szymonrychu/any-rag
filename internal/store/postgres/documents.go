@@ -346,16 +346,21 @@ func (s *Store) GetChunk(ctx context.Context, p rag.Principal, id rag.ChunkID) (
 	return c, err
 }
 
+// listChunksQuery resolves the document by the tenant argument, not by the
+// outer chunks row: a correlated subquery runs once per chunk of the tenant.
+func listChunksQuery() string {
+	return "SELECT " + chunkColumns + ` FROM chunks WHERE tenant_id = $1 AND document_id =
+		(SELECT d.id FROM documents d JOIN collections c ON c.tenant_id = d.tenant_id AND c.id = d.collection_id
+		 WHERE d.tenant_id = $1 AND c.name = $2 AND d.path = $3 AND ` + readACL(4) + `) ORDER BY ordinal`
+}
+
 // ListChunks returns the chunks of one document in ordinal order.
 func (s *Store) ListChunks(ctx context.Context, p rag.Principal, ref rag.DocRef) ([]rag.Chunk, error) {
 	args, err := withACL(p, p.TenantID, ref.Collection, ref.Path)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, "SELECT "+chunkColumns+` FROM chunks WHERE tenant_id = $1 AND document_id =
-		(SELECT d.id FROM documents d JOIN collections c ON c.tenant_id = d.tenant_id AND c.id = d.collection_id
-		 WHERE d.tenant_id = chunks.tenant_id AND c.name = $2 AND d.path = $3 AND `+readACL(4)+`) ORDER BY ordinal`,
-		args...)
+	rows, err := s.db.QueryContext(ctx, listChunksQuery(), args...)
 	if err != nil {
 		return nil, err
 	}

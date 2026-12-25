@@ -8,5 +8,8 @@ func KNNQuery(space rag.SpaceID, dims int) string { return knnIndexQuery(space, 
 // LexicalQuery exposes the lexical query text for the plan test.
 func LexicalQuery() string { return lexicalQuery(andTsquery) }
 
+// ListChunksQuery exposes the query text of ListChunks for the plan test.
+func ListChunksQuery() string { return listChunksQuery() }
+
 // FinalizeQuery exposes the embed finalizer UPDATE text for the plan test.
 func FinalizeQuery(scoped bool) string { return finalizeQuery(scoped) }

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## v0.26.0 - 2026-12-25
+
+### Fixed
+
+- Postgres: listing the chunks of a document looks it up once instead of once per chunk of the tenant, so graphs with similar documents load again.
+
 ## v0.25.1 - 2026-12-25
 
 ### Fixed

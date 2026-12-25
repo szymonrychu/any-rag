@@ -278,6 +278,36 @@ func TestFinalizerPlansADocumentIDLookupForAnUnanalyzedTenant(t *testing.T) {
 	}
 }
 
+// ListChunks resolves its document once by the unique path key. A subquery
+// correlated with chunks runs once per chunk of the tenant.
+func TestListChunksLooksTheDocumentUpOnce(t *testing.T) {
+	_, u := openURL(t)
+	db, err := sql.Open("pgx", u)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	rows, err := db.Query("EXPLAIN (COSTS OFF) "+postgres.ListChunksQuery(), "default", "docs", "a.md", false, `["g"]`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = rows.Close() }()
+	var plan strings.Builder
+	for rows.Next() {
+		var line string
+		if err := rows.Scan(&line); err != nil {
+			t.Fatal(err)
+		}
+		plan.WriteString(line + "\n")
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(plan.String(), "InitPlan") {
+		t.Errorf("the document lookup must not be correlated with chunks:\n%s", plan.String())
+	}
+}
+
 // An english collection stems words at query time (run finds running) where a
 // simple one matches exact words only, and an unknown language is rejected.
 func TestLexicalHonoursTheCollectionLanguage(t *testing.T) {

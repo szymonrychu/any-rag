@@ -176,6 +176,41 @@ func Run(t *testing.T, open Opener) {
 		}
 	})
 
+	t.Run("ListChunksReturnsOneReadableDocumentInOrder", func(t *testing.T) {
+		f := setup(t, open)
+		f.collection(t, f.a, "docs")
+		f.collection(t, f.b, "docs")
+		for _, w := range []struct {
+			p rag.Principal
+			w store.DocumentWrite
+		}{
+			{f.a, write(ref, "h1", chunk("c2", 1, "two"), chunk("c1", 0, "one"))},
+			{f.a, write(rag.DocRef{Collection: "docs", Path: "b.md"}, "h2", chunk("c3", 0, "other document"))},
+			{f.b, write(ref, "h3", chunk("c4", 0, "other tenant"))},
+		} {
+			if _, err := f.s.PutDocument(ctx, w.p, w.w); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for name, c := range map[string]struct {
+			p    rag.Principal
+			want []rag.ChunkID
+		}{
+			"admin":    {f.a, []rag.ChunkID{"c1", "c2"}},
+			"reader":   {reader("default", "r1"), []rag.ChunkID{"c1", "c2"}},
+			"stranger": {reader("default", "nobody"), nil},
+		} {
+			chunks, err := f.s.ListChunks(ctx, c.p, ref)
+			var got []rag.ChunkID
+			for _, ch := range chunks {
+				got = append(got, ch.ID)
+			}
+			if err != nil || !slices.Equal(got, c.want) {
+				t.Errorf("%s: chunks = %v, %v; want %v", name, got, err, c.want)
+			}
+		}
+	})
+
 	t.Run("DeleteDocumentLeavesTombstoneThatARewriteRevives", func(t *testing.T) {
 		f := setup(t, open)
 		f.collection(t, f.a, "docs")
