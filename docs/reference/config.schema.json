@@ -250,6 +250,10 @@
           "type": "integer",
           "description": "Texts sent per embedding request."
         },
+        "batch_chars": {
+          "type": "integer",
+          "description": "Characters sent per embedding request; a longer text is sent alone (openai default 24000)."
+        },
         "max_tokens": {
           "type": "integer",
           "description": "Maximum input tokens per text (openai default 8000)."

@@ -19,13 +19,17 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"github.com/szymonrychu/any-rag/internal/config"
 )
 
 const (
-	defaultBatchSize   = 64
-	defaultMaxTokens   = 8000 // per-text input limit when the config sets none
+	defaultBatchSize = 64
+	defaultMaxTokens = 8000 // per-text input limit when the config sets none
+	// defaultBatchChars bounds the text of one request: one text of the
+	// default max_tokens at the estimate of three bytes a token.
+	defaultBatchChars  = 3 * defaultMaxTokens
 	defaultConcurrency = 4
 	maxAttempts        = 5
 	baseBackoff        = 500 * time.Millisecond
@@ -54,6 +58,7 @@ type openAI struct {
 	apiKey      string
 	extra       map[string]any
 	batch       int
+	batchChars  int
 	concurrency int
 	maxTokens   int
 	space       Space
@@ -80,6 +85,7 @@ func NewOpenAI(c config.Embedder, opts ...OpenAIOption) (Embedder, error) {
 		apiKey:      c.APIKey,
 		extra:       c.ExtraBody,
 		batch:       orDefault(c.BatchSize, defaultBatchSize),
+		batchChars:  orDefault(c.BatchChars, defaultBatchChars),
 		concurrency: orDefault(c.Concurrency, defaultConcurrency),
 		maxTokens:   orDefault(c.MaxTokens, defaultMaxTokens),
 		client:      &http.Client{Timeout: 2 * time.Minute},
@@ -154,8 +160,8 @@ func (o *openAI) embed(ctx context.Context, texts []string, prefix string) ([][]
 		firstErr error
 		sem      = make(chan struct{}, o.concurrency)
 	)
-	for start := 0; start < len(texts); start += o.batch {
-		end := min(start+o.batch, len(texts))
+	for start, end := 0, 0; start < len(texts); start = end {
+		end = o.batchEnd(texts, start)
 		select {
 		case sem <- struct{}{}:
 		case <-ctx.Done():
@@ -190,6 +196,18 @@ func (o *openAI) embed(ctx context.Context, texts []string, prefix string) ([][]
 		return nil, firstErr
 	}
 	return out, nil
+}
+
+// batchEnd returns the end of the batch beginning at start: at most o.batch
+// texts and o.batchChars characters, and always at least one text.
+func (o *openAI) batchEnd(texts []string, start int) int {
+	end, chars := start+1, utf8.RuneCountInString(texts[start])
+	for ; end < len(texts) && end-start < o.batch; end++ {
+		if chars += utf8.RuneCountInString(texts[end]); chars > o.batchChars {
+			break
+		}
+	}
+	return end
 }
 
 func (o *openAI) embedBatch(ctx context.Context, texts []string, prefix string) ([][]float32, error) {
@@ -260,8 +278,7 @@ func (o *openAI) post(ctx context.Context, payload []byte, n int) (vecs [][]floa
 	if resp.StatusCode != http.StatusOK {
 		// The status is reported; the body is never echoed (it may repeat credentials).
 		transient := resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500
-		return nil, parseRetryAfter(resp.Header.Get("Retry-After")), transient,
-			fmt.Errorf("embeddings: server returned status %d", resp.StatusCode)
+		return nil, parseRetryAfter(resp.Header.Get("Retry-After")), transient, statusError(resp.StatusCode)
 	}
 	var parsed struct {
 		Data []struct {
@@ -287,6 +304,23 @@ func (o *openAI) post(ctx context.Context, payload []byte, n int) (vecs [][]floa
 		vecs[i] = d.Embedding
 	}
 	return vecs, 0, false, nil
+}
+
+type statusError int
+
+func (e statusError) Error() string {
+	return fmt.Sprintf("embeddings: server returned status %d", int(e))
+}
+
+// Splittable reports whether a failed request may have failed because of what
+// it held, so sending fewer texts can help: the connection dropped, was refused
+// or timed out, or the server answered 413 or 5xx.
+func Splittable(err error) bool {
+	var status statusError
+	if errors.As(err, &status) {
+		return int(status) == http.StatusRequestEntityTooLarge || status >= http.StatusInternalServerError
+	}
+	return transientTransport(err)
 }
 
 // transientTransport reports whether a client.Do error is worth retrying:

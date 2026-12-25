@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -437,5 +438,36 @@ func TestOpenAITransportErrorClassification(t *testing.T) {
 				t.Fatalf("retried = %v (sleeps %d), want %v", got, sleeps, tc.retry)
 			}
 		})
+	}
+}
+
+func TestOpenAIBatchesAreLimitedByCharacters(t *testing.T) {
+	s := newStub(t)
+	e := s.embedder(t, func(c *config.Embedder) { c.BatchSize, c.BatchChars, c.Concurrency = 10, 10, 1 })
+	long := strings.Repeat("x", 20) + "t2" // over the limit on its own: sent alone
+	if _, err := e.EmbedDocuments(context.Background(), []string{"aat0", "bbt1", long, "cct3"}); err != nil {
+		t.Fatal(err)
+	}
+	var sizes []int
+	for _, b := range s.bodies {
+		in, _ := b["input"].([]any)
+		sizes = append(sizes, len(in))
+	}
+	if !slices.Equal(sizes, []int{2, 1, 1}) {
+		t.Fatalf("request sizes = %v, want [2 1 1]", sizes)
+	}
+}
+
+func TestSplittableStatuses(t *testing.T) {
+	for status, want := range map[int]bool{
+		http.StatusRequestEntityTooLarge: true, http.StatusBadGateway: true,
+		http.StatusUnauthorized: false, http.StatusTooManyRequests: false,
+	} {
+		s := newStub(t)
+		s.fail = func(_ int, w http.ResponseWriter) bool { w.WriteHeader(status); return true }
+		_, err := s.embedder(t, nil).EmbedDocuments(context.Background(), texts(1))
+		if got := embed.Splittable(err); got != want {
+			t.Errorf("status %d: splittable = %v, want %v", status, got, want)
+		}
 	}
 }

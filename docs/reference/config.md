@@ -14,6 +14,7 @@ Load order: defaults, merged YAML layers (lowest first: the user config dir file
 | `embedders.<name>.dimensions` | `ANY_RAG_EMBEDDERS__<NAME>__DIMENSIONS` | int |  | Embedding vector size. |
 | `embedders.<name>.api_key` | `ANY_RAG_EMBEDDERS__<NAME>__API_KEY` | string |  | API key for the embedding API; reference an ENV variable with ${VAR}. |
 | `embedders.<name>.batch_size` | `ANY_RAG_EMBEDDERS__<NAME>__BATCH_SIZE` | int |  | Texts sent per embedding request. |
+| `embedders.<name>.batch_chars` | `ANY_RAG_EMBEDDERS__<NAME>__BATCH_CHARS` | int |  | Characters sent per embedding request; a longer text is sent alone (openai default 24000). |
 | `embedders.<name>.max_tokens` | `ANY_RAG_EMBEDDERS__<NAME>__MAX_TOKENS` | int |  | Maximum input tokens per text (openai default 8000). |
 | `embedders.<name>.extra_body` | `ANY_RAG_EMBEDDERS__<NAME>__EXTRA_BODY` | map |  | Extra JSON fields merged into every embedding request body. |
 | `embedders.<name>.concurrency` | `ANY_RAG_EMBEDDERS__<NAME>__CONCURRENCY` | int |  | Batches in flight at once; 0 uses the built-in value. |

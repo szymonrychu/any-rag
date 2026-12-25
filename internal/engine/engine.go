@@ -41,6 +41,7 @@ type Engine struct {
 	retention time.Duration
 	metrics   *metrics.Metrics
 	spoolDir  string
+	sleep     func(context.Context, time.Duration) error // between probes of a failing embedder
 	fields    []rag.MetaField
 	cfg       *config.Config
 	mu        sync.Mutex
@@ -58,6 +59,7 @@ type options struct {
 	metrics   *metrics.Metrics
 	noRecon   bool
 	spoolDir  string
+	sleep     func(context.Context, time.Duration) error
 }
 
 // WithoutReconcile skips creating the configured collections and the startup
@@ -82,6 +84,16 @@ func WithMetrics(m *metrics.Metrics) Option {
 // WithLocalFactory replaces how kind local embedders are built (tests use a stub).
 func WithLocalFactory(f func(config.Embedder) (embed.Embedder, error)) Option {
 	return func(o *options) { o.local = f }
+}
+
+// probeSleep waits d between probes of a failing embedder.
+func probeSleep(ctx context.Context, d time.Duration) error {
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(d):
+		return nil
+	}
 }
 
 func resolveLocal(rules *access.Set, cfg *config.Config) rag.Principal {
@@ -110,7 +122,7 @@ func ResolveLocalPrincipal(cfg *config.Config) (rag.Principal, error) {
 // (a write whose enqueue was lost to a crash). Config problems wrap
 // config.ErrInvalid.
 func New(ctx context.Context, cfg *config.Config, opts ...Option) (*Engine, error) {
-	o := options{local: local.Factory(models.NewManager(cfg.Models.CacheDir))}
+	o := options{local: local.Factory(models.NewManager(cfg.Models.CacheDir)), sleep: probeSleep}
 	for _, f := range opts {
 		f(&o)
 	}
@@ -131,7 +143,7 @@ func New(ctx context.Context, cfg *config.Config, opts ...Option) (*Engine, erro
 	}
 	e := &Engine{st: st, rules: rules, embedders: reg, spaces: map[rag.SpaceID]embed.Embedder{}, byName: map[string]rag.SpaceID{},
 		principal: resolveLocal(rules, cfg),
-		retention: cfg.Sync.TombstoneRetention, metrics: o.metrics, spoolDir: o.spoolDir, fields: metaFields(cfg.Meta), cfg: cfg, known: map[rag.TenantID]bool{}}
+		retention: cfg.Sync.TombstoneRetention, metrics: o.metrics, spoolDir: o.spoolDir, sleep: o.sleep, fields: metaFields(cfg.Meta), cfg: cfg, known: map[rag.TenantID]bool{}}
 	handlers := map[rag.JobKind]queue.Handler{
 		rag.JobEmbedDocument:     e.embedHandler,
 		rag.JobReembedCollection: e.embedHandler,

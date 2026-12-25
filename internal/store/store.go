@@ -196,10 +196,13 @@ type Store interface {
 	// and marks its live documents pending until they are embedded there.
 	SetCollectionSpace(ctx context.Context, p rag.Principal, name string, space rag.SpaceID) error
 	// MissingEmbeddings returns up to limit chunks, one per chunk hash, of the
-	// collection's live documents whose hash has no embedding in the
+	// collection's live, not failed documents whose hash has no embedding in the
 	// collection's space, ordered by hash and starting after the hash `after`
 	// (only ChunkHash, HeadingPath and Text are set).
 	MissingEmbeddings(ctx context.Context, p rag.Principal, collection, after string, limit int) ([]rag.Chunk, error)
+	// FailChunk marks failed the pending documents of the collection that hold
+	// the chunk hash, so it is not sent to the embedder again.
+	FailChunk(ctx context.Context, p rag.Principal, collection, hash string) error
 	// PendingCollections lists, across tenants, the collections holding
 	// live pending documents (the startup sweep re-queues their embedding).
 	PendingCollections(ctx context.Context) ([]TenantCollection, error)

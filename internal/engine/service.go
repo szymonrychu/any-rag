@@ -222,8 +222,9 @@ func (e *Engine) embedHandler(ctx context.Context, j queue.Claimed) error {
 	}
 	// after is the keyset cursor of the pass over the missing hashes. A pass
 	// that reaches the end rescans from the start for versions written
-	// meanwhile. A batch failing permanently is logged and skipped, and its
-	// error returned once the other batches are embedded.
+	// meanwhile. A batch failing permanently is logged and skipped, and a chunk
+	// that breaks the embedder marks its documents failed; either error is
+	// returned once the rest is embedded.
 	var after string
 	var failed error
 	for settled, rescan := 0, false; ; {
@@ -254,7 +255,11 @@ func (e *Engine) embedHandler(ctx context.Context, j queue.Claimed) error {
 			rescan = false
 		}
 		after = missing[len(missing)-1].ChunkHash
-		if err := e.embed(ctx, sys, emb, col.SpaceID, missing); err != nil {
+		bad, err := e.embedSplit(ctx, sys, emb, col, missing)
+		if bad != nil {
+			failed = bad
+		}
+		if err != nil {
 			if !queue.IsPermanent(err) {
 				return err
 			}
@@ -294,6 +299,9 @@ func (e *Engine) embed(ctx context.Context, p rag.Principal, emb embed.Embedder,
 	}
 	vecs, err := emb.EmbedDocuments(ctx, texts)
 	if err != nil {
+		if embed.Splittable(err) {
+			return suspectError{err}
+		}
 		return err
 	}
 	if len(vecs) != len(texts) {

@@ -4,9 +4,14 @@
 
 ## v0.26.0 - 2026-12-25
 
+### Added
+
+- `embedders.<name>.batch_chars`: openai embedders limit a request by characters too (default 24000).
+
 ### Fixed
 
 - Postgres: listing the chunks of a document looks it up once instead of once per chunk of the tenant, so graphs with similar documents load again.
+- An embed job no longer stops at a batch the embedder cannot take: after a dropped or refused connection, a timeout, 413 or 5xx it waits for the embedder to answer a small probe and halves the batch. A single chunk that still fails marks its documents `failed`, the job embeds the rest and ends `failed` with the cause. While the probe fails too, nothing is marked and the job is retried.
 
 ## v0.25.1 - 2026-12-25
 
