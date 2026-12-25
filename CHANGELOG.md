@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v0.25.0 - 2026-12-25
+
 ### Added
 
 - MCP at `/t/<tenant>/mcp`: the tenant in the address works like the `X-Any-Rag-Tenant` header, for clients that cannot send one (claude.ai connectors).
