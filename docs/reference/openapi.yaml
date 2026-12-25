@@ -42,8 +42,8 @@ paths:
   /api/v1/collections/{c}/documents/{path}:
     parameters: [{name: c, in: path, required: true, schema: {type: string}}, {name: path, in: path, required: true, schema: {type: string}}]
     get:
-      summary: Document metadata; with content=true also its markdown
-      parameters: [{name: content, in: query, schema: {type: boolean}, description: "Add the full markdown in content"}]
+      summary: Document metadata; with content=true also its markdown, with parts=true also the bytes of its parts
+      parameters: [{name: content, in: query, schema: {type: boolean}, description: "Add the full markdown in content"}, {name: parts, in: query, schema: {type: boolean}, description: "Add the full markdown in content and the bytes of each part in part_spans"}]
       responses: {"200": {description: Document, content: {application/json: {schema: {$ref: "#/components/schemas/Document"}}}}, "401": {$ref: "#/components/responses/E401"}, "403": {$ref: "#/components/responses/E403"}, "404": {$ref: "#/components/responses/E404"}}
     patch:
       summary: Set and unset keys of the document's meta (or internal_meta); needs write access
@@ -160,7 +160,7 @@ components:
       type: object
       required: [id, collection, path, score, heading_path, snippet]
       additionalProperties: false
-      properties: {id: {type: string}, collection: {type: string}, path: {type: string}, score: {type: number}, heading_path: {type: string}, snippet: {type: string}, part: {type: integer}, parts: {type: integer}}
+      properties: {id: {type: string}, collection: {type: string}, path: {type: string}, score: {type: number}, heading_path: {type: string}, snippet: {type: string}, part: {type: integer, description: "Number of the part that matched"}, parts: {type: integer, description: "Parts of the document"}}
     BriefPage:
       type: object
       required: [documents]

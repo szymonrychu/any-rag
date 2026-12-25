@@ -130,6 +130,13 @@ func TestOpenAPIContractHoldsForEveryRoute(t *testing.T) {
 			t.Fatalf("document%s content %q, want %q", q, d.Content, want)
 		}
 	}
+	for q, spans := range map[string]bool{"?content=true": false, "?parts=true": true} {
+		var d rag.Document
+		raw := c.call("GET", "/api/v1/collections/notes/documents/a.md"+q, "", nil, 200)
+		if json.Unmarshal(raw, &d) != nil || d.Content == "" || (len(d.PartSpans) > 0) != spans {
+			t.Fatalf("document%s: %s", q, raw)
+		}
+	}
 	c.call("PATCH", "/api/v1/collections/notes/documents/a.md", js, []byte(`{"set":{"k":"v"},"unset":["x"]}`), 200)
 	c.call("PATCH", "/api/v1/collections/notes/documents/a.md", js, []byte(`{"set":{"Bad Key":"v"}}`), 400)
 	c.call("PATCH", "/api/v1/collections/notes/documents/a.md", js, []byte(`{"set":{"uid":"u1"},"internal":true}`), 200)

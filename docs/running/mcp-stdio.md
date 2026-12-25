@@ -16,7 +16,9 @@ printf '%s\n' \
 
 Tools: `search`, `get_document`, `get_chunk`, `list_collections`, `ingest`, `delete_document`, `job_status`. See the [quickstart](../quickstart/mcp-stdio.md).
 
-Whole documents: `get_document` with `content: true` also returns the full markdown in `content`; `search` with `include_content: true` adds the full markdown of each hit document once, on its first hit, in `document_content`. The HTTP API takes the same options (`?content=true` on the document route, `include_content` in the search body) and the CLI has `any-rag get <collection>/<path> --content`.
+Parts: a document has parts 1 to N, at most about 2000 bytes each. A `search` hit holds the part that matched, with `part` and `parts`; hits that do not fit one answer are left out and counted in `note`. `get_document` with `content: true` (or `part`) returns as many parts as fit one answer (about 18,000 tokens and 44,000 characters) from `part` on, and `next_part` tells where to go on. A long chunk from `get_chunk` stops the same way.
+
+Replacing: the answer that reaches the last part carries `base_hash`. `ingest` refuses to overwrite a document that does not fit one answer unless `base_hash` is its current hash; the same content again is always allowed. The CLI and the HTTP API are not limited: `any-rag get <collection>/<path> --content` prints everything, the document route takes `?content=true` (and `?parts=true`), and the search body takes `include_content`.
 
 Small answers: `search` with `brief: true` returns only id, collection, path, score, heading_path and a short snippet per hit (no context, links or document content), and `find_by_meta` with `brief: true` only collection, path, title and status. The HTTP API takes `brief` in the search body and `?brief=true` on the meta route; the CLI has `--brief` on `search` and `meta find`.
 

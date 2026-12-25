@@ -85,6 +85,15 @@ func mcpScenario(t *testing.T, s *mcp.ClientSession, col string) {
 	if e := mcpCall(t, s, "search", map[string]any{"query": "giraffe acacia", "collections": []string{col}, "methods": []string{"lexical"}}, &hits); e != "" || len(hits.Hits) == 0 || hits.Hits[0].Path != "zoo/giraffe.md" {
 		t.Fatalf("search = %+v %q", hits, e)
 	}
+	var brief struct {
+		Hits []struct {
+			Part  int `json:"part"`
+			Parts int `json:"parts"`
+		}
+	}
+	if e := mcpCall(t, s, "search", map[string]any{"query": "giraffe acacia", "collections": []string{col}, "methods": []string{"lexical"}, "brief": true}, &brief); e != "" || len(brief.Hits) == 0 || brief.Hits[0].Part != 1 || brief.Hits[0].Parts != 1 {
+		t.Fatalf("brief search = %+v %q, want part 1 of 1", brief, e)
+	}
 	var doc struct{ Status string }
 	if e := mcpCall(t, s, "get_document", map[string]any{"collection": col, "path": "zoo/giraffe.md"}, &doc); e != "" || doc.Status != "ready" {
 		t.Fatalf("get_document = %+v %q", doc, e)
@@ -103,6 +112,41 @@ func mcpScenario(t *testing.T, s *mcp.ClientSession, col string) {
 	var cols struct{ Collections []struct{ Name string } }
 	if e := mcpCall(t, s, "list_collections", nil, &cols); e != "" || len(cols.Collections) == 0 || cols.Collections[0].Name != col {
 		t.Fatalf("list_collections = %+v %q", cols, e)
+	}
+	// A long document cannot be overwritten without the hash of its last part,
+	// also at a path the server's router would rewrite.
+	long := "# Long\n\n" + strings.Repeat("the okapi hides in the forest. ", 3000) + "Done.\n"
+	for _, path := range []string{"zoo/okapi.md", "zoo//okapi.md", "zoo/../okapi.md"} {
+		if e := mcpCall(t, s, "ingest", map[string]any{"collection": col, "path": path, "content": long, "wait": true}, nil); e != "" {
+			t.Fatalf("ingest %s: %q", path, e)
+		}
+		short := map[string]any{"collection": col, "path": path, "content": "# Short\n"}
+		if e := mcpCall(t, s, "ingest", short, nil); !strings.Contains(e, "does not fit one get_document answer") {
+			t.Fatalf("ingest over %s without base_hash = %q, want a refusal", path, e)
+		}
+		var page struct {
+			Content  string `json:"content"`
+			NextPart int    `json:"next_part"`
+			BaseHash string `json:"base_hash"`
+		}
+		read := ""
+		for part := 1; part > 0; part = page.NextPart {
+			page.NextPart = 0
+			if e := mcpCall(t, s, "get_document", map[string]any{"collection": col, "path": path, "part": part}, &page); e != "" {
+				t.Fatalf("get_document %s part %d: %q", path, part, e)
+			}
+			read += page.Content
+		}
+		if read != long || page.BaseHash == "" {
+			t.Fatalf("read %d of %d bytes of %s, base_hash %q", len(read), len(long), path, page.BaseHash)
+		}
+		short["base_hash"] = page.BaseHash
+		if e := mcpCall(t, s, "ingest", short, nil); e != "" {
+			t.Fatalf("ingest over %s with base_hash: %q", path, e)
+		}
+		if e := mcpCall(t, s, "delete_document", map[string]any{"collection": col, "path": path}, nil); e != "" {
+			t.Fatalf("delete_document %s: %q", path, e)
+		}
 	}
 	for _, bad := range []map[string]any{
 		{"query": ""},
