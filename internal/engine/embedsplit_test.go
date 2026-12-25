@@ -3,9 +3,11 @@ package engine_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -335,4 +337,122 @@ func TestManyBreakingChunksInARowAreMarked(t *testing.T) {
 		t.Fatalf("job = %+v, want failed", j)
 	}
 	wantStatus(t, e, want)
+}
+
+// shortEmbedder is an OpenAI endpoint that refuses, for its length, a request
+// with an input over shortLimit bytes or holding "poison".
+const shortLimit = 600
+
+func openShortEmbedder(t *testing.T, db config.Database, waits *atomic.Int64) (*engine.Engine, func() int) {
+	t.Helper()
+	var mu sync.Mutex
+	longest := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Input []string `json:"input"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		for _, in := range req.Input {
+			if len(in) > shortLimit || strings.Contains(in, "poison") {
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = io.WriteString(w, `{"error":{"type":"exceed_context_size_error"}}`)
+				return
+			}
+		}
+		var data []map[string]any
+		for i, in := range req.Input {
+			mu.Lock()
+			longest = max(longest, len(in))
+			mu.Unlock()
+			data = append(data, map[string]any{"index": i, "embedding": vector(in)})
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": data})
+	}))
+	t.Cleanup(srv.Close)
+	cfg := stubConfig(db, "a")
+	cfg.Embedders["e"] = config.Embedder{Kind: config.EmbedderKindOpenAI, BaseURL: srv.URL, Model: "m", Dimensions: stubDims, MaxTokens: 8000}
+	e, err := engine.New(context.Background(), &cfg, engine.WithProbeSleep(func(context.Context, time.Duration) error {
+		waits.Add(1)
+		return nil
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = e.Close() })
+	return e, func() int { mu.Lock(); defer mu.Unlock(); return longest }
+}
+
+func TestATextRefusedForItsLengthIsCutSmaller(t *testing.T) {
+	long := strings.Repeat("word ", 1000)
+	for name, db := range databases(t) {
+		t.Run(name, func(t *testing.T) {
+			var waits atomic.Int64
+			e, longest := openShortEmbedder(t, db(t), &waits)
+			files := append([]rag.IngestFile{{Path: "long.md", Content: []byte(long + "\n")}}, corpus...)
+			if _, err := e.Ingest(context.Background(), e.LocalPrincipal(), rag.IngestRequest{Collection: "docs", Files: files, Wait: true}); err != nil {
+				t.Fatal(err)
+			}
+			wantStatus(t, e, map[string]rag.DocStatus{"long.md": rag.DocReady, "cats.md": rag.DocReady, "dogs.md": rag.DocReady})
+			// The windows of the long chunk, as the sync export carries them.
+			windows := map[string][]struct{ Start, End int }{}
+			for _, line := range bytes.Split(bytes.TrimSpace(exportAll(t, e)), []byte("\n")) {
+				var r struct {
+					Type  string `json:"type"`
+					Hash  string `json:"chunk_hash"`
+					Start int    `json:"start_byte"`
+					End   int    `json:"end_byte"`
+				}
+				if err := json.Unmarshal(line, &r); err != nil {
+					t.Fatal(err)
+				}
+				if r.Type == "embedding" {
+					windows[r.Hash] = append(windows[r.Hash], struct{ Start, End int }{r.Start, r.End})
+				}
+			}
+			split, covered := 0, 0
+			for _, ws := range windows {
+				if len(ws) == 1 {
+					continue
+				}
+				split++
+				for _, w := range ws {
+					if w.Start > covered+1 {
+						t.Fatalf("gap before %d: %v", w.Start, ws)
+					}
+					covered = max(covered, w.End)
+				}
+			}
+			if split != 1 || covered < len(long)-1 {
+				t.Fatalf("split chunks = %d covering %d bytes of %d: %v", split, covered, len(long), windows)
+			}
+			if n := longest(); n > shortLimit {
+				t.Errorf("accepted an input of %d bytes", n)
+			}
+			if n := waits.Load(); n != 0 {
+				t.Errorf("probe slept %d times, want none", n)
+			}
+		})
+	}
+}
+
+func TestATextRefusedAtEverySizeFails(t *testing.T) {
+	for name, db := range databases(t) {
+		t.Run(name, func(t *testing.T) {
+			var waits atomic.Int64
+			e, _ := openShortEmbedder(t, db(t), &waits)
+			p := e.LocalPrincipal()
+			if _, err := e.Ingest(context.Background(), p, rag.IngestRequest{Collection: "docs", Files: corpus, Wait: true}); err != nil {
+				t.Fatal(err)
+			}
+			// Alone in its job, so an ordinary text has to vouch for the embedder.
+			poison := rag.IngestFile{Path: "bad.md", Content: []byte(strings.Repeat("poison ", 300) + "\n")}
+			if _, err := e.Ingest(context.Background(), p, rag.IngestRequest{Collection: "docs", Files: []rag.IngestFile{poison}, Wait: true}); err == nil {
+				t.Fatal("ingest err = nil, want the failed chunk")
+			}
+			wantStatus(t, e, map[string]rag.DocStatus{"bad.md": rag.DocFailed, "cats.md": rag.DocReady, "dogs.md": rag.DocReady})
+		})
+	}
 }

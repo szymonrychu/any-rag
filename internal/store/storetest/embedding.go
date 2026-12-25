@@ -216,7 +216,10 @@ func RunEmbedding(t *testing.T, open Opener) {
 
 	t.Run("ListEmbeddingsReturnsTheTenantsVectorsOfTheHashes", func(t *testing.T) {
 		f := vecSetup(t, open)
-		f.embed(t, f.a, store.Embedding{ChunkHash: "h1", Vector: vec(1)}, store.Embedding{ChunkHash: "h1", Window: 1, Vector: vec(2)},
+		f.put(t, f.a, "docs", "a.md", "r1", "h1", "h2")
+		other := vec(2)
+		other[1] = 1
+		f.embed(t, f.a, store.Embedding{ChunkHash: "h1", Vector: vec(1)}, store.Embedding{ChunkHash: "h1", Window: 1, Vector: other, Start: 10, End: 20},
 			store.Embedding{ChunkHash: "h2", Vector: vec(3)})
 		f.embed(t, f.b, store.Embedding{ChunkHash: "h1", Vector: vec(9)})
 		got, err := f.s.ListEmbeddings(ctx, f.a, "docs", []string{"h1", "nope"})
@@ -225,6 +228,14 @@ func RunEmbedding(t *testing.T, open Opener) {
 		}
 		if got[0].ChunkHash != "h1" || got[0].Window != 0 || got[0].Vector[0] != 1 || got[1].Window != 1 || got[1].Vector[0] != 2 {
 			t.Fatalf("ListEmbeddings = %v, want h1 windows 0 and 1 in order", got)
+		}
+		if got[0].Start != 0 || got[0].End != 0 || got[1].Start != 10 || got[1].End != 20 {
+			t.Fatalf("ListEmbeddings ranges = %v, want 0,0 and 10,20", got)
+		}
+		p := rag.Principal{Subject: "u", TenantID: f.a.TenantID, Groups: []string{"r1"}}
+		hits, err := f.s.KNN(ctx, p, store.VectorQuery{Space: f.vs, Collections: []string{"docs"}, Vector: other, K: 1})
+		if err != nil || len(hits) != 1 || hits[0].Start != 10 || hits[0].End != 20 {
+			t.Fatalf("KNN = %+v, %v; want the range of the best window", hits, err)
 		}
 	})
 }
