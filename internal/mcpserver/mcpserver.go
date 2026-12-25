@@ -6,11 +6,13 @@ package mcpserver
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -118,18 +120,21 @@ type (
 		Collection string `json:"collection" jsonschema:"collection name"`
 		Path       string `json:"path" jsonschema:"document path inside the collection"`
 		Content    bool   `json:"content,omitempty" jsonschema:"also return the markdown in content, in as many parts as fit one answer (default false)"`
-		Part       int    `json:"part,omitempty" jsonschema:"first part of the content to return, from 1; implies content"`
+		Part       int    `json:"part,omitempty" jsonschema:"first part of the content to return, from 1; implies content; for reading only when above 1"`
+		Cursor     string `json:"cursor,omitempty" jsonschema:"next_cursor of the previous answer, to read on; implies content; not together with part"`
 	}
 	// documentOut is the document; with content it holds parts Part to
-	// LastPart of Parts, and BaseHash once the last one is among them.
+	// LastPart of Parts. NextCursor and BaseHash come only to a read that
+	// started at part 1.
 	documentOut struct {
 		rag.Document
-		Part     int    `json:"part,omitempty"`
-		LastPart int    `json:"last_part,omitempty"`
-		Parts    int    `json:"parts,omitempty"`
-		NextPart int    `json:"next_part,omitempty"`
-		Note     string `json:"note,omitempty"`
-		BaseHash string `json:"base_hash,omitempty"`
+		Part       int    `json:"part,omitempty"`
+		LastPart   int    `json:"last_part,omitempty"`
+		Parts      int    `json:"parts,omitempty"`
+		NextPart   int    `json:"next_part,omitempty"`
+		NextCursor string `json:"next_cursor,omitempty"`
+		Note       string `json:"note,omitempty"`
+		BaseHash   string `json:"base_hash,omitempty"`
 	}
 	chunkOut struct {
 		rag.Chunk
@@ -150,7 +155,7 @@ type (
 		Links        []linkTo          `json:"links,omitempty" jsonschema:"links from this document to existing documents, created with it"`
 		Meta         map[string]string `json:"meta,omitempty" jsonschema:"meta keys to set on the document (user and agent facing); keys 1-64 of a-z 0-9 _ . -"`
 		InternalMeta map[string]string `json:"internal_meta,omitempty" jsonschema:"internal_meta keys to set (owned by an integration, for lookups)"`
-		BaseHash     string            `json:"base_hash,omitempty" jsonschema:"base_hash of the get_document answer that holds the last part; required to replace a document that does not fit one answer"`
+		BaseHash     string            `json:"base_hash,omitempty" jsonschema:"base_hash of a get_document read from part 1 to its last part, following next_cursor; required to replace a document that does not fit one answer"`
 	}
 	linkTo struct {
 		Collection string `json:"collection" jsonschema:"collection of the target document"`
@@ -207,10 +212,10 @@ func New(svc rag.Service, principal PrincipalFunc, log *slog.Logger, opts Option
 	ro := &mcp.ToolAnnotations{ReadOnlyHint: true}
 	mcp.AddTool(s, &mcp.Tool{Name: "search", Description: "Search the readable documents; returns the matching part of each with its citation and its number in the document (part 7 of 31).", Annotations: ro,
 		OutputSchema: eitherItems[searchOut, searchHit, rag.BriefHit]("hits")}, run(t, t.search))
-	mcp.AddTool(s, &mcp.Tool{Name: "get_document", Description: "Get a document's metadata and status; with content true its markdown, in as many parts as fit one answer. next_part tells where to go on. Never ingest a document you have not read to its last part.", Annotations: ro}, run(t, t.getDocument))
+	mcp.AddTool(s, &mcp.Tool{Name: "get_document", Description: "Get a document's metadata and status; with content true its markdown, in as many parts as fit one answer. To read on pass next_cursor as cursor. To change a document read it from part 1 to its last part, following next_cursor.", Annotations: ro}, run(t, t.getDocument))
 	mcp.AddTool(s, &mcp.Tool{Name: "get_chunk", Description: "Get one paragraph by chunk id.", Annotations: ro}, run(t, t.getChunk))
 	mcp.AddTool(s, &mcp.Tool{Name: "list_collections", Description: "List the collections of the caller's tenant.", Annotations: ro}, run(t, t.listCollections))
-	addTool(s, &mcp.Tool{Name: "ingest", Description: "Store or replace one whole markdown document (needs a write group). Never ingest a document you have not read to its last part: pass base_hash from the get_document answer that holds the last part."}, run(t, t.ingest), fieldDescriptions[ingestIn](fields, "internal_meta"))
+	addTool(s, &mcp.Tool{Name: "ingest", Description: "Store or replace one whole markdown document (needs a write group). To replace one, read it from part 1 to its last part, following next_cursor, and pass the base_hash of that answer."}, run(t, t.ingest), fieldDescriptions[ingestIn](fields, "internal_meta"))
 	mcp.AddTool(s, &mcp.Tool{Name: "delete_document", Description: "Delete one document (needs a write group)."}, run(t, t.deleteDocument))
 	mcp.AddTool(s, &mcp.Tool{Name: "link", Description: "Link one document to another existing one with a typed relation (needs a write group on the source)."}, run(t, t.link))
 	mcp.AddTool(s, &mcp.Tool{Name: "unlink", Description: "Remove the links from one document to another (needs a write group on the source)."}, run(t, t.unlink))
@@ -384,63 +389,112 @@ func (t tools) search(ctx context.Context, p rag.Principal, in searchIn) (search
 		}
 		return out, err
 	}
-	full := fitHits(hits)
+	full, links := fitHits(hits)
 	for _, o := range full {
 		out.Hits = append(out.Hits, o)
 	}
-	if left := len(hits) - len(full); left > 0 {
-		omitted := fmt.Sprintf("%d of %d hits did not fit: lower limit or use brief", left, len(hits))
-		if out.Note != "" {
-			omitted = out.Note + "; " + omitted
-		}
-		out.Note = omitted
+	var notes []string
+	if out.Note != "" {
+		notes = append(notes, out.Note)
 	}
+	if left := len(hits) - len(full); left > 0 {
+		notes = append(notes, fmt.Sprintf("%d of %d hits did not fit: lower limit or use brief", left, len(hits)))
+	}
+	if links > 0 {
+		notes = append(notes, fmt.Sprintf("%d links did not fit: call links for a document", links))
+	}
+	out.Note = strings.Join(notes, "; ")
 	return out, err
 }
 
-// fitHits renders the hits that fit one answer: in rank order the hits without
-// their context until one does not fit, then context entries while they do.
-func fitHits(hits []rag.SearchHit) []searchHit {
+// fitHits renders the hits that fit one answer, in rank order: first the hits
+// without links and context until one does not fit (the first is always
+// given), then their links, then their context, each while they fit. It also
+// returns how many links of the given hits are left out.
+func fitHits(hits []rag.SearchHit) (out []searchHit, linksLeft int) {
 	b := newBudget()
-	var out []searchHit
 	for _, h := range hits {
 		o := searchHit{ID: string(h.Chunk.ID), Collection: h.Collection, Path: h.Path, HeadingPath: h.Chunk.HeadingPath,
 			Part: h.Part.Number, Parts: h.Part.Of, StartLine: h.Part.StartLine, EndLine: h.Part.EndLine,
 			Score: h.Score, Similarity: h.Similarity, LexicalMatched: h.LexicalMatched, GraphMatched: h.GraphMatched, Text: h.PartText()}
-		self := rag.DocRef{Collection: h.Collection, Path: h.Path}
-		for _, l := range h.Links {
+		if h.Part.Number == 0 { // a remote server without parts
+			o.StartLine, o.EndLine = h.Chunk.StartLine, h.Chunk.EndLine
+		}
+		if !b.take(jsonText(o)) {
+			if len(out) > 0 {
+				break
+			}
+			b = budget{}
+		}
+		out = append(out, o)
+	}
+	full := false
+	for i := range out {
+		self := rag.DocRef{Collection: out[i].Collection, Path: out[i].Path}
+		for _, l := range hits[i].Links {
 			other := l.To
 			if l.To == self {
 				other = l.From
 			}
-			o.Links = append(o.Links, hitLink{other.Collection, other.Path, string(l.Relation)})
+			link := hitLink{other.Collection, other.Path, string(l.Relation)}
+			if full = full || !b.take(jsonText(link)); full {
+				linksLeft++
+				continue
+			}
+			out[i].Links = append(out[i].Links, link)
 		}
-		if !b.take(jsonText(o)) {
-			break
-		}
-		out = append(out, o)
 	}
 	for i := range out {
 		for _, c := range hits[i].Context {
 			entry := ctxText{c.Part, c.StartLine, c.EndLine, c.Text}
 			if !b.take(jsonText(entry)) {
-				return out
+				return out, linksLeft
 			}
 			out[i].Context = append(out[i].Context, entry)
 		}
 	}
-	return out
+	return out, linksLeft
+}
+
+// cursor says that the parts 1 to read of the version hash were returned. It
+// guards against accidents, not forgery.
+func cursor(hash string, read int) string {
+	return base64.RawURLEncoding.EncodeToString([]byte(hash + ":" + strconv.Itoa(read)))
+}
+
+func parseCursor(c string) (hash string, read int, err error) {
+	b, err := base64.RawURLEncoding.DecodeString(c)
+	hash, n, _ := strings.Cut(string(b), ":")
+	read, errN := strconv.Atoi(n)
+	if err != nil || errN != nil || hash == "" || read < 1 {
+		return "", 0, invalid{"invalid cursor"}
+	}
+	return hash, read, nil
 }
 
 func (t tools) getDocument(ctx context.Context, p rag.Principal, in getDocIn) (documentOut, error) {
 	if err := checkDoc(docIn{in.Collection, in.Path}); err != nil {
 		return documentOut{}, err
 	}
-	content := in.Content || in.Part != 0
+	var hash string
+	var read int
+	if in.Cursor != "" {
+		if in.Part != 0 {
+			return documentOut{}, invalid{"give cursor or part, not both"}
+		}
+		var err error
+		if hash, read, err = parseCursor(in.Cursor); err != nil {
+			return documentOut{}, err
+		}
+	}
+	content := in.Content || in.Part != 0 || in.Cursor != ""
 	d, err := t.svc.GetDocument(ctx, p, rag.DocRef{Collection: in.Collection, Path: in.Path}, rag.GetOptions{Content: content, Parts: content})
 	spans := d.PartSpans
 	d.PartSpans = nil
 	out := documentOut{Document: d}
+	if err == nil && in.Cursor != "" && (d.Deleted || hash != d.ContentHash) {
+		return documentOut{}, invalid{"the document changed since you read part 1: start again without a cursor"}
+	}
 	if err != nil || !content || d.Deleted {
 		return out, err
 	}
@@ -452,16 +506,33 @@ func (t tools) getDocument(ctx context.Context, p rag.Principal, in getDocIn) (d
 		spans = []rag.PartSpan{{End: len(d.Content)}}
 	}
 	from, n := max(in.Part, 1), len(spans)
+	if in.Cursor != "" {
+		if read >= n {
+			return documentOut{}, invalid{"invalid cursor"}
+		}
+		from = read + 1
+	}
 	if in.Part < 0 || from > n {
 		return documentOut{}, invalid{fmt.Sprintf("part must be 1 to %d", n)}
 	}
 	var last int
 	out.Content, last = page(d.Content, spans, from)
 	out.Part, out.LastPart, out.Parts = from, last, n
-	switch {
-	case last < n:
+	if last < n {
 		out.NextPart = last + 1
-		out.Note = fmt.Sprintf("Parts %d to %d of %d, not the whole document. For the rest call get_document again with part %d. Never ingest a document you have not read to its last part.", from, last, n, last+1)
+	}
+	// Only a read from part 1 on may change the document.
+	const change = "To change the document, read it from part 1 to its last part, following next_cursor."
+	switch {
+	case from > 1 && in.Cursor == "":
+		out.Note = fmt.Sprintf("Parts %d to %d of %d, for reading only. ", from, last, n)
+		if last < n {
+			out.Note += fmt.Sprintf("To read on call get_document again with part %d. ", last+1)
+		}
+		out.Note += change
+	case last < n:
+		out.NextCursor = cursor(d.ContentHash, last)
+		out.Note = fmt.Sprintf("Parts %d to %d of %d, not the whole document. For the rest call get_document again with cursor set to next_cursor. %s", from, last, n, change)
 	default:
 		out.BaseHash = d.ContentHash
 		if from > 1 {
@@ -527,20 +598,20 @@ func (t tools) ingest(ctx context.Context, p rag.Principal, in ingestIn) (rag.In
 
 // guard refuses to replace a document the caller cannot have read whole: one
 // that does not fit one get_document answer needs its current hash, which only
-// the answer holding its last part gives. A write in between can still win.
+// a read from part 1 to its last part gives. A write in between can still win.
 func (t tools) guard(ctx context.Context, p rag.Principal, ref rag.DocRef, content, baseHash string) error {
 	d, err := t.svc.GetDocument(ctx, p, ref, rag.GetOptions{Content: true, Parts: true})
 	switch {
 	case errors.Is(err, rag.ErrNotFound):
 		return nil
-	case err != nil || d.Deleted || d.Content == content:
+	case err != nil || d.Deleted || d.Content == rag.NormalizeMarkdown(content):
 		return err
 	case baseHash != "":
 		if baseHash != d.ContentHash {
-			return invalid{"the document changed since you read it: read it again to its last part and use the new base_hash"}
+			return invalid{"the document changed since you read it: read it again from part 1 to its last part, following next_cursor, and use the new base_hash"}
 		}
 	case !fits(d.Content):
-		return invalid{fmt.Sprintf("this document has %d parts and does not fit one get_document answer: read it to its last part and pass the base_hash of that answer, or the rest of it is lost", len(d.PartSpans))}
+		return invalid{fmt.Sprintf("this document has %d parts and does not fit one get_document answer: read it from part 1 to its last part, following next_cursor, and pass the base_hash of that answer, or the rest of it is lost", len(d.PartSpans))}
 	}
 	return nil
 }

@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/szymonrychu/any-rag/internal/markdown"
 )
 
 // ErrForbidden means the principal lacks a write group for the target, or a
@@ -182,6 +184,12 @@ type Document struct {
 	// PartSpans are the bytes of Content each part holds, set with
 	// GetOptions.Parts.
 	PartSpans []PartSpan `json:"part_spans,omitempty"`
+}
+
+// NormalizeMarkdown is content as a store keeps it (line ends, Unicode form,
+// trailing whitespace).
+func NormalizeMarkdown(content string) string {
+	return string(markdown.Normalize([]byte(content)))
 }
 
 // PartSpan is a half open byte range.

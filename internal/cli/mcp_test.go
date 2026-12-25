@@ -125,17 +125,18 @@ func mcpScenario(t *testing.T, s *mcp.ClientSession, col string) {
 			t.Fatalf("ingest over %s without base_hash = %q, want a refusal", path, e)
 		}
 		var page struct {
-			Content  string `json:"content"`
-			NextPart int    `json:"next_part"`
-			BaseHash string `json:"base_hash"`
+			Content    string `json:"content"`
+			NextCursor string `json:"next_cursor"`
+			BaseHash   string `json:"base_hash"`
 		}
-		read := ""
-		for part := 1; part > 0; part = page.NextPart {
-			page.NextPart = 0
-			if e := mcpCall(t, s, "get_document", map[string]any{"collection": col, "path": path, "part": part}, &page); e != "" {
-				t.Fatalf("get_document %s part %d: %q", path, part, e)
+		read, args := "", map[string]any{"collection": col, "path": path, "content": true}
+		for more := true; more; more = page.NextCursor != "" {
+			page.NextCursor = ""
+			if e := mcpCall(t, s, "get_document", args, &page); e != "" {
+				t.Fatalf("get_document %s: %q", path, e)
 			}
 			read += page.Content
+			args["cursor"] = page.NextCursor
 		}
 		if read != long || page.BaseHash == "" {
 			t.Fatalf("read %d of %d bytes of %s, base_hash %q", len(read), len(long), path, page.BaseHash)

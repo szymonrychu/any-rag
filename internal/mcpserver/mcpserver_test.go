@@ -1,11 +1,13 @@
 package mcpserver_test
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"strings"
 	"testing"
 	"time"
@@ -112,7 +114,9 @@ type hitSpy struct{ rag.Service }
 
 func (hitSpy) Search(context.Context, rag.Principal, rag.SearchRequest) ([]rag.SearchHit, error) {
 	return []rag.SearchHit{{Chunk: rag.Chunk{ID: "c1", DocumentID: "d1", Text: "whole chunk", StartLine: 1, EndLine: 9}, Snippet: "SNIPPET", Path: "p.md",
-		Part: rag.Part{Number: 2, Of: 3, StartLine: 4, EndLine: 5, Text: "the part"}}}, nil
+		Part: rag.Part{Number: 2, Of: 3, StartLine: 4, EndLine: 5, Text: "the part"}},
+		// As a server without parts answers.
+		{Chunk: rag.Chunk{ID: "c2", Text: "old chunk", StartLine: 11, EndLine: 19}, Path: "o.md"}}, nil
 }
 
 // The output carries no snippet or document id, keeps the chunk id and cites
@@ -128,7 +132,7 @@ func TestSearchOutputIsTrimmed(t *testing.T) {
 		}
 	}
 	raw, msg := session(t, hitSpy{})("search", map[string]any{"query": "q"}, &out)
-	if msg != "" || len(out.Hits) != 1 {
+	if msg != "" || len(out.Hits) != 2 || out.Hits[1].StartLine != 11 || out.Hits[1].EndLine != 19 || out.Hits[1].Text != "old chunk" {
 		t.Fatalf("output %s %q", raw, msg)
 	}
 	h := out.Hits[0]
@@ -178,6 +182,7 @@ func session(t *testing.T, svc rag.Service) func(tool string, args map[string]an
 type pagedSpy struct {
 	rag.Service
 	content string
+	hash    string // "current" when empty
 	ingests int
 }
 
@@ -189,7 +194,7 @@ func (s *pagedSpy) GetDocument(_ context.Context, _ rag.Principal, ref rag.DocRe
 	if ref.Path != "p.md" {
 		return rag.Document{}, rag.ErrNotFound
 	}
-	d := rag.Document{Collection: ref.Collection, Path: ref.Path, ContentHash: "current"}
+	d := rag.Document{Collection: ref.Collection, Path: ref.Path, ContentHash: cmp.Or(s.hash, "current")}
 	if opt.Content || opt.Parts {
 		d.Content = s.content
 	}
@@ -204,64 +209,135 @@ func (s *pagedSpy) Ingest(context.Context, rag.Principal, rag.IngestRequest) (ra
 	return rag.IngestResult{}, nil
 }
 
-var longText = strings.Repeat("abcd efgh ", 9000)
+var longText = strings.TrimSpace(strings.Repeat("abcd efgh\n", 9000))
+
+type pageOut struct {
+	Content    string `json:"content"`
+	Part       int    `json:"part"`
+	LastPart   int    `json:"last_part"`
+	Parts      int    `json:"parts"`
+	NextPart   int    `json:"next_part"`
+	NextCursor string `json:"next_cursor"`
+	Note       string `json:"note"`
+	BaseHash   string `json:"base_hash"`
+	PartSpans  []any  `json:"part_spans"`
+}
+
+func getArgs(extra map[string]any) map[string]any {
+	args := map[string]any{"collection": "c", "path": "p.md", "content": true}
+	maps.Copy(args, extra)
+	return args
+}
 
 func TestGetDocumentSaysWhichPartsItHolds(t *testing.T) {
 	call := session(t, &pagedSpy{content: longText})
 	var joined strings.Builder
-	for part, answers := 0, 0; ; answers++ {
-		args := map[string]any{"collection": "c", "path": "p.md", "content": true}
-		if part > 0 {
-			args = map[string]any{"collection": "c", "path": "p.md", "part": part}
-		}
-		var out struct {
-			Content   string `json:"content"`
-			Part      int    `json:"part"`
-			LastPart  int    `json:"last_part"`
-			Parts     int    `json:"parts"`
-			NextPart  int    `json:"next_part"`
-			Note      string `json:"note"`
-			BaseHash  string `json:"base_hash"`
-			PartSpans []any  `json:"part_spans"`
-		}
+	args := getArgs(nil)
+	for answers := 0; ; answers++ {
+		var out pageOut
 		raw, msg := call("get_document", args, &out)
-		if msg != "" || out.PartSpans != nil || out.Parts != 45 || out.Part != max(part, 1) || len(raw) > 50000 {
+		if msg != "" || out.PartSpans != nil || out.Parts != 45 || len(raw) > 50000 {
 			t.Fatalf("answer %.300s %q", raw, msg)
 		}
 		joined.WriteString(out.Content)
 		if out.LastPart == out.Parts {
 			want := fmt.Sprintf("Parts %d to 45 of 45, the end of the document.", out.Part)
-			if answers == 0 || out.NextPart != 0 || out.BaseHash != "current" || out.Note != want {
-				t.Fatalf("last answer: next %d, base_hash %q, note %q", out.NextPart, out.BaseHash, out.Note)
+			if answers == 0 || out.NextPart != 0 || out.NextCursor != "" || out.BaseHash != "current" || out.Note != want {
+				t.Fatalf("last answer: next %d %q, base_hash %q, note %q", out.NextPart, out.NextCursor, out.BaseHash, out.Note)
 			}
 			break
 		}
-		want := fmt.Sprintf("Parts %d to %d of 45, not the whole document. For the rest call get_document again with part %d. Never ingest a document you have not read to its last part.", out.Part, out.LastPart, out.LastPart+1)
-		if out.NextPart != out.LastPart+1 || out.BaseHash != "" || out.Note != want {
-			t.Fatalf("next %d, base_hash %q, note %q", out.NextPart, out.BaseHash, out.Note)
+		want := fmt.Sprintf("Parts %d to %d of 45, not the whole document. For the rest call get_document again with cursor set to next_cursor. To change the document, read it from part 1 to its last part, following next_cursor.", out.Part, out.LastPart)
+		if out.NextPart != out.LastPart+1 || out.NextCursor == "" || out.BaseHash != "" || out.Note != want {
+			t.Fatalf("next %d %q, base_hash %q, note %q", out.NextPart, out.NextCursor, out.BaseHash, out.Note)
 		}
-		part = out.NextPart
+		args = getArgs(map[string]any{"cursor": out.NextCursor})
 	}
 	if joined.String() != longText {
 		t.Fatal("the answers do not join to the document")
 	}
-	if _, msg := call("get_document", map[string]any{"collection": "c", "path": "p.md", "part": 46}, nil); msg != "part must be 1 to 45" {
-		t.Fatalf("part 46: %q", msg)
+	for name, tc := range map[string]struct {
+		args map[string]any
+		want string
+	}{
+		"part past the end": {getArgs(map[string]any{"part": 46}), "part must be 1 to 45"},
+		"cursor and part":   {getArgs(map[string]any{"cursor": "x", "part": 2}), "give cursor or part, not both"},
+		"malformed cursor":  {getArgs(map[string]any{"cursor": "nonsense"}), "invalid cursor"},
+	} {
+		if _, msg := call("get_document", tc.args, nil); msg != tc.want {
+			t.Errorf("%s: %q", name, msg)
+		}
+	}
+}
+
+// Only a read from part 1 to the end, in one version, gives base_hash.
+func TestGetDocumentGivesNoHashForAPartialRead(t *testing.T) {
+	spy := &pagedSpy{content: longText}
+	call := session(t, spy)
+	for _, from := range []int{4, 45} {
+		var out pageOut
+		if _, msg := call("get_document", getArgs(map[string]any{"part": from}), &out); msg != "" || out.BaseHash != "" || out.NextCursor != "" || !strings.Contains(out.Note, "for reading only") {
+			t.Fatalf("part %d: base_hash %q, cursor %q, note %q %q", from, out.BaseHash, out.NextCursor, out.Note, msg)
+		}
+	}
+	if _, msg := call("ingest", map[string]any{"collection": "c", "path": "p.md", "content": "# New"}, nil); msg == "" || spy.ingests != 0 {
+		t.Fatalf("ingest after a jump: %q, %d writes", msg, spy.ingests)
+	}
+	var first pageOut
+	call("get_document", getArgs(nil), &first)
+	spy.hash = "rewritten"
+	_, msg := call("get_document", getArgs(map[string]any{"cursor": first.NextCursor}), nil)
+	if msg != "the document changed since you read part 1: start again without a cursor" {
+		t.Fatalf("cursor over a rewrite: %q", msg)
+	}
+}
+
+type linkedHit struct{ rag.Service }
+
+func (linkedHit) MetaFields(context.Context, rag.Principal) ([]rag.MetaField, error) {
+	return nil, nil
+}
+
+func (linkedHit) Search(context.Context, rag.Principal, rag.SearchRequest) ([]rag.SearchHit, error) {
+	h := rag.SearchHit{Chunk: rag.Chunk{ID: "c", Text: "chunk"}, Collection: "docs", Path: "p.md", Part: rag.Part{Number: 1, Of: 1}}
+	for i := range 400 {
+		h.Links = append(h.Links, rag.Link{From: rag.DocRef{Collection: "docs", Path: "p.md"},
+			To: rag.DocRef{Collection: "docs", Path: fmt.Sprintf("%s/%d.md", strings.Repeat("d", 100), i)}, Relation: rag.RelationRelatesTo})
+	}
+	return []rag.SearchHit{h}, nil
+}
+
+func TestSearchReturnsAHitWithManyLinks(t *testing.T) {
+	var out struct {
+		Hits []struct {
+			Text  string
+			Links []any
+		}
+		Note string
+	}
+	raw, msg := session(t, linkedHit{})("search", map[string]any{"query": "q"}, &out)
+	if msg != "" || len(out.Hits) != 1 || len(raw) >= 50000 || len(out.Hits[0].Links) == 0 {
+		t.Fatalf("output %.300s %q", raw, msg)
+	}
+	want := fmt.Sprintf("%d links did not fit: call links for a document", 400-len(out.Hits[0].Links))
+	if out.Note != want {
+		t.Fatalf("note %q, want %q", out.Note, want)
 	}
 }
 
 func TestIngestRefusesToCutALongDocument(t *testing.T) {
-	const noHash = "this document has 45 parts and does not fit one get_document answer: read it to its last part and pass the base_hash of that answer, or the rest of it is lost"
-	const oldHash = "the document changed since you read it: read it again to its last part and use the new base_hash"
+	const noHash = "this document has 45 parts and does not fit one get_document answer: read it from part 1 to its last part, following next_cursor, and pass the base_hash of that answer, or the rest of it is lost"
+	const oldHash = "the document changed since you read it: read it again from part 1 to its last part, following next_cursor, and use the new base_hash"
 	for name, tc := range map[string]struct {
 		stored, path, content, hash, refusal string
 	}{
-		"long, no hash":      {longText, "p.md", "# New", "", noHash},
-		"long, current hash": {longText, "p.md", "# New", "current", ""},
-		"long, old hash":     {longText, "p.md", "# New", "old", oldHash},
-		"long, same content": {longText, "p.md", longText, "", ""},
-		"short, no hash":     {"# Old", "p.md", "# New", "", ""},
-		"new path":           {longText, "new.md", "# New", "", ""},
+		"long, no hash":                            {longText, "p.md", "# New", "", noHash},
+		"long, current hash":                       {longText, "p.md", "# New", "current", ""},
+		"long, old hash":                           {longText, "p.md", "# New", "old", oldHash},
+		"long, same content":                       {longText, "p.md", longText, "", ""},
+		"long, same with CRLF and trailing spaces": {longText, "p.md", strings.ReplaceAll(longText, "\n", "  \r\n"), "", ""},
+		"short, no hash":                           {"# Old", "p.md", "# New", "", ""},
+		"new path":                                 {longText, "new.md", "# New", "", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			spy := &pagedSpy{content: tc.stored}
