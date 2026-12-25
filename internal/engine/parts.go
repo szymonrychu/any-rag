@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"strings"
 
@@ -57,6 +58,28 @@ func (d docParts) part(chunk, piece int) rag.Part {
 		text = ""
 	}
 	return rag.Part{Number: pc.Number, Of: d.total, StartLine: start, EndLine: end, Text: text}
+}
+
+// around are the parts from number-n to number+n of the document, number itself
+// left out. Chunks inside an earlier one have no parts of their own.
+func (d docParts) around(number, n int) []rag.ContextChunk {
+	var out []rag.ContextChunk
+	end := 0
+	for i, c := range d.chunks {
+		if c.EndByte <= end {
+			continue
+		}
+		end = c.EndByte
+		for j, pc := range d.pieces[i] {
+			if pc.Number == number || pc.Number < number-n || pc.Number > number+n {
+				continue
+			}
+			part := d.part(i, j)
+			out = append(out, rag.ContextChunk{Ordinal: c.Ordinal, StartLine: part.StartLine, EndLine: part.EndLine,
+				Text: cmp.Or(part.Text, c.Text), Part: part.Number})
+		}
+	}
+	return out
 }
 
 func asMarkdown(chunks []rag.Chunk) []markdown.Chunk {

@@ -160,7 +160,7 @@ components:
       type: object
       required: [id, collection, path, score, heading_path, snippet]
       additionalProperties: false
-      properties: {id: {type: string}, collection: {type: string}, path: {type: string}, score: {type: number}, heading_path: {type: string}, snippet: {type: string}}
+      properties: {id: {type: string}, collection: {type: string}, path: {type: string}, score: {type: number}, heading_path: {type: string}, snippet: {type: string}, part: {type: integer}, parts: {type: integer}}
     BriefPage:
       type: object
       required: [documents]
