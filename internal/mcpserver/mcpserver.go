@@ -534,7 +534,7 @@ func (t tools) getDocument(ctx context.Context, p rag.Principal, in getDocIn) (d
 		out.NextCursor = cursor(d.ContentHash, last)
 		out.Note = fmt.Sprintf("Parts %d to %d of %d, not the whole document. For the rest call get_document again with cursor set to next_cursor. %s", from, last, n, change)
 	default:
-		out.BaseHash = d.ContentHash
+		out.BaseHash = cursor(d.ContentHash, n)
 		if from > 1 {
 			out.Note = fmt.Sprintf("Parts %d to %d of %d, the end of the document.", from, n, n)
 		}
@@ -597,8 +597,9 @@ func (t tools) ingest(ctx context.Context, p rag.Principal, in ingestIn) (rag.In
 }
 
 // guard refuses to replace a document the caller cannot have read whole: one
-// that does not fit one get_document answer needs its current hash, which only
-// a read from part 1 to its last part gives. A write in between can still win.
+// that does not fit one get_document answer needs the base_hash of its current
+// version, which only a read from part 1 to its last part gives. A write in
+// between can still win.
 func (t tools) guard(ctx context.Context, p rag.Principal, ref rag.DocRef, content, baseHash string) error {
 	d, err := t.svc.GetDocument(ctx, p, ref, rag.GetOptions{Content: true, Parts: true})
 	switch {
@@ -606,11 +607,14 @@ func (t tools) guard(ctx context.Context, p rag.Principal, ref rag.DocRef, conte
 		return nil
 	case err != nil || d.Deleted || d.Content == rag.NormalizeMarkdown(content):
 		return err
-	case baseHash != "":
-		if baseHash != d.ContentHash {
-			return invalid{"the document changed since you read it: read it again from part 1 to its last part, following next_cursor, and use the new base_hash"}
-		}
-	case !fits(d.Content):
+	}
+	// base_hash is a cursor at the last part.
+	hash, read, errHash := parseCursor(baseHash)
+	switch {
+	case errHash == nil && hash != d.ContentHash:
+		return invalid{"the document changed since you read it: read it again from part 1 to its last part, following next_cursor, and use the new base_hash"}
+	case errHash == nil && read == max(len(d.PartSpans), 1):
+	case baseHash != "" || !fits(d.Content):
 		return invalid{fmt.Sprintf("this document has %d parts and does not fit one get_document answer: read it from part 1 to its last part, following next_cursor, and pass the base_hash of that answer, or the rest of it is lost", len(d.PartSpans))}
 	}
 	return nil

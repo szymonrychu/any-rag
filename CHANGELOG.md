@@ -8,6 +8,7 @@
 
 - MCP `search`: `text` is the matching part; new `part`, `parts`; `start_line`, `end_line` are those of the part; `context` holds neighbouring parts, each with `part`; `truncated`, `include_content` and `document_content` are gone (a call with `include_content` is an error); hits and links that do not fit one answer are left out and counted in `note`.
 - MCP `get_document`: new inputs `part` and `cursor`; with content the answer holds as many parts as fit and `part`, `last_part`, `parts`, `next_part`, `next_cursor`, `note`, `base_hash`.
+- REST: `context` entries next to a long chunk are now parts.
 - MCP `get_chunk`: new `part`, `last_part`, `parts`; a chunk over the limit stops at a part and names the next.
 - MCP `ingest`: new input `base_hash`. It refuses to overwrite a document that does not fit one answer unless it was read from part 1 to its last part, following `next_cursor`.
 

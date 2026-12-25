@@ -3,6 +3,7 @@ package mcpserver_test
 import (
 	"cmp"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -209,6 +210,11 @@ func (s *pagedSpy) Ingest(context.Context, rag.Principal, rag.IngestRequest) (ra
 	return rag.IngestResult{}, nil
 }
 
+// readWhole is the base_hash of a read of version hash up to part 45.
+func readWhole(hash string) string {
+	return base64.RawURLEncoding.EncodeToString([]byte(hash + ":45"))
+}
+
 var longText = strings.TrimSpace(strings.Repeat("abcd efgh\n", 9000))
 
 type pageOut struct {
@@ -242,7 +248,7 @@ func TestGetDocumentSaysWhichPartsItHolds(t *testing.T) {
 		joined.WriteString(out.Content)
 		if out.LastPart == out.Parts {
 			want := fmt.Sprintf("Parts %d to 45 of 45, the end of the document.", out.Part)
-			if answers == 0 || out.NextPart != 0 || out.NextCursor != "" || out.BaseHash != "current" || out.Note != want {
+			if answers == 0 || out.NextPart != 0 || out.NextCursor != "" || out.BaseHash != readWhole("current") || out.Note != want {
 				t.Fatalf("last answer: next %d %q, base_hash %q, note %q", out.NextPart, out.NextCursor, out.BaseHash, out.Note)
 			}
 			break
@@ -332,8 +338,9 @@ func TestIngestRefusesToCutALongDocument(t *testing.T) {
 		stored, path, content, hash, refusal string
 	}{
 		"long, no hash":                            {longText, "p.md", "# New", "", noHash},
-		"long, current hash":                       {longText, "p.md", "# New", "current", ""},
-		"long, old hash":                           {longText, "p.md", "# New", "old", oldHash},
+		"long, current hash":                       {longText, "p.md", "# New", readWhole("current"), ""},
+		"long, content_hash":                       {longText, "p.md", "# New", "current", noHash},
+		"long, old hash":                           {longText, "p.md", "# New", readWhole("old"), oldHash},
 		"long, same content":                       {longText, "p.md", longText, "", ""},
 		"long, same with CRLF and trailing spaces": {longText, "p.md", strings.ReplaceAll(longText, "\n", "  \r\n"), "", ""},
 		"short, no hash":                           {"# Old", "p.md", "# New", "", ""},
