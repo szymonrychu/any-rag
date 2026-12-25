@@ -292,14 +292,11 @@ func (e *Engine) collection(ctx context.Context, p rag.Principal, name string) (
 func (e *Engine) embed(ctx context.Context, p rag.Principal, emb embed.Embedder, space rag.SpaceID, chunks []rag.Chunk) error {
 	var texts []string
 	var es []store.Embedding
-	limit := emb.MaxTokens()
-	if limit > 0 { // the embedder prepends doc_prefix to every window
-		limit = max(limit-markdown.EstimateTokens(emb.Space().DocPrefix), 1)
-	}
+	limit := windowLimit(emb, emb.Space().DocPrefix)
 	for _, c := range chunks {
-		for w, t := range (markdown.Chunk{HeadingPath: c.HeadingPath, Text: c.Text}).Windows(limit, limit/8) {
-			texts = append(texts, t)
-			es = append(es, store.Embedding{ChunkHash: c.ChunkHash, Window: w})
+		for i, w := range (markdown.Chunk{HeadingPath: c.HeadingPath, Text: c.Text}).Windows(limit, limit/8) {
+			texts = append(texts, w.Text)
+			es = append(es, store.Embedding{ChunkHash: c.ChunkHash, Window: i, Start: w.Start, End: w.End})
 		}
 	}
 	vecs, err := emb.EmbedDocuments(ctx, texts)
@@ -318,27 +315,12 @@ func (e *Engine) embed(ctx context.Context, p rag.Principal, emb embed.Embedder,
 	return e.st.PutEmbeddings(ctx, p, space, es)
 }
 
-// GetDocument returns a readable document.
-func (e *Engine) GetDocument(ctx context.Context, p rag.Principal, ref rag.DocRef, opt rag.GetOptions) (rag.Document, error) {
-	d, err := e.st.GetDocument(ctx, p, ref)
-	if err != nil || !opt.Content || d.Deleted {
-		return d, err
-	}
-	d.Content, err = e.st.DocumentContent(ctx, p, ref)
-	return d, err
-}
-
 // DeleteDocument tombstones a document the principal may write.
 func (e *Engine) DeleteDocument(ctx context.Context, p rag.Principal, ref rag.DocRef) error {
 	if _, err := e.rules.For(p.TenantID).AuthorizeWrite(p, ref); err != nil {
 		return err
 	}
 	return e.st.DeleteDocument(ctx, p, ref)
-}
-
-// GetChunk returns a readable chunk.
-func (e *Engine) GetChunk(ctx context.Context, p rag.Principal, id rag.ChunkID) (rag.Chunk, error) {
-	return e.st.GetChunk(ctx, p, id)
 }
 
 func isNotFound(err error) bool { return errors.Is(err, rag.ErrNotFound) }

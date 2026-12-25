@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"sync"
 	"testing"
@@ -155,7 +156,7 @@ func Run(t *testing.T, open Opener) {
 		c, err := f.s.GetChunk(ctx, f.a, "c2")
 		want := chunk("c2", 1, "two")
 		want.DocumentID = got.ID
-		if err != nil || c != want {
+		if err != nil || !reflect.DeepEqual(c, want) {
 			t.Errorf("chunk = %+v, %v; want %+v", c, err, want)
 		}
 		w2 := write(ref, "h2", chunk("c3", 0, "three"))

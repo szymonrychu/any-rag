@@ -179,6 +179,24 @@ type Document struct {
 	UpdatedAt     time.Time         `json:"updated_at"`
 	// Content is the full markdown, set only when asked for (GetOptions.Content).
 	Content string `json:"content,omitempty"`
+	// PartSpans are the bytes of Content each part holds, set with
+	// GetOptions.Parts.
+	PartSpans []PartSpan `json:"part_spans,omitempty"`
+}
+
+// PartSpan is a half open byte range.
+type PartSpan struct {
+	Start int `json:"start_byte"`
+	End   int `json:"end_byte"`
+}
+
+// Part is one numbered piece of a document: parts 1 to Of cover its Markdown.
+type Part struct {
+	Number    int    `json:"number"`
+	Of        int    `json:"of"`
+	StartLine int    `json:"start_line"`
+	EndLine   int    `json:"end_line"`
+	Text      string `json:"text,omitempty"` // empty when it is the whole chunk text
 }
 
 // ChunkID identifies a chunk.
@@ -210,6 +228,12 @@ type Chunk struct {
 	StartByte   int        `json:"start_byte"`
 	EndByte     int        `json:"end_byte"`
 	Lang        Lang       `json:"lang,omitempty"`
+	// Part to LastPart of the document's Parts parts hold the chunk (set by
+	// GetChunk); PartSpans are their bytes of Text, when over one.
+	Part      int        `json:"part,omitempty"`
+	LastPart  int        `json:"last_part,omitempty"`
+	Parts     int        `json:"parts,omitempty"`
+	PartSpans []PartSpan `json:"part_spans,omitempty"`
 }
 
 // ChangeOp is what a change-feed entry did to its document.
@@ -314,6 +338,8 @@ type SearchHit struct {
 	Path       string  `json:"path"`
 	Score      float64 `json:"score"`
 	Snippet    string  `json:"snippet"`
+	// Part is the part of the document that matched.
+	Part Part `json:"part"`
 	// Similarity is the best cosine similarity of the hit (0 when no vector list held it).
 	Similarity float64 `json:"similarity"`
 	// LexicalMatched tells that the full-text list held the hit.
@@ -330,12 +356,21 @@ type SearchHit struct {
 	DocumentContent string `json:"document_content,omitempty"`
 }
 
+// PartText is the text of the part that matched.
+func (h SearchHit) PartText() string {
+	if h.Part.Text != "" {
+		return h.Part.Text
+	}
+	return h.Chunk.Text
+}
+
 // ContextChunk is a neighbour of a hit; its lines cite it exactly.
 type ContextChunk struct {
 	Ordinal   int    `json:"ordinal"`
 	StartLine int    `json:"start_line"`
 	EndLine   int    `json:"end_line"`
 	Text      string `json:"text"`
+	Part      int    `json:"part"`
 }
 
 // JobID identifies a queue job.

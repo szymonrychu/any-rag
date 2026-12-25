@@ -51,6 +51,9 @@ type Embedding struct {
 	ChunkHash string
 	Window    int
 	Vector    []float32
+	// Start and End are the bytes of the chunk text the vector stands for;
+	// 0,0 means the whole chunk.
+	Start, End int
 }
 
 // VectorQuery asks for the K chunks nearest to Vector among the named
@@ -67,6 +70,8 @@ type VectorHit struct {
 	ChunkID    rag.ChunkID
 	DocumentID rag.DocumentID
 	Score      float64
+	// Start and End are those of the best window.
+	Start, End int
 }
 
 // VectorIndex stores embeddings and answers nearest-neighbour queries.

@@ -58,6 +58,8 @@ type BackupReport struct {
 type GetOptions struct {
 	// Content fills Document.Content with the stored markdown.
 	Content bool
+	// Parts fills Document.PartSpans and implies Content.
+	Parts bool
 }
 
 // Service is implemented by engine (local database) and client (remote API).

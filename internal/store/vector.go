@@ -17,6 +17,7 @@ type WindowMatch struct {
 	ChunkID    rag.ChunkID
 	DocumentID rag.DocumentID
 	Distance   float64 // cosine distance, 1 - similarity
+	Start, End int     // the window's bytes of the chunk text
 }
 
 // TopChunks scores each chunk by its best window and returns the k best,
@@ -26,7 +27,7 @@ func TopChunks(ms []WindowMatch, k int) []VectorHit {
 	for _, m := range ms {
 		h, ok := best[m.ChunkID]
 		if score := 1 - m.Distance; !ok || score > h.Score {
-			best[m.ChunkID] = VectorHit{ChunkID: m.ChunkID, DocumentID: m.DocumentID, Score: score}
+			best[m.ChunkID] = VectorHit{ChunkID: m.ChunkID, DocumentID: m.DocumentID, Score: score, Start: m.Start, End: m.End}
 		}
 	}
 	hits := make([]VectorHit, 0, len(best))

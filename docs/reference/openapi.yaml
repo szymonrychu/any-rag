@@ -206,6 +206,7 @@ components:
         internal_meta: {$ref: "#/components/schemas/MetaMap"}
         meta_updated_at: {type: string, format: date-time}
         content: {type: string, description: "Full markdown, only with content=true"}
+        part_spans: {type: array, items: {$ref: "#/components/schemas/PartSpan"}, description: "Bytes of content each part holds"}
     MetaMap:
       type: object
       description: "String map; keys are 1-64 characters of a-z, 0-9, _, . or -, values at most 2048 bytes, at most 64 keys"
@@ -251,16 +252,30 @@ components:
         start_byte: {type: integer}
         end_byte: {type: integer}
         lang: {type: string}
+        part: {type: integer, description: "First part of the document holding the chunk"}
+        last_part: {type: integer}
+        parts: {type: integer, description: "Parts of the document"}
+        part_spans: {type: array, items: {$ref: "#/components/schemas/PartSpan"}, description: "Bytes of text each part holds, when over one"}
+    PartSpan:
+      type: object
+      required: [start_byte, end_byte]
+      additionalProperties: false
+      properties: {start_byte: {type: integer}, end_byte: {type: integer}}
+    Part:
+      type: object
+      required: [number, of, start_line, end_line]
+      additionalProperties: false
+      properties: {number: {type: integer}, of: {type: integer}, start_line: {type: integer}, end_line: {type: integer}, text: {type: string, description: "Absent when it is the whole chunk text"}}
     SearchHit:
       type: object
       required: [chunk, collection, path, score, snippet, similarity, lexical_matched, graph_matched]
       additionalProperties: false
-      properties: {chunk: {$ref: "#/components/schemas/Chunk"}, collection: {type: string}, path: {type: string}, score: {type: number}, snippet: {type: string}, similarity: {type: number, description: "Best cosine similarity of the hit, 0 when no vector list held it"}, lexical_matched: {type: boolean}, graph_matched: {type: boolean, description: "True when the graph list (linked neighbours of the top hits) held the hit"}, context: {type: array, items: {$ref: "#/components/schemas/ContextChunk"}}, links: {type: array, items: {$ref: "#/components/schemas/Link"}}, document_content: {type: string, description: "Full markdown of the document on its first hit, only with include_content"}}
+      properties: {chunk: {$ref: "#/components/schemas/Chunk"}, collection: {type: string}, path: {type: string}, score: {type: number}, snippet: {type: string}, part: {$ref: "#/components/schemas/Part"}, similarity: {type: number, description: "Best cosine similarity of the hit, 0 when no vector list held it"}, lexical_matched: {type: boolean}, graph_matched: {type: boolean, description: "True when the graph list (linked neighbours of the top hits) held the hit"}, context: {type: array, items: {$ref: "#/components/schemas/ContextChunk"}}, links: {type: array, items: {$ref: "#/components/schemas/Link"}}, document_content: {type: string, description: "Full markdown of the document on its first hit, only with include_content"}}
     ContextChunk:
       type: object
       required: [ordinal, start_line, end_line, text]
       additionalProperties: false
-      properties: {ordinal: {type: integer}, start_line: {type: integer}, end_line: {type: integer}, text: {type: string}}
+      properties: {ordinal: {type: integer}, start_line: {type: integer}, end_line: {type: integer}, text: {type: string}, part: {type: integer}}
     Relation:
       type: string
       enum: [relates_to, builds_on, derived_from, contradicts, supersedes, see_also]

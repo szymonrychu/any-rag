@@ -472,3 +472,38 @@ func TestSplittableStatuses(t *testing.T) {
 		}
 	}
 }
+
+func TestTooLong(t *testing.T) {
+	for name, tc := range map[string]struct {
+		status int
+		body   string
+		want   bool
+	}{
+		"llama.cpp":    {400, `{"error":{"code":400,"type":"exceed_context_size_error","message":"m"}}`, true},
+		"openai code":  {400, `{"error":{"code":"context_length_exceeded"}}`, true},
+		"message":      {413, `{"error":{"message":"This model's Maximum Context Length is 8192 tokens"}}`, true},
+		"another body": {400, `{"error":{"message":"bad model"}}`, false},
+		"server error": {500, `{"error":{"type":"exceed_context_size_error"}}`, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newStub(t)
+			s.fail = func(_ int, w http.ResponseWriter) bool {
+				w.WriteHeader(tc.status)
+				_, _ = io.WriteString(w, tc.body)
+				return true
+			}
+			e, err := embed.NewOpenAI(config.Embedder{BaseURL: s.srv.URL, Model: "m", Dimensions: 2},
+				embed.WithSleep(func(context.Context, time.Duration) error { return nil }))
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = e.EmbedDocuments(context.Background(), []string{"t1"})
+			if err == nil || embed.TooLong(err) != tc.want || strings.Contains(err.Error(), "error\"") {
+				t.Fatalf("err = %v, TooLong = %v, want %v", err, embed.TooLong(err), tc.want)
+			}
+			if tc.status == 400 && !embed.Splittable(err) {
+				t.Fatal("a refused request stays splittable")
+			}
+		})
+	}
+}

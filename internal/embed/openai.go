@@ -298,6 +298,9 @@ func (o *openAI) post(ctx context.Context, payload []byte, n int) (vecs [][]floa
 		// The status is reported; the body is never echoed (it may repeat credentials).
 		transient := resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500
 		err := error(statusError(resp.StatusCode))
+		if refusedForLength(resp.StatusCode, raw) {
+			err = tooLongError{err}
+		}
 		if transient {
 			cause := "server error " + strconv.Itoa(resp.StatusCode)
 			if resp.StatusCode == http.StatusTooManyRequests {
@@ -353,6 +356,41 @@ func Splittable(err error) bool {
 		return status >= http.StatusInternalServerError
 	}
 	return transientTransport(err)
+}
+
+// tooLongError is a refusal of the request for its length.
+type tooLongError struct{ error }
+
+func (e tooLongError) Unwrap() error { return e.error }
+
+// TooLong reports whether the server refused a request because a text is over
+// its context, so sending less of it can help.
+func TooLong(err error) bool {
+	var t tooLongError
+	return errors.As(err, &t)
+}
+
+// refusedForLength reads the refusal of llama.cpp (error.type), OpenAI
+// (error.code) and vLLM (error.message).
+func refusedForLength(status int, body []byte) bool {
+	switch status {
+	case http.StatusBadRequest, http.StatusRequestEntityTooLarge, http.StatusUnprocessableEntity:
+	default:
+		return false
+	}
+	var parsed struct {
+		Error struct {
+			Type    string `json:"type"`
+			Code    any    `json:"code"` // a string or a number
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if json.Unmarshal(body, &parsed) != nil {
+		return false
+	}
+	e := parsed.Error
+	return e.Type == "exceed_context_size_error" || e.Code == "context_length_exceeded" ||
+		strings.Contains(strings.ToLower(e.Message), "maximum context length")
 }
 
 // transientTransport reports whether a client.Do error is worth retrying:
