@@ -90,7 +90,8 @@ func newMetaCmd() *cobra.Command {
 			internal, _ := cmd.Flags().GetBool("internal")
 			limit, _ := cmd.Flags().GetInt("limit")
 			cursor, _ := cmd.Flags().GetString("cursor")
-			q := rag.MetaQuery{Key: args[0], Internal: internal, Cursor: cursor, Limit: limit}
+			brief, _ := cmd.Flags().GetBool("brief")
+			q := rag.MetaQuery{Key: args[0], Internal: internal, Cursor: cursor, Limit: limit, Brief: brief}
 			if len(args) == 2 {
 				q.Value = &args[1]
 			}
@@ -100,9 +101,17 @@ func newMetaCmd() *cobra.Command {
 					return result{}, err
 				}
 				pg.Documents = nonNil(pg.Documents)
-				return result{pg, func(w io.Writer) error {
+				var v any = pg
+				if brief {
+					v = pg.Brief()
+				}
+				return result{v, func(w io.Writer) error {
 					for _, d := range pg.Documents {
-						if _, err := fmt.Fprintf(w, "%s/%s\n", d.Collection, d.Path); err != nil {
+						row := d.Collection + "/" + d.Path
+						if brief {
+							row += "\t" + d.Title() + "\t" + string(d.Status)
+						}
+						if _, err := fmt.Fprintln(w, row); err != nil {
 							return err
 						}
 					}
@@ -118,6 +127,7 @@ func newMetaCmd() *cobra.Command {
 	find.Flags().Bool("internal", false, "look in internal_meta instead of meta")
 	find.Flags().Int("limit", 0, "page size (0 for the default)")
 	find.Flags().String("cursor", "", "next cursor of the previous page")
+	find.Flags().Bool("brief", false, "only collection, path, title and status of each document")
 	fields := &cobra.Command{
 		Use:   "fields",
 		Short: "List the internal_meta field definitions of the config or the remote instance",

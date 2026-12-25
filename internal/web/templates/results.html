@@ -1,4 +1,4 @@
-{{define "results"}}{{if .Searched}}{{if .Hits}}<div class="rbar"><span class="muted">{{len .Hits}} results</span><a class="btn push" href="{{.GraphURL}}">show as graph</a></div>
+{{define "results"}}{{if .Searched}}{{with .Note}}<p class="muted" role="status">{{.}}</p>{{end}}{{if .Hits}}<div class="rbar"><span class="muted">{{len .Hits}} results</span><a class="btn push" href="{{.GraphURL}}">show as graph</a></div>
 <div class="hits">{{range .Hits}}<article class="hit">
 <h2><a href="{{.URL}}">{{.Path}}</a><span class="badge coll">{{.Collection}}</span></h2>
 {{with .Heading}}<div class="hp">{{.}}</div>{{end}}

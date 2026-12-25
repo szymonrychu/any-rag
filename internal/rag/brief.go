@@ -1,0 +1,57 @@
+package rag
+
+// NoteHeader carries the note of a degraded search over HTTP.
+const NoteHeader = "X-Any-Rag-Note"
+
+// LexicalFallbackNote is the note of a search that could not embed its query.
+const LexicalFallbackNote = "vector search is unavailable (the embedding provider failed), these are lexical results only"
+
+// BriefHit is a SearchHit cut down to its citation and a short excerpt.
+type BriefHit struct {
+	ID          ChunkID `json:"id"`
+	Collection  string  `json:"collection"`
+	Path        string  `json:"path"`
+	Score       float64 `json:"score"`
+	HeadingPath string  `json:"heading_path"`
+	Snippet     string  `json:"snippet"`
+}
+
+// BriefHits returns the brief form of hits, never nil.
+func BriefHits(hits []SearchHit) []BriefHit {
+	out := make([]BriefHit, len(hits))
+	for i, h := range hits {
+		out[i] = BriefHit{h.Chunk.ID, h.Collection, h.Path, h.Score, h.Chunk.HeadingPath, h.Snippet}
+	}
+	return out
+}
+
+// BriefDocument is a Document cut down to what names it.
+type BriefDocument struct {
+	Collection string    `json:"collection"`
+	Path       string    `json:"path"`
+	Title      string    `json:"title,omitempty"`
+	Status     DocStatus `json:"status"`
+}
+
+// BriefPage is a MetaPage of brief documents.
+type BriefPage struct {
+	Documents  []BriefDocument `json:"documents"`
+	NextCursor string          `json:"next_cursor,omitempty"`
+}
+
+// Title is the front matter title of the document, else its meta title.
+func (d Document) Title() string {
+	if t, ok := d.FrontMatter["title"].(string); ok && t != "" {
+		return t
+	}
+	return d.Meta["title"]
+}
+
+// Brief returns the brief form of the page.
+func (p MetaPage) Brief() BriefPage {
+	out := BriefPage{Documents: make([]BriefDocument, len(p.Documents)), NextCursor: p.NextCursor}
+	for i, d := range p.Documents {
+		out.Documents[i] = BriefDocument{d.Collection, d.Path, d.Title(), d.Status}
+	}
+	return out
+}

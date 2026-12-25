@@ -287,3 +287,9 @@ Non-obvious decisions, newest last. Each entry: date, decision, why.
 - 2026-12-20: a rolling update let the old pod's worker complete the new pod's restamp_acl job as a hash-mismatch no-op, and nothing queued it again. `Engine.Run` now calls `EnqueueStale` every minute (EXISTS query, dedup coalesces); the handler's mismatch no-op stays, since a job of an older hash is harmless.
 - 2026-12-20: accepted trade-off of the periodic restamp check: while old and new pods overlap in a rolling update, the old pod's check can restamp documents back to its old rules for at most about a minute, so a revoked group can regain read access in that window; once the old pod stops, the new pod's next tick fixes it. Accepted because an old pod enforces the old rules anyway while it serves. `acl_config_hash` has no index, so StaleACL scans each tenant's documents once a minute: fine at the current size; an index on (tenant_id, acl_config_hash) is the fix if the corpus grows.
 - 2026-12-25: T-996 (S-126) `/t/<tenant>/mcp` rewrites the path tenant into `X-Any-Rag-Tenant` before Auth, so grant check and 403s stay in one place; claude.ai connectors cannot send headers. Not tried against a live connector.
+
+## 2026-12-25 brief answers, lexical fallback, optional macOS tests
+
+- `brief` is a separate shape (`rag.BriefHit`, `rag.BriefPage`), not omitted fields, so full answers keep every key. The title is the front matter or meta `title`; documents do not store a heading title.
+- The fallback is in `engine.Search`, only for a failed query embedding; `SearchRequest.Note` carries the note (the service returns a bare hit list and the HTTP body stays an array, hence the header). The 15s bound is in the openai embedder's `EmbedQuery` only: documents keep the 2 minute client timeout.
+- macOS tests are on demand (`test-macos`, as in any-sdd S-88): queued macOS runners cancelled ci, and tag.yml needs a successful ci.

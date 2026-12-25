@@ -70,9 +70,17 @@ type (
 		Methods        []string `json:"methods,omitempty" jsonschema:"search methods, any of: vector, lexical, graph; all when empty"`
 		Context        *int     `json:"context,omitempty" jsonschema:"neighbouring chunks to return on each side of a hit, 0 to 3 (default 1); each keeps its own line range"`
 		IncludeContent bool     `json:"include_content,omitempty" jsonschema:"add the full markdown of each hit document once, on its first hit, as document_content (default false)"`
+		Brief          bool     `json:"brief,omitempty" jsonschema:"small answer: each hit is only id, collection, path, score, heading_path and a short snippet (default false)"`
 	}
+	// searchOut hits are searchHit, or rag.BriefHit when brief.
 	searchOut struct {
-		Hits []searchHit `json:"hits"`
+		Hits []any  `json:"hits"`
+		Note string `json:"note,omitempty"`
+	}
+	// metaOut documents are rag.Document, or rag.BriefDocument when brief.
+	metaOut struct {
+		Documents  []any  `json:"documents"`
+		NextCursor string `json:"next_cursor,omitempty"`
 	}
 	// searchHit is a hit without its snippet and internal fields, texts capped
 	// at MaxText bytes; the id feeds get_chunk when Truncated.
@@ -160,6 +168,7 @@ type (
 		Internal bool    `json:"internal,omitempty" jsonschema:"look in internal_meta instead of meta"`
 		Cursor   string  `json:"cursor,omitempty" jsonschema:"next_cursor of the previous page"`
 		Limit    int     `json:"limit,omitempty" jsonschema:"page size, 1 to 200 (default 50)"`
+		Brief    bool    `json:"brief,omitempty" jsonschema:"small answer: each document is only collection, path, title and status (default false)"`
 	}
 	deletedOut struct {
 		Deleted bool `json:"deleted"`
@@ -334,8 +343,15 @@ func (t tools) search(ctx context.Context, p rag.Principal, in searchIn) (search
 	if in.Context != nil {
 		context = *in.Context
 	}
-	hits, err := t.svc.Search(ctx, p, rag.SearchRequest{Query: in.Query, Queries: in.Queries, Collections: in.Collections, Limit: in.Limit, Methods: methods, Context: context, IncludeContent: in.IncludeContent})
-	out := searchOut{Hits: []searchHit{}}
+	var note string
+	hits, err := t.svc.Search(ctx, p, rag.SearchRequest{Query: in.Query, Queries: in.Queries, Collections: in.Collections, Limit: in.Limit, Methods: methods, Context: context, IncludeContent: in.IncludeContent, Brief: in.Brief, Note: &note})
+	out := searchOut{Hits: []any{}, Note: note}
+	if in.Brief {
+		for _, h := range rag.BriefHits(hits) {
+			out.Hits = append(out.Hits, h)
+		}
+		return out, err
+	}
 	for _, h := range hits {
 		o := searchHit{ID: string(h.Chunk.ID), Collection: h.Collection, Path: h.Path, HeadingPath: h.Chunk.HeadingPath, StartLine: h.Chunk.StartLine, EndLine: h.Chunk.EndLine,
 			Score: h.Score, Similarity: h.Similarity, LexicalMatched: h.LexicalMatched, GraphMatched: h.GraphMatched, Text: capText(h.Chunk.Text), Truncated: len(h.Chunk.Text) > MaxText,
@@ -421,13 +437,22 @@ func (t tools) setMeta(ctx context.Context, p rag.Principal, in setMetaIn) (rag.
 	return t.svc.SetMeta(ctx, p, rag.MetaChange{Ref: rag.DocRef{Collection: in.Collection, Path: in.Path}, Set: in.Set, Unset: in.Unset, Internal: in.Internal})
 }
 
-func (t tools) findByMeta(ctx context.Context, p rag.Principal, in findByMetaIn) (rag.MetaPage, error) {
+func (t tools) findByMeta(ctx context.Context, p rag.Principal, in findByMetaIn) (metaOut, error) {
 	if err := check("key", in.Key, rag.MetaMaxKeyLen); err != nil {
-		return rag.MetaPage{}, err
+		return metaOut{}, err
 	}
-	pg, err := t.svc.FindByMeta(ctx, p, rag.MetaQuery{Internal: in.Internal, Key: in.Key, Value: in.Value, Cursor: in.Cursor, Limit: in.Limit})
-	pg.Documents = nonNil(pg.Documents)
-	return pg, err
+	pg, err := t.svc.FindByMeta(ctx, p, rag.MetaQuery{Internal: in.Internal, Key: in.Key, Value: in.Value, Cursor: in.Cursor, Limit: in.Limit, Brief: in.Brief})
+	out := metaOut{Documents: []any{}, NextCursor: pg.NextCursor}
+	if in.Brief {
+		for _, d := range pg.Brief().Documents {
+			out.Documents = append(out.Documents, d)
+		}
+		return out, err
+	}
+	for _, d := range pg.Documents {
+		out.Documents = append(out.Documents, d)
+	}
+	return out, err
 }
 
 func (t tools) deleteDocument(ctx context.Context, p rag.Principal, in docIn) (deletedOut, error) {

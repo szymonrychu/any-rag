@@ -512,6 +512,10 @@ func (s *Server) findByMeta(p rag.Principal, w http.ResponseWriter, r *http.Requ
 		return err
 	}
 	pg.Documents = nonNil(pg.Documents)
+	if r.URL.Query().Get("brief") == "true" {
+		writeJSON(w, http.StatusOK, pg.Brief())
+		return nil
+	}
 	writeJSON(w, http.StatusOK, pg)
 	return nil
 }
@@ -554,9 +558,18 @@ func (s *Server) search(p rag.Principal, w http.ResponseWriter, r *http.Request)
 	if err != nil {
 		return err
 	}
+	var note string
+	req.Note = &note
 	hits, err := s.o.Service.Search(r.Context(), p, req)
 	if err != nil {
 		return err
+	}
+	if note != "" {
+		w.Header().Set(rag.NoteHeader, note)
+	}
+	if req.Brief {
+		writeJSON(w, http.StatusOK, rag.BriefHits(hits))
+		return nil
 	}
 	writeJSON(w, http.StatusOK, nonNil(hits))
 	return nil

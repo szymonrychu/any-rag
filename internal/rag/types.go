@@ -301,6 +301,10 @@ type SearchRequest struct {
 	Context int `json:"context,omitempty"`
 	// IncludeContent sets DocumentContent on the first hit of each document.
 	IncludeContent bool `json:"include_content,omitempty"`
+	// Brief asks for BriefHit results: no context, links or document content.
+	Brief bool `json:"brief,omitempty"`
+	// Note, when set, receives what a degraded search has to tell the caller.
+	Note *string `json:"-"`
 }
 
 // SearchHit is one ranked result with its citation.

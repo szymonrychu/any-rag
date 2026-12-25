@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+## v0.26.0 - 2026-12-25
+
+### Added
+
+- `brief` (default false) on the MCP tools `search` and `find_by_meta`, the HTTP API (`brief` in the search body, `?brief=true` on the meta route) and the CLI (`search --brief`, `meta find --brief`): a search hit is only id, collection, path, score, heading_path and snippet, a document only collection, path, title and status.
+
+### Fixed
+
+- `search` answers with lexical results and a note (`note` over MCP, `X-Any-Rag-Note` over HTTP, stderr in the CLI) when the query cannot be embedded, instead of `internal error`; a `vector` only search still fails. Query embedding gives up after 15 seconds instead of 2 minutes per attempt.
+
+### Changed
+
+- ci: the macOS tests run only on workflow_dispatch or on a pull request labelled `ci-macos`, so a missing macOS runner no longer blocks merges and releases.
+
 ## v0.25.1 - 2026-12-25
 
 ### Fixed
