@@ -221,7 +221,7 @@
         },
         "max_connections": {
           "type": "integer",
-          "description": "Connections in the postgres pool, one of them held by the job listener; 0 uses the built-in value.",
+          "description": "Connections in the postgres pool, one of them held by the job listener; 0 uses pgxpool's own default, the larger of 4 and the number of CPUs.",
           "default": 8
         },
         "acquire_timeout": {
@@ -234,7 +234,7 @@
               "type": "integer"
             }
           ],
-          "description": "Longest wait for a connection of the postgres pool; 0 uses the built-in value. ENV values need a unit (for example 60s); a YAML integer means nanoseconds.",
+          "description": "Longest wait for a connection of the postgres pool; 0 waits without a limit, bounded only by the caller's context. ENV values need a unit (for example 60s); a YAML integer means nanoseconds.",
           "default": "5s"
         }
       },

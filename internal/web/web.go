@@ -378,12 +378,12 @@ func navSection(path string) string {
 
 // retargetHTMX makes a full page answer to an htmx request replace the body.
 // htmx swaps no 4xx or 5xx answer unless the layout's responseHandling says so
-// (it does for 401, 403 and 503), and without a target the whole layout would
+// (it does for 401, 403, 429 and 503), and without a target the whole layout would
 // land inside a partial hx-target. Every page of those statuses goes through
 // render, and so does a full page the caller marks with full (the
 // choose-a-tenant page is a 200).
 func retargetHTMX(w http.ResponseWriter, r *http.Request, code int, full bool) {
-	if isHTMX(r) && (full || code == http.StatusUnauthorized || code == http.StatusForbidden || code == http.StatusServiceUnavailable) {
+	if isHTMX(r) && (full || code == http.StatusUnauthorized || code == http.StatusForbidden || code == http.StatusTooManyRequests || code == http.StatusServiceUnavailable) {
 		w.Header().Set("HX-Retarget", "body")
 		w.Header().Set("HX-Reswap", "innerHTML")
 	}

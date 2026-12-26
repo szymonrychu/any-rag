@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"time"
@@ -165,7 +166,7 @@ func (e *Engine) search(ctx context.Context, p rag.Principal, req rag.SearchRequ
 	// Both passes run at once, so a slow one cannot starve the other.
 	g, gctx := errgroup.WithContext(rctx)
 	if methods[rag.SearchVector] || seedBoth {
-		g.Go(func() error {
+		g.Go(guard(func() error {
 			for _, query := range queries {
 				for space, in := range bySpace {
 					hits, used, err := e.vectorList(gctx, p, space, in, query, pool)
@@ -188,10 +189,10 @@ func (e *Engine) search(ctx context.Context, p rag.Principal, req rag.SearchRequ
 				}
 			}
 			return nil
-		})
+		}))
 	}
 	if (methods[rag.SearchLexical] || seedBoth) && len(names) > 0 {
-		g.Go(func() error {
+		g.Go(guard(func() error {
 			for _, query := range queries {
 				hits, err := e.st.Lexical(gctx, p, store.LexicalQuery{Collections: names, Query: query, K: pool})
 				if err != nil {
@@ -206,7 +207,7 @@ func (e *Engine) search(ctx context.Context, p rag.Principal, req rag.SearchRequ
 				lexLists = append(lexLists, chunkIDs(hits, func(h store.LexicalHit) rag.ChunkID { return h.ChunkID }))
 			}
 			return nil
-		})
+		}))
 	}
 	if err := g.Wait(); err != nil {
 		return nil, err
@@ -306,6 +307,20 @@ func (e *Engine) search(ctx context.Context, p rag.Principal, req rag.SearchRequ
 		}
 	}
 	return out, nil
+}
+
+// guard turns a panic of a ranking pass into its error: the pass runs on a
+// goroutine of its own, where no server recovers it.
+func guard(pass func() error) func() error {
+	return func() (err error) {
+		defer func() {
+			if r := recover(); r != nil {
+				slog.Error("search pass panicked", "panic", r, "stack", string(debug.Stack()))
+				err = fmt.Errorf("search pass panicked: %v", r)
+			}
+		}()
+		return pass()
+	}
 }
 
 // withTimeout bounds ctx by timeout; zero means no bound of its own.

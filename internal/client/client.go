@@ -230,6 +230,13 @@ func statusErr(code int, msg string) error {
 		return fmt.Errorf("%w: %s", rag.ErrCursorExpired, msg)
 	case http.StatusNotImplemented:
 		return fmt.Errorf("%w: %s", rag.ErrNotImplemented, msg)
+	case http.StatusTooManyRequests:
+		return fmt.Errorf("%w: %s", rag.ErrBusy, msg)
+	case http.StatusServiceUnavailable:
+		// Only the server's timed out answer; any other 503 stays as it is.
+		if msg == "timed out, try again" {
+			return fmt.Errorf("%w: %s", context.DeadlineExceeded, msg)
+		}
 	}
 	return fmt.Errorf("remote returned %d: %s", code, msg)
 }

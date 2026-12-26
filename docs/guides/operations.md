@@ -14,7 +14,7 @@ Keep the password out of the file: set `ANY_RAG_DATABASE__URL` to the full URL f
 
 ### Limits
 
-`database.max_connections` (default 8) caps the Postgres pool, one connection of which the job listener holds, and `database.acquire_timeout` (default 5s) bounds the wait for a free one. `search.timeout` (default 10s) is the time for the ranked lists of a search, and again for loading its hits: methods that finish return their hits and a note names the others (`X-Any-Rag-Note`, MCP `note`), and a search where none finished fails as timed out (HTTP 503 with `Retry-After`). `search.max_per_caller` (default 3) is the number of searches one token subject has in flight; a further one waits up to `search.timeout`, then fails as busy (HTTP 429 with `Retry-After`). 0 turns a search limit off and keeps the built-in value of a database one.
+`database.max_connections` (default 8) caps the Postgres pool, one connection of which the job listener holds, and `database.acquire_timeout` (default 5s) bounds the wait for a free one. `search.timeout` (default 10s) is the time for the ranked lists of a search, and again for loading its hits: methods that finish return their hits and a note names the others (`X-Any-Rag-Note`, MCP `note`), and a search where none finished fails as timed out (HTTP 503 with `Retry-After`). `search.max_per_caller` (default 3) is the number of searches one token subject has in flight; a further one waits up to `search.timeout`, then fails as busy (HTTP 429 with `Retry-After`). 0 turns a search limit off; `database.max_connections: 0` uses pgxpool's own default (the larger of 4 and the number of CPUs) and `database.acquire_timeout: 0` waits without a limit (only the caller's context bounds it).
 
 ### Migrating ahead of startup
 

@@ -41,7 +41,8 @@ var _ store.Store = (*Store)(nil)
 
 // Open connects to the database at url (a postgres:// URL or keyword DSN) and
 // migrates it. The pool holds at most maxConns connections and a wait for one
-// ends after acquireTimeout; zero keeps the built-in value of either.
+// ends after acquireTimeout. Zero maxConns keeps pgxpool's default, zero
+// acquireTimeout leaves the wait to the caller's context.
 func Open(ctx context.Context, url string, maxConns int, acquireTimeout time.Duration) (*Store, error) {
 	cfg, err := pgxpool.ParseConfig(url)
 	if err != nil {

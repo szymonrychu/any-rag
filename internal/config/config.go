@@ -39,8 +39,8 @@ type Database struct {
 	Driver string `koanf:"driver" yaml:"driver"` // Store backend: sqlite or postgres.
 	URL    string `koanf:"url" yaml:"url"`       // Database URL; a sqlite file: URL or a postgres:// URL.
 
-	MaxConnections int           `koanf:"max_connections" yaml:"max_connections"` // Connections in the postgres pool, one of them held by the job listener; 0 uses the built-in value.
-	AcquireTimeout time.Duration `koanf:"acquire_timeout" yaml:"acquire_timeout"` // Longest wait for a connection of the postgres pool; 0 uses the built-in value.
+	MaxConnections int           `koanf:"max_connections" yaml:"max_connections"` // Connections in the postgres pool, one of them held by the job listener; 0 uses pgxpool's own default, the larger of 4 and the number of CPUs.
+	AcquireTimeout time.Duration `koanf:"acquire_timeout" yaml:"acquire_timeout"` // Longest wait for a connection of the postgres pool; 0 waits without a limit, bounded only by the caller's context.
 }
 
 // Search bounds what one search and one caller may take.
