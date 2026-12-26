@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## v0.28.1 - 2026-12-26
+
+### Changed
+
+- Go 1.27.5 and go-jose 4.1.9.
+
 ## v0.28.0 - 2026-12-26
 
 ### Added
