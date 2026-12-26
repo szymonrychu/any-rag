@@ -224,7 +224,7 @@ func (h *handler) sessionEnded(w http.ResponseWriter, r *http.Request, err error
 	return true
 }
 
-// retryAfter is the Retry-After of a 503: oidcsession tries again after 5 seconds.
+// retryAfter is the Retry-After of a 429 and a 503: oidcsession tries again after 5 seconds.
 const retryAfter = "5"
 
 // loginRedirect sends an unauthenticated browser to the login; other methods
@@ -312,6 +312,12 @@ func (h *handler) fail(w http.ResponseWriter, r *http.Request, err error) {
 		code, msg = http.StatusRequestEntityTooLarge, "upload too large"
 	case errors.Is(err, rag.ErrNotImplemented):
 		code, msg = http.StatusNotImplemented, "not implemented"
+	case errors.Is(err, rag.ErrBusy):
+		code, msg = http.StatusTooManyRequests, "too many searches in flight, try again shortly"
+		w.Header().Set("Retry-After", retryAfter)
+	case errors.Is(err, context.DeadlineExceeded):
+		code, msg = http.StatusServiceUnavailable, "timed out, try again"
+		w.Header().Set("Retry-After", retryAfter)
 	default:
 		code, msg = http.StatusInternalServerError, "internal error"
 	}
