@@ -101,7 +101,7 @@ paths:
     post:
       summary: Search by methods (vector, lexical, graph)
       requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/SearchRequest"}}}}
-      responses: {"200": {description: "Ranked hits (BriefHit with brief)", headers: {X-Any-Rag-Note: {description: "Present when vector search was unavailable and the hits are lexical only; says why", schema: {type: string}}}, content: {application/json: {schema: {type: array, items: {anyOf: [{$ref: "#/components/schemas/SearchHit"}, {$ref: "#/components/schemas/BriefHit"}]}}}}}, "400": {$ref: "#/components/responses/E400"}, "401": {$ref: "#/components/responses/E401"}, "403": {$ref: "#/components/responses/E403"}, "404": {$ref: "#/components/responses/E404"}}
+      responses: {"200": {description: "Ranked hits (BriefHit with brief)", headers: {X-Any-Rag-Note: {description: "Present when the search was degraded: vector search was unavailable and the hits are lexical only, the query was cut for vector search, or a method did not finish within search.timeout; says which", schema: {type: string}}}, content: {application/json: {schema: {type: array, items: {anyOf: [{$ref: "#/components/schemas/SearchHit"}, {$ref: "#/components/schemas/BriefHit"}]}}}}}, "400": {$ref: "#/components/responses/E400"}, "401": {$ref: "#/components/responses/E401"}, "403": {$ref: "#/components/responses/E403"}, "404": {$ref: "#/components/responses/E404"}, "429": {$ref: "#/components/responses/E429"}, "503": {$ref: "#/components/responses/E503"}}
   /api/v1/jobs:
     get:
       summary: List jobs
@@ -345,3 +345,5 @@ components:
     E413: {description: Request body too large, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
     E410: {description: "Sync cursor older than the kept tombstones: read the feed again from after=0, paging on with full=true", content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
     E501: {description: Not implemented, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+    E429: {description: Too many searches in flight for this caller, headers: {Retry-After: {description: Seconds to wait before trying again, schema: {type: string}}}, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+    E503: {description: Timed out, headers: {Retry-After: {description: Seconds to wait before trying again, schema: {type: string}}}, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
