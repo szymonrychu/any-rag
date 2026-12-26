@@ -38,7 +38,15 @@ const (
 //
 // When the embedding provider is unavailable, a search with no methods chosen,
 // or with lexical among them, goes on without vectors and says so in req.Note.
+//
+// A caller has at most search.max_per_caller searches in flight; a further one
+// waits up to search.timeout and then fails with rag.ErrBusy.
 func (e *Engine) Search(ctx context.Context, p rag.Principal, req rag.SearchRequest) ([]rag.SearchHit, error) {
+	release, err := e.searchSlot(ctx, p.Subject)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	hits, err := e.search(ctx, p, req)
 	if !errors.Is(err, errEmbedQuery) || ctx.Err() != nil || (len(req.Methods) > 0 && !slices.Contains(req.Methods, rag.SearchLexical)) {
 		return hits, err
@@ -57,6 +65,33 @@ func (e *Engine) Search(ctx context.Context, p rag.Principal, req rag.SearchRequ
 		*req.Note = rag.LexicalFallbackNote(cause)
 	}
 	return e.search(ctx, p, req)
+}
+
+// searchSlot takes one of the caller's search slots and returns its release.
+func (e *Engine) searchSlot(ctx context.Context, subject string) (func(), error) {
+	limit := e.cfg.Search.MaxPerCaller
+	if limit <= 0 {
+		return func() {}, nil
+	}
+	e.slotsMu.Lock()
+	slots, ok := e.slots[subject]
+	if !ok {
+		slots = make(chan struct{}, limit)
+		e.slots[subject] = slots
+	}
+	e.slotsMu.Unlock()
+	var expired <-chan time.Time // nil: only ctx bounds the wait
+	if t := e.cfg.Search.Timeout; t > 0 {
+		expired = time.After(t)
+	}
+	select {
+	case slots <- struct{}{}:
+		return func() { <-slots }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-expired:
+		return nil, rag.ErrBusy
+	}
 }
 
 var errEmbedQuery = errors.New("embed query")

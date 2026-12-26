@@ -984,3 +984,51 @@ func TestSearchOverItsTimeoutKeepsTheFinishedLists(t *testing.T) {
 		})
 	}
 }
+
+// heldLexical holds the first lexical query until release is closed.
+type heldLexical struct {
+	store.Store
+	taken         atomic.Bool
+	held, release chan struct{}
+}
+
+func (s *heldLexical) Lexical(ctx context.Context, p rag.Principal, q store.LexicalQuery) ([]store.LexicalHit, error) {
+	if s.taken.CompareAndSwap(false, true) {
+		close(s.held)
+		<-s.release
+	}
+	return s.Store.Lexical(ctx, p, q)
+}
+
+func TestSearchIsLimitedPerCaller(t *testing.T) {
+	ctx := context.Background()
+	var n atomic.Int64
+	cfg := stubConfig(databases(t)["sqlite"](t), "a")
+	cfg.Search = config.Search{Timeout: 500 * time.Millisecond, MaxPerCaller: 1}
+	slow := &heldLexical{held: make(chan struct{}), release: make(chan struct{})}
+	e, err := engine.New(ctx, &cfg, engine.WithLocalFactory(func(c config.Embedder) (embed.Embedder, error) {
+		return stub{model: c.Model, embedded: &n}, nil
+	}), engine.WithStoreWrapper(func(s store.Store) store.Store { slow.Store = s; return slow }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = e.Close() })
+	a := e.LocalPrincipal()
+	b := rag.Principal{Subject: "b", TenantID: a.TenantID, Groups: []string{"r"}}
+	req := rag.SearchRequest{Query: "purr", Methods: []rag.SearchMethod{rag.SearchLexical}}
+
+	first := make(chan struct{})
+	go func() {
+		defer close(first)
+		_, _ = e.Search(ctx, a, req) // only holds the slot
+	}()
+	defer func() { close(slow.release); <-first }()
+	<-slow.held
+
+	if _, err := e.Search(ctx, a, req); !errors.Is(err, rag.ErrBusy) {
+		t.Fatalf("second search of the same caller = %v, want ErrBusy", err)
+	}
+	if _, err := e.Search(ctx, b, req); err != nil {
+		t.Fatalf("search of another caller: %v", err)
+	}
+}

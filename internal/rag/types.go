@@ -54,6 +54,8 @@ var (
 	// ErrCursorExpired means a sync cursor is older than the tombstones kept
 	// (HTTP 410): deletes may have been missed, so the peer resyncs in full.
 	ErrCursorExpired = errors.New("sync cursor expired")
+	// ErrBusy: the caller already runs as many searches as it may.
+	ErrBusy = errors.New("too many searches in flight")
 )
 
 // Named identifiers keep the many string and integer ids from being mixed up.

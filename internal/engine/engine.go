@@ -47,6 +47,8 @@ type Engine struct {
 	mu        sync.Mutex
 	known     map[rag.TenantID]bool
 	suspects  map[string]map[string]bool // chunk hashes of the last failed request per tenant/collection
+	slotsMu   sync.Mutex
+	slots     map[string]chan struct{} // searches in flight per subject
 }
 
 var _ rag.Service = (*Engine)(nil)
@@ -142,7 +144,7 @@ func New(ctx context.Context, cfg *config.Config, opts ...Option) (*Engine, erro
 	if o.wrapStore != nil {
 		st = o.wrapStore(st)
 	}
-	e := &Engine{st: st, rules: rules, embedders: reg, spaces: map[rag.SpaceID]gated{}, suspects: map[string]map[string]bool{}, byName: map[string]rag.SpaceID{},
+	e := &Engine{st: st, rules: rules, embedders: reg, spaces: map[rag.SpaceID]gated{}, suspects: map[string]map[string]bool{}, slots: map[string]chan struct{}{}, byName: map[string]rag.SpaceID{},
 		principal: resolveLocal(rules, cfg),
 		retention: cfg.Sync.TombstoneRetention, metrics: o.metrics, spoolDir: o.spoolDir, sleep: o.sleep, fields: metaFields(cfg.Meta), cfg: cfg, known: map[rag.TenantID]bool{}}
 	handlers := map[rag.JobKind]queue.Handler{
