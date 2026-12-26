@@ -172,7 +172,7 @@ func New(ctx context.Context, cfg *config.Config, opts ...Option) (*Engine, erro
 
 func openStore(ctx context.Context, db config.Database) (store.Store, error) {
 	if db.Driver == "postgres" {
-		return postgres.Open(ctx, db.URL)
+		return postgres.Open(ctx, db.URL, db.MaxConnections, db.AcquireTimeout)
 	}
 	path, _, _ := strings.Cut(strings.TrimPrefix(db.URL, "file:"), "?")
 	if dir := path[:strings.LastIndexAny(path, `/\`)+1]; dir != "" {

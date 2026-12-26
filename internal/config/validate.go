@@ -53,6 +53,18 @@ func (c Config) Validate() error {
 	if c.Database.URL == "" {
 		bad("database.url: required")
 	}
+	if c.Database.MaxConnections < 0 {
+		bad("database.max_connections: must not be negative")
+	}
+	if c.Database.AcquireTimeout < 0 {
+		bad("database.acquire_timeout: must not be negative")
+	}
+	if c.Search.Timeout < 0 {
+		bad("search.timeout: must not be negative")
+	}
+	if c.Search.MaxPerCaller < 0 {
+		bad("search.max_per_caller: must not be negative")
+	}
 	if c.Views.Listen != "" {
 		if _, _, err := net.SplitHostPort(c.Views.Listen); err != nil {
 			bad("views.listen: %v", err)

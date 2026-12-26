@@ -8,6 +8,8 @@ Load order: defaults, merged YAML layers (lowest first: the user config dir file
 |---|---|---|---|---|
 | `database.driver` | `ANY_RAG_DATABASE__DRIVER` | string | `sqlite` | Store backend: sqlite or postgres. |
 | `database.url` | `ANY_RAG_DATABASE__URL` | string | `file:$HOME/.local/share/any-rag/any-rag.db` | Database URL; a sqlite file: URL or a postgres:// URL. |
+| `database.max_connections` | `ANY_RAG_DATABASE__MAX_CONNECTIONS` | int | `8` | Connections in the postgres pool, one of them held by the job listener; 0 uses the built-in value. |
+| `database.acquire_timeout` | `ANY_RAG_DATABASE__ACQUIRE_TIMEOUT` | duration | `5s` | Longest wait for a connection of the postgres pool; 0 uses the built-in value. ENV values need a unit (for example 60s); a YAML integer means nanoseconds. |
 | `embedders.<name>.kind` | `ANY_RAG_EMBEDDERS__<NAME>__KIND` | string |  | Embedder kind: openai (HTTP API) or local (in-process model). |
 | `embedders.<name>.base_url` | `ANY_RAG_EMBEDDERS__<NAME>__BASE_URL` | string |  | Base URL of the OpenAI-compatible API (kind openai). |
 | `embedders.<name>.model` | `ANY_RAG_EMBEDDERS__<NAME>__MODEL` | string |  | Model name. |
@@ -25,6 +27,8 @@ Load order: defaults, merged YAML layers (lowest first: the user config dir file
 | `collections[].name` | YAML only | string |  | Collection name; lowercase letters, digits, - and _. |
 | `collections[].embedder` | YAML only | string |  | Name of the embedder (key under embedders) used by the collection. |
 | `collections[].fts_language` | YAML only | string |  | Full-text search language; simple when empty. |
+| `search.timeout` | `ANY_RAG_SEARCH__TIMEOUT` | duration | `10s` | Time for the ranked lists of one search, and again for loading its hits; 0 turns it off. ENV values need a unit (for example 60s); a YAML integer means nanoseconds. |
+| `search.max_per_caller` | `ANY_RAG_SEARCH__MAX_PER_CALLER` | int | `3` | Searches in flight per caller (token subject); 0 turns the limit off. |
 | `meta.fields[].name` | YAML only | string |  | Key; 1-64 characters of a-z, 0-9, _, . or -. |
 | `meta.fields[].description` | YAML only | string |  | What the key holds; shown in MCP tool descriptions and meta fields. |
 | `meta.fields[].pattern` | YAML only | string |  | RE2 expression the value must fully match; any value when empty. |
