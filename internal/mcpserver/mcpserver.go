@@ -320,6 +320,8 @@ func (t tools) public(tool string, err error) error {
 		{rag.ErrExists, "already exists"},
 		{rag.ErrInvalid, "invalid input"},
 		{rag.ErrNotImplemented, "not implemented"},
+		{rag.ErrBusy, "too many searches in flight, try again shortly"},
+		{context.DeadlineExceeded, "timed out, try again"},
 	} {
 		if errors.Is(err, m.target) {
 			t.log.Info("tool call rejected", "tool", tool, "reason", m.msg)

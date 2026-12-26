@@ -1,5 +1,10 @@
 package rag
 
+import (
+	"strings"
+	"time"
+)
+
 // NoteHeader carries the note of a degraded search over HTTP.
 const NoteHeader = "X-Any-Rag-Note"
 
@@ -7,6 +12,16 @@ const NoteHeader = "X-Any-Rag-Note"
 // cause says why in a few words.
 func LexicalFallbackNote(cause string) string {
 	return "vector search is unavailable (embedding provider: " + cause + "), these are lexical results only"
+}
+
+// SearchTimeoutNote is the note of a search that stopped at its timeout;
+// methods are the ones that did not finish.
+func SearchTimeoutNote(after time.Duration, methods []SearchMethod) string {
+	names := make([]string, len(methods))
+	for i, m := range methods {
+		names[i] = string(m)
+	}
+	return "search timed out after " + after.String() + ": no " + strings.Join(names, " or ") + " results"
 }
 
 // BriefHit is a SearchHit cut down to its citation and a short excerpt.

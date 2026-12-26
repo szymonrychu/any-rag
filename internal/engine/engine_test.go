@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/szymonrychu/any-rag/internal/config"
@@ -926,5 +927,108 @@ func TestSetTenantsCreatesConfiguredCollectionsForANewTenant(t *testing.T) {
 	slices.Sort(names)
 	if !slices.Equal(names, []string{"research", "sdd"}) {
 		t.Fatalf("tenant p2 collections = %v", names)
+	}
+}
+
+// slowKNN answers no vector query until its context ends, once on is set.
+type slowKNN struct {
+	store.Store
+	on atomic.Bool
+}
+
+func (s *slowKNN) KNN(ctx context.Context, p rag.Principal, q store.VectorQuery) ([]store.VectorHit, error) {
+	if s.on.Load() {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	return s.Store.KNN(ctx, p, q)
+}
+
+func TestSearchOverItsTimeoutKeepsTheFinishedLists(t *testing.T) {
+	const timeout = 500 * time.Millisecond
+	ctx := context.Background()
+	var n atomic.Int64
+	cfg := stubConfig(databases(t)["sqlite"](t), "a")
+	cfg.Search.Timeout = timeout
+	slow := &slowKNN{}
+	e, err := engine.New(ctx, &cfg, engine.WithLocalFactory(func(c config.Embedder) (embed.Embedder, error) {
+		return stub{model: c.Model, embedded: &n}, nil
+	}), engine.WithStoreWrapper(func(s store.Store) store.Store { slow.Store = s; return slow }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = e.Close() })
+	p := e.LocalPrincipal()
+	if _, err := e.Ingest(ctx, p, rag.IngestRequest{Collection: "docs", Files: corpus, Wait: true}); err != nil {
+		t.Fatal(err)
+	}
+	slow.on.Store(true)
+
+	for name, tc := range map[string]struct {
+		methods []rag.SearchMethod
+		note    string
+		err     error
+	}{
+		"other passes finished": {note: rag.SearchTimeoutNote(timeout, []rag.SearchMethod{rag.SearchVector, rag.SearchGraph})},
+		"nothing finished":      {methods: []rag.SearchMethod{rag.SearchVector}, err: context.DeadlineExceeded},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var note string
+			hits, err := e.Search(ctx, p, rag.SearchRequest{Query: "purr", Methods: tc.methods, Note: &note})
+			if !errors.Is(err, tc.err) || note != tc.note {
+				t.Fatalf("note %q, err %v; want note %q, err %v", note, err, tc.note, tc.err)
+			}
+			if tc.err == nil && (len(hits) == 0 || hits[0].Path != "cats.md" || !hits[0].LexicalMatched) {
+				t.Fatalf("hits = %+v, want the lexical hit", hits)
+			}
+		})
+	}
+}
+
+// heldLexical holds the first lexical query until release is closed.
+type heldLexical struct {
+	store.Store
+	taken         atomic.Bool
+	held, release chan struct{}
+}
+
+func (s *heldLexical) Lexical(ctx context.Context, p rag.Principal, q store.LexicalQuery) ([]store.LexicalHit, error) {
+	if s.taken.CompareAndSwap(false, true) {
+		close(s.held)
+		<-s.release
+	}
+	return s.Store.Lexical(ctx, p, q)
+}
+
+func TestSearchIsLimitedPerCaller(t *testing.T) {
+	ctx := context.Background()
+	var n atomic.Int64
+	cfg := stubConfig(databases(t)["sqlite"](t), "a")
+	cfg.Search = config.Search{Timeout: 500 * time.Millisecond, MaxPerCaller: 1}
+	slow := &heldLexical{held: make(chan struct{}), release: make(chan struct{})}
+	e, err := engine.New(ctx, &cfg, engine.WithLocalFactory(func(c config.Embedder) (embed.Embedder, error) {
+		return stub{model: c.Model, embedded: &n}, nil
+	}), engine.WithStoreWrapper(func(s store.Store) store.Store { slow.Store = s; return slow }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = e.Close() })
+	a := e.LocalPrincipal()
+	b := rag.Principal{Subject: "b", TenantID: a.TenantID, Groups: []string{"r"}}
+	req := rag.SearchRequest{Query: "purr", Methods: []rag.SearchMethod{rag.SearchLexical}}
+
+	first := make(chan struct{})
+	go func() {
+		defer close(first)
+		_, _ = e.Search(ctx, a, req) // only holds the slot
+	}()
+	defer func() { close(slow.release); <-first }()
+	<-slow.held
+
+	if _, err := e.Search(ctx, a, req); !errors.Is(err, rag.ErrBusy) {
+		t.Fatalf("second search of the same caller = %v, want ErrBusy", err)
+	}
+	if _, err := e.Search(ctx, b, req); err != nil {
+		t.Fatalf("search of another caller: %v", err)
 	}
 }

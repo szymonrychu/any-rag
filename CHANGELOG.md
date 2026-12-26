@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## v0.28.0 - 2026-12-26
+
+### Added
+
+- `search.timeout` (default 10s): vector and lexical search run at once, the methods that finish return their hits and the note names the others; a search where none finished answers 503 with `Retry-After`.
+- `search.max_per_caller` (default 3): a caller over it waits up to `search.timeout`, then gets 429 with `Retry-After`.
+- `database.max_connections` (default 8) and `database.acquire_timeout` (default 5s) for the Postgres pool.
+
 ## v0.27.0 - 2026-12-26
 
 ### Breaking

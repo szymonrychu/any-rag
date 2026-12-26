@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"time"
@@ -14,6 +15,7 @@ import (
 	"github.com/szymonrychu/any-rag/internal/rag"
 	"github.com/szymonrychu/any-rag/internal/search"
 	"github.com/szymonrychu/any-rag/internal/store"
+	"golang.org/x/sync/errgroup"
 )
 
 const (
@@ -37,7 +39,15 @@ const (
 //
 // When the embedding provider is unavailable, a search with no methods chosen,
 // or with lexical among them, goes on without vectors and says so in req.Note.
+//
+// A caller has at most search.max_per_caller searches in flight; a further one
+// waits up to search.timeout and then fails with rag.ErrBusy.
 func (e *Engine) Search(ctx context.Context, p rag.Principal, req rag.SearchRequest) ([]rag.SearchHit, error) {
+	release, err := e.searchSlot(ctx, p.Subject)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	hits, err := e.search(ctx, p, req)
 	if !errors.Is(err, errEmbedQuery) || ctx.Err() != nil || (len(req.Methods) > 0 && !slices.Contains(req.Methods, rag.SearchLexical)) {
 		return hits, err
@@ -56,6 +66,33 @@ func (e *Engine) Search(ctx context.Context, p rag.Principal, req rag.SearchRequ
 		*req.Note = rag.LexicalFallbackNote(cause)
 	}
 	return e.search(ctx, p, req)
+}
+
+// searchSlot takes one of the caller's search slots and returns its release.
+func (e *Engine) searchSlot(ctx context.Context, subject string) (func(), error) {
+	limit := e.cfg.Search.MaxPerCaller
+	if limit <= 0 {
+		return func() {}, nil
+	}
+	e.slotsMu.Lock()
+	slots, ok := e.slots[subject]
+	if !ok {
+		slots = make(chan struct{}, limit)
+		e.slots[subject] = slots
+	}
+	e.slotsMu.Unlock()
+	var expired <-chan time.Time // nil: only ctx bounds the wait
+	if t := e.cfg.Search.Timeout; t > 0 {
+		expired = time.After(t)
+	}
+	select {
+	case slots <- struct{}{}:
+		return func() { <-slots }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-expired:
+		return nil, rag.ErrBusy
+	}
 }
 
 var errEmbedQuery = errors.New("embed query")
@@ -87,8 +124,23 @@ func (e *Engine) search(ctx context.Context, p rag.Principal, req rag.SearchRequ
 	}
 	limit = min(limit, maxSearchLimit)
 	pool := max(minSearchPool, 4*limit)
-	cols, err := e.st.ListCollections(ctx, p)
+	// The ranking runs under search.timeout; a pass that runs out of it adds no
+	// list and is named in the note.
+	timeout := e.cfg.Search.Timeout
+	rctx, cancel := withTimeout(ctx, timeout)
+	defer cancel()
+	// Judged by the contexts, not the error: stores differ in what they return.
+	expired := func() bool { return rctx.Err() != nil && ctx.Err() == nil }
+	var missed []rag.SearchMethod
+	timedOut := func() error {
+		return fmt.Errorf("search timed out after %s: %w", timeout, context.DeadlineExceeded)
+	}
+	cols, err := e.st.ListCollections(rctx, p)
 	if err != nil {
+		if expired() {
+			slog.Warn("search timed out", "after", timeout, "unfinished", "collections")
+			return nil, timedOut()
+		}
 		return nil, err
 	}
 	bySpace := map[rag.SpaceID][]string{}
@@ -110,42 +162,74 @@ func (e *Engine) search(ctx context.Context, p rag.Principal, req rag.SearchRequ
 	sim, lexical := map[rag.ChunkID]float64{}, map[rag.ChunkID]bool{}
 	window := map[rag.ChunkID]store.VectorHit{} // the best window of each vector hit
 	cut := 0                                    // fewest bytes of a query the vector search used, when cut
-	for _, query := range queries {
-		if methods[rag.SearchVector] || seedBoth {
-			for space, in := range bySpace {
-				hits, used, err := e.vectorList(ctx, p, space, in, query, pool)
-				if err != nil {
-					return nil, err
+	var vecMissed, lexMissed bool
+	// Both passes run at once, so a slow one cannot starve the other.
+	g, gctx := errgroup.WithContext(rctx)
+	if methods[rag.SearchVector] || seedBoth {
+		g.Go(guard(func() error {
+			for _, query := range queries {
+				for space, in := range bySpace {
+					hits, used, err := e.vectorList(gctx, p, space, in, query, pool)
+					if err != nil {
+						if vecMissed = expired(); vecMissed {
+							return nil
+						}
+						return err
+					}
+					if used < len(query) && (cut == 0 || used < cut) {
+						cut = used
+					}
+					for _, h := range hits {
+						if best, ok := window[h.ChunkID]; !ok || h.Score > best.Score {
+							window[h.ChunkID] = h
+						}
+						sim[h.ChunkID] = max(sim[h.ChunkID], h.Score)
+					}
+					vecLists = append(vecLists, chunkIDs(hits, func(h store.VectorHit) rag.ChunkID { return h.ChunkID }))
 				}
-				if used < len(query) && (cut == 0 || used < cut) {
-					cut = used
+			}
+			return nil
+		}))
+	}
+	if (methods[rag.SearchLexical] || seedBoth) && len(names) > 0 {
+		g.Go(guard(func() error {
+			for _, query := range queries {
+				hits, err := e.st.Lexical(gctx, p, store.LexicalQuery{Collections: names, Query: query, K: pool})
+				if err != nil {
+					if lexMissed = expired(); lexMissed {
+						return nil
+					}
+					return err
 				}
 				for _, h := range hits {
-					if best, ok := window[h.ChunkID]; !ok || h.Score > best.Score {
-						window[h.ChunkID] = h
-					}
-					sim[h.ChunkID] = max(sim[h.ChunkID], h.Score)
+					lexical[h.ChunkID] = true
 				}
-				vecLists = append(vecLists, chunkIDs(hits, func(h store.VectorHit) rag.ChunkID { return h.ChunkID }))
+				lexLists = append(lexLists, chunkIDs(hits, func(h store.LexicalHit) rag.ChunkID { return h.ChunkID }))
 			}
-		}
-		if (methods[rag.SearchLexical] || seedBoth) && len(names) > 0 {
-			hits, err := e.st.Lexical(ctx, p, store.LexicalQuery{Collections: names, Query: query, K: pool})
-			if err != nil {
-				return nil, err
-			}
-			for _, h := range hits {
-				lexical[h.ChunkID] = true
-			}
-			lexLists = append(lexLists, chunkIDs(hits, func(h store.LexicalHit) rag.ChunkID { return h.ChunkID }))
-		}
+			return nil
+		}))
 	}
-	if cut > 0 && req.Note != nil {
-		note := fmt.Sprintf("the query is longer than the embedder takes: vector search used its first %d bytes", cut)
-		if *req.Note != "" {
-			note = *req.Note + "; " + note
-		}
-		*req.Note = note
+	if err := g.Wait(); err != nil {
+		return nil, err
+	}
+	finished := false // a requested pass did
+	if vecMissed {
+		vecLists, cut = nil, 0
+		clear(sim)
+		clear(window)
+		missed = append(missed, rag.SearchVector)
+	} else if methods[rag.SearchVector] {
+		finished = true
+	}
+	if lexMissed {
+		lexLists = nil
+		clear(lexical)
+		missed = append(missed, rag.SearchLexical)
+	} else if methods[rag.SearchLexical] {
+		finished = true
+	}
+	if cut > 0 {
+		addNote(req.Note, fmt.Sprintf("the query is longer than the embedder takes: vector search used its first %d bytes", cut))
 	}
 	var lists [][]rag.ChunkID
 	graphSet := map[rag.ChunkID]bool{}
@@ -160,15 +244,37 @@ func (e *Engine) search(ctx context.Context, p rag.Principal, req rag.SearchRequ
 		if len(seedLists) == 0 {
 			seedLists = append(slices.Clone(vecLists), lexLists...)
 		}
-		g, err := e.graphList(ctx, p, search.Fuse(0, seedLists...), limit, names)
-		if err != nil {
-			return nil, err
+		var ids []rag.ChunkID
+		graphMissed := expired()
+		if !graphMissed {
+			ids, err = e.graphList(rctx, p, search.Fuse(0, seedLists...), limit, names)
+			if err != nil {
+				if graphMissed = expired(); !graphMissed {
+					return nil, err
+				}
+				ids = nil
+			}
 		}
-		for _, id := range g {
-			graphSet[id] = true
+		if graphMissed {
+			missed = append(missed, rag.SearchGraph)
+		} else {
+			finished = true
+			for _, id := range ids {
+				graphSet[id] = true
+			}
+			lists = append(lists, ids)
 		}
-		lists = append(lists, g)
 	}
+	if len(missed) > 0 {
+		slog.Warn("search timed out", "after", timeout, "unfinished", missed)
+		if !finished {
+			return nil, timedOut()
+		}
+		addNote(req.Note, rag.SearchTimeoutNote(timeout, missed))
+	}
+	// Loading gets its own time, so an expired ranking still returns its lists.
+	ctx, cancelLoad := withTimeout(ctx, timeout)
+	defer cancelLoad()
 	snippetReq := req
 	snippetReq.Query = queries[0]
 	out, err := e.hits(ctx, p, snippetReq, limit, search.Fuse(0, lists...), strings.Join(queries, " "), window)
@@ -201,6 +307,39 @@ func (e *Engine) search(ctx context.Context, p rag.Principal, req rag.SearchRequ
 		}
 	}
 	return out, nil
+}
+
+// guard turns a panic of a ranking pass into its error: the pass runs on a
+// goroutine of its own, where no server recovers it.
+func guard(pass func() error) func() error {
+	return func() (err error) {
+		defer func() {
+			if r := recover(); r != nil {
+				slog.Error("search pass panicked", "panic", r, "stack", string(debug.Stack()))
+				err = fmt.Errorf("search pass panicked: %v", r)
+			}
+		}()
+		return pass()
+	}
+}
+
+// withTimeout bounds ctx by timeout; zero means no bound of its own.
+func withTimeout(ctx context.Context, timeout time.Duration) (context.Context, context.CancelFunc) {
+	if timeout <= 0 {
+		return ctx, func() {}
+	}
+	return context.WithTimeout(ctx, timeout)
+}
+
+// addNote appends s to the note of a search, when the caller wants one.
+func addNote(note *string, s string) {
+	if note == nil {
+		return
+	}
+	if *note != "" {
+		s = *note + "; " + s
+	}
+	*note = s
 }
 
 // vectorList also returns the bytes of query its vector stands for.

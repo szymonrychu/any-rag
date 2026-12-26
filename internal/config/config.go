@@ -17,6 +17,7 @@ type Config struct {
 	Database    Database            `koanf:"database" yaml:"database"`       // Store selection.
 	Embedders   map[string]Embedder `koanf:"embedders" yaml:"embedders"`     // Embedders by name.
 	Collections []Collection        `koanf:"collections" yaml:"collections"` // Declared collections.
+	Search      Search              `koanf:"search" yaml:"search"`           // Search limits.
 	Meta        Meta                `koanf:"meta" yaml:"meta"`               // Document meta definitions.
 	Skills      Skills              `koanf:"skills" yaml:"skills"`           // Agent skills and MCP instructions.
 	Access      Access              `koanf:"access" yaml:"access"`           // Access control.
@@ -37,6 +38,15 @@ type Config struct {
 type Database struct {
 	Driver string `koanf:"driver" yaml:"driver"` // Store backend: sqlite or postgres.
 	URL    string `koanf:"url" yaml:"url"`       // Database URL; a sqlite file: URL or a postgres:// URL.
+
+	MaxConnections int           `koanf:"max_connections" yaml:"max_connections"` // Connections in the postgres pool, one of them held by the job listener; 0 uses pgxpool's own default, the larger of 4 and the number of CPUs.
+	AcquireTimeout time.Duration `koanf:"acquire_timeout" yaml:"acquire_timeout"` // Longest wait for a connection of the postgres pool; 0 waits without a limit, bounded only by the caller's context.
+}
+
+// Search bounds what one search and one caller may take.
+type Search struct {
+	Timeout      time.Duration `koanf:"timeout" yaml:"timeout"`               // Time for the ranked lists of one search, and again for loading its hits; 0 turns it off.
+	MaxPerCaller int           `koanf:"max_per_caller" yaml:"max_per_caller"` // Searches in flight per caller (token subject); 0 turns the limit off.
 }
 
 // Embedder describes one embedding model: kind openai or local.
@@ -228,7 +238,8 @@ type Log struct {
 // Default returns the configuration used when nothing else is set.
 func Default() Config {
 	return Config{
-		Database: Database{Driver: "sqlite", URL: "file:" + filepath.Join(dataDir(), "any-rag.db")},
+		Database: Database{Driver: "sqlite", URL: "file:" + filepath.Join(dataDir(), "any-rag.db"), MaxConnections: 8, AcquireTimeout: 5 * time.Second},
+		Search:   Search{Timeout: 10 * time.Second, MaxPerCaller: 3},
 		Tenancy:  Tenancy{DefaultTenant: "default", Feed: Feed{Every: 30 * time.Second, Stale: 5 * time.Minute}},
 		Local:    Local{Principal: Principal{Subject: "local", Groups: []string{"*"}}},
 		Server:   Server{Listen: "127.0.0.1:7878", Roles: slices.Clone(roles), Metrics: Metrics{Enabled: true}},

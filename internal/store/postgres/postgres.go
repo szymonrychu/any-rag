@@ -1,5 +1,6 @@
-// Package postgres implements store.Store on PostgreSQL through pgx (database/sql
-// stdlib adapter, so the migrator and the store share one handle type).
+// Package postgres implements store.Store on PostgreSQL through pgx: a pgxpool
+// behind the database/sql stdlib adapter, so the migrator and the store share
+// one handle type.
 //
 // Vectors are stored in one embeddings table with an untyped halfvec column;
 // each embedding space gets a partial HNSW index on its rows.
@@ -8,12 +9,15 @@ package postgres
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"fmt"
+	"math"
 	"time"
 
 	"github.com/google/uuid"
-	_ "github.com/jackc/pgx/v5/stdlib" // registers the "pgx" driver
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/jackc/pgx/v5/stdlib" // also registers the "pgx" driver
 	"github.com/szymonrychu/any-rag/internal/embed"
 	"github.com/szymonrychu/any-rag/internal/migrations"
 	"github.com/szymonrychu/any-rag/internal/oidcsession"
@@ -28,24 +32,65 @@ type Store struct {
 	*store.MetaSQL
 	sessions *store.SessionsSQL
 	db       *sql.DB
+	pool     *pgxpool.Pool
+	stop     context.CancelFunc // ends the job listener
 	instance rag.InstanceID
 }
 
 var _ store.Store = (*Store)(nil)
 
-// Open connects to the database at url (a postgres:// URL or keyword DSN) and migrates it.
-func Open(ctx context.Context, url string) (*Store, error) {
-	db, err := sql.Open("pgx", url)
+// Open connects to the database at url (a postgres:// URL or keyword DSN) and
+// migrates it. The pool holds at most maxConns connections and a wait for one
+// ends after acquireTimeout. Zero maxConns keeps pgxpool's default, zero
+// acquireTimeout leaves the wait to the caller's context.
+func Open(ctx context.Context, url string, maxConns int, acquireTimeout time.Duration) (*Store, error) {
+	cfg, err := pgxpool.ParseConfig(url)
 	if err != nil {
 		return nil, fmt.Errorf("open postgres: %w", err)
 	}
+	if maxConns > 0 {
+		cfg.MaxConns = int32(min(maxConns, math.MaxInt32)) //nolint:gosec // bounded by min
+	}
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		return nil, fmt.Errorf("open postgres: %w", err)
+	}
+	db := sql.OpenDB(connector{stdlib.GetPoolConnector(pool), acquireTimeout})
+	db.SetMaxIdleConns(0) // idle connections belong to the pgxpool
 	id, err := migrations.Run(ctx, db, migrations.Postgres)
 	if err != nil {
 		_ = db.Close()
+		pool.Close()
 		return nil, err
 	}
-	return &Store{Jobs: store.NewJobs(db, jobsDialect), GraphSQL: store.NewGraph(db, db, store.GraphDialect{Rewrite: jobsDialect.Rewrite, AddChange: addChange}),
-		MetaSQL: store.NewMeta(db, db, metaDialect), sessions: store.NewSessions(db, db, jobsDialect.Rewrite), db: db, instance: rag.InstanceID(id)}, nil
+	life, stop := context.WithCancel(context.WithoutCancel(ctx))
+	jobs := jobsDialect
+	// The listener pins a connection, so Close must end it: the pool waits for
+	// every connection to come back.
+	jobs.Listen = func(ctx context.Context, db *sql.DB, wake chan<- struct{}) error {
+		ctx, cancel := context.WithCancel(ctx)
+		context.AfterFunc(life, cancel)
+		return listen(ctx, db, wake)
+	}
+	return &Store{Jobs: store.NewJobs(db, jobs), GraphSQL: store.NewGraph(db, db, store.GraphDialect{Rewrite: jobsDialect.Rewrite, AddChange: addChange}),
+		MetaSQL: store.NewMeta(db, db, metaDialect), sessions: store.NewSessions(db, db, jobsDialect.Rewrite), db: db, pool: pool, stop: stop, instance: rag.InstanceID(id)}, nil
+}
+
+// connector bounds the wait for a pooled connection, which database/sql has
+// no setting for.
+type connector struct {
+	driver.Connector
+	timeout time.Duration
+}
+
+// Connect acquires a connection from the pool within the timeout.
+func (c connector) Connect(ctx context.Context) (driver.Conn, error) {
+	if c.timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, c.timeout)
+		defer cancel()
+	}
+	return c.Connector.Connect(ctx)
 }
 
 // metaDialect reads jsonb columns as text and a key with ->>.
@@ -62,8 +107,13 @@ var metaDialect = store.MetaDialect{
 // Sessions is the store of the web UI's browser sessions.
 func (s *Store) Sessions() oidcsession.Store { return s.sessions }
 
-// Close closes the connection pool.
-func (s *Store) Close() error { return s.db.Close() }
+// Close ends the job listener and closes the connection pool.
+func (s *Store) Close() error {
+	s.stop()
+	err := s.db.Close()
+	s.pool.Close()
+	return err
+}
 
 // InstanceID returns the id of this database.
 func (s *Store) InstanceID(context.Context) (rag.InstanceID, error) { return s.instance, nil }

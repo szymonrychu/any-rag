@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"math/rand/v2"
@@ -59,7 +60,7 @@ func openURL(t *testing.T) (store.Store, string) {
 		t.Fatal(err)
 	}
 	u.Path = "/" + name
-	s, err := postgres.Open(context.Background(), u.String())
+	s, err := postgres.Open(context.Background(), u.String(), 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -394,12 +395,31 @@ func TestLexicalPlansAnIndexScanOnTheTsvGIN(t *testing.T) {
 	}
 }
 
+// With the one connection of a capped pool pinned by the job listener, a query
+// gives up after the acquire timeout instead of waiting for its context.
+func TestAFullPoolFailsAfterTheAcquireTimeout(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	_, dbURL := openURL(t)
+	s, err := postgres.Open(ctx, dbURL, 1, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() }) // releases the listener's connection too
+	if _, err := s.JobWakeups(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ListCollections(context.Background(), rag.Principal{TenantID: "default"}); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("query on a full pool = %v, want context.DeadlineExceeded", err)
+	}
+}
+
 // A job enqueued through another connection pool (another replica) wakes a
 // worker sleeping on an hour-long poll: only LISTEN/NOTIFY can cross stores.
 func TestNotifyWakesAWorkerOfAnotherStore(t *testing.T) {
 	ctx := context.Background()
 	a, dbURL := openURL(t)
-	b, err := postgres.Open(ctx, dbURL)
+	b, err := postgres.Open(ctx, dbURL, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

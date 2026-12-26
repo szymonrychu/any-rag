@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -95,6 +96,9 @@ type badRequest struct{ msg string }
 
 func (e badRequest) Error() string { return e.msg }
 
+// retryAfter is the Retry-After in seconds of a 429 and a 503.
+const retryAfter = "5"
+
 // fail maps err to a status and a JSON error body. Statuses other than 400
 // carry a fixed message: store and engine errors wrap ids, paths and SQL text
 // that must not reach clients, so the detail is only logged. A 400 echoes the
@@ -137,6 +141,12 @@ func Fail(w http.ResponseWriter, r *http.Request, err error, res *ProtectedResou
 		code, msg = http.StatusRequestEntityTooLarge, "request body too large"
 	case errors.As(err, &br):
 		code, msg = http.StatusBadRequest, br.msg
+	case errors.Is(err, rag.ErrBusy):
+		code, msg = http.StatusTooManyRequests, "too many searches in flight, try again shortly"
+		w.Header().Set("Retry-After", retryAfter)
+	case errors.Is(err, context.DeadlineExceeded):
+		code, msg = http.StatusServiceUnavailable, "timed out, try again"
+		w.Header().Set("Retry-After", retryAfter)
 	default:
 		code, msg = http.StatusInternalServerError, "internal error"
 	}

@@ -41,7 +41,6 @@ var jobsDialect = store.JobsDialect{
 		_, err := db.ExecContext(ctx, "SELECT pg_notify($1, '')", jobsChannel)
 		return err
 	},
-	Listen: listen,
 }
 
 // listen holds one connection in LISTEN until ctx ends, reconnecting after

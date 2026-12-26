@@ -12,6 +12,10 @@ database:
 
 Keep the password out of the file: set `ANY_RAG_DATABASE__URL` to the full URL from a secret. `config show` masks it. Migrations are embedded and run at startup; they are forward-only, so take a backup before upgrading. CI runs the migrations and the store tests against pgvector Postgres.
 
+### Limits
+
+`database.max_connections` (default 8) caps the Postgres pool, one connection of which the job listener holds, and `database.acquire_timeout` (default 5s) bounds the wait for a free one. `search.timeout` (default 10s) is the time for the ranked lists of a search, and again for loading its hits: methods that finish return their hits and a note names the others (`X-Any-Rag-Note`, MCP `note`), and a search where none finished fails as timed out (HTTP 503 with `Retry-After`). `search.max_per_caller` (default 3) is the number of searches one token subject has in flight; a further one waits up to `search.timeout`, then fails as busy (HTTP 429 with `Retry-After`). 0 turns a search limit off; `database.max_connections: 0` uses pgxpool's own default (the larger of 4 and the number of CPUs) and `database.acquire_timeout: 0` waits without a limit (only the caller's context bounds it).
+
 ### Migrating ahead of startup
 
 `any-rag migrate` applies every pending migration to the configured local database (the SQLite file of the local tenant, or Postgres), prints `migrated <driver> to version N` (`-o json` gives `{driver, version}`) and exits 0. Run it as an init container or a CI step; it needs no embedder and is refused (exit 78) when `remote.url` is set. Startup migration is unchanged, so running it is optional, and running it twice is a no-op. The Helm chart runs it as an initContainer when `database.driver` is postgres (turn it off with `migrate.enabled: false`).
